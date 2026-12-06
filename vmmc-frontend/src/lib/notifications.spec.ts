@@ -38,6 +38,25 @@ describe('eventTitle', () => {
     expect(eventTitle('SLA_BREACH')).toBe('Overdue Notice: Birth-Month APE')
     expect(eventTitle('WEEKLY_REMINDER')).toBe('Weekly Reminder: Screening Pending')
   })
+  it('names the two change-request decisions', () => {
+    expect(eventTitle('CHANGE_REQUEST_APPROVED')).toBe('Change Request Approved')
+    expect(eventTitle('CRITICAL_CASE_CLOSED')).toBe('Clinical Follow-up Closed')
+    expect(eventTitle('CHANGE_REQUEST_REJECTED')).toBe('Change Request Not Approved')
+  })
+  it('names the alert the unit head and administrators get when an escalation opens', () => {
+    expect(eventTitle('ESCALATION_NOTICE')).toBe('Escalation Alert')
+  })
+  it('names the two Hep B titer notices, so the bell does not show the fallback "Hepb Titer ..."', () => {
+    expect(eventTitle('HEPB_TITER_APPROVED')).toBe('Hep B Titer Approved')
+    expect(eventTitle('HEPB_TITER_FOLLOW_UP')).toBe('Hep B Titer Follow-up Needed')
+  })
+
+  it('names the immunization approval notice, so the bell does not show the fallback "Immunization Approved" spelling of the code', () => {
+    expect(eventTitle('IMMUNIZATION_APPROVED')).toBe('Immunization Record Approved')
+  })
+  it('names the manual reminder after the program, not an office the client has not confirmed', () => {
+    expect(eventTitle('MANUAL_REMINDER')).toBe('Manual Reminder from TB DOTS')
+  })
   it('falls back to a readable name for a subtype added later', () => expect(eventTitle('NEW_THING_HAPPENED')).toBe('New Thing Happened'))
 })
 

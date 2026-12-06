@@ -4,6 +4,7 @@ import { useCallback, useEffect, useMemo, useState, type ReactNode } from 'react
 import { motion } from 'framer-motion'
 import { AlertTriangle, Bell, Check, List, MessageCircle, RefreshCw, Send, Siren } from 'lucide-react'
 import { fadeRise } from '@/lib/motion'
+import { SkeletonBlock, SkeletonRegion } from '@/components/Skeleton'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { getPreciseRole } from '@/lib/auth'
 import { deliverySummary, eventTitle, formatStamp, NOTIFICATION_KIND, NOTIFICATIONS_READ_EVENT, timeAgo, type DeliveryTone, type NotificationItem, type NotificationLogEntry } from '@/lib/notifications'
@@ -29,11 +30,15 @@ const KIND_FILTERS: { key: KindFilter; label: string }[] = [
 
 /** The three tiers the monitoring engine really has (event types INFORMATIONAL / WARNING / EXCEPTION). The mockup's
  * wording was corrected to the real schedule: the window opens 14 days before the birthday, reminders then run on the
- * birthday and weekly, and the deadline is the end of the birth month. There is no mobile push channel. */
+ * birthday and weekly, and the deadline is the end of the birth month. There is no mobile push channel.
+ * Tier 1 is the Informational events (in-app only): CLEARANCE_RECORDED, and since December 2026 the decision on a request to
+ * change account details (CHANGE_REQUEST_APPROVED / CHANGE_REQUEST_REJECTED). The window opening is NOT
+ * informational here: it is the first reminder (tier 2), on every channel. This card used to describe a WINDOW_OPENED
+ * notice that stopped being sent in November, so it said "not emailed" about the moment an email really goes out. */
 const TIERS: { tag: string; tagBg: string; tagFg: string; iconBg: string; icon: ReactNode; title: string; body: string }[] = [
-  { tag: '1. ROUTINE NOTICE', tagBg: '#dff3e6', tagFg: '#00643a', iconBg: '#e3f3e9', icon: <Bell size={20} color="#00703f" fill="#00703f" aria-hidden="true" />, title: 'Clearance Window Opens', body: 'Logged in the app when a staff member’s yearly screening window opens, 14 days before their birthday. It needs no response, so it isn’t texted or emailed.' },
+  { tag: '1. ROUTINE NOTICE', tagBg: '#dff3e6', tagFg: '#00643a', iconBg: '#e3f3e9', icon: <Bell size={20} color="#00703f" fill="#00703f" aria-hidden="true" />, title: 'Clearance & Request Updates', body: 'Logged in the app when an approved clean result is recorded and the staff member becomes compliant, and when a request to change their account details is approved or not approved, and when a Hep B titer or an immunization certificate is approved. None of these needs a response, so they aren’t texted or emailed. (A titer that needs a follow-up is a reminder instead: in-app, by SMS and by email.)' },
   { tag: '2. FRIENDLY REMINDER', tagBg: '#fff0bd', tagFg: '#764000', iconBg: '#fff0d6', icon: <MessageCircle size={20} color="#c2410c" aria-hidden="true" />, title: 'Reminders Until Cleared', body: 'A first reminder when the window opens, one on the birthday, then weekly until the exam is approved. Sent in-app, by SMS and by email.' },
-  { tag: '3. OVERDUE ALERT', tagBg: '#ffe0e3', tagFg: '#b42318', iconBg: '#ffe4e6', icon: <AlertTriangle size={20} color="#b42318" fill="#b42318" aria-hidden="true" />, title: 'Overdue Clearance Alert', body: 'Sent when the end-of-birth-month deadline passes with no approved clearance, and it also opens an escalation to the Department Head.' },
+  { tag: '3. OVERDUE ALERT', tagBg: '#ffe0e3', tagFg: '#b42318', iconBg: '#ffe4e6', icon: <AlertTriangle size={20} color="#b42318" fill="#b42318" aria-hidden="true" />, title: 'Overdue Clearance Alert', body: 'Sent to the staff member when the end-of-birth-month deadline passes with no approved clearance. It also opens an escalation, and the Department Head and every Administrator are alerted in the app and by email.' },
 ]
 
 const TONE: Record<DeliveryTone, { bg: string; fg: string }> = {
@@ -74,6 +79,58 @@ function Chip({ pressed, onClick, children }: { pressed: boolean; onClick: () =>
 function KindTag({ type }: { type: NotificationItem['eventType'] }) {
   const k = NOTIFICATION_KIND[type] ?? NOTIFICATION_KIND.INFORMATIONAL
   return <span style={{ display: 'inline-block', background: k.bg, color: k.fg, borderRadius: 8, padding: '3px 10px', fontSize: 12, fontWeight: 700, letterSpacing: '0.03em', textTransform: 'uppercase' }}>{k.label}</span>
+}
+
+/** The loading states below draw the rows of the lists they stand in for: same borders, padding and line heights as the loaded rows. */
+function DispatchLogSkeleton() {
+  return (
+    <SkeletonRegion label="Loading the notification log" style={{ margin: '16px 0 0', display: 'flex', flexDirection: 'column', gap: 12 }}>
+      {[0, 1, 2].map((i) => (
+        <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 12, border: '1px solid #e5e9f0', borderRadius: 14, padding: '14px 18px' }}>
+          <SkeletonBlock width={38} height={38} radius={10} />
+          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <SkeletonBlock width="34%" height={14} />
+            <SkeletonBlock width="82%" height={13} />
+            <SkeletonBlock width={128} height={12} />
+          </div>
+          <SkeletonBlock width={96} height={24} radius={6} style={{ alignSelf: 'flex-start' }} />
+        </div>
+      ))}
+    </SkeletonRegion>
+  )
+}
+
+function EscalationsSkeleton() {
+  return (
+    <SkeletonRegion label="Loading escalations" style={{ margin: '14px 0 0' }}>
+      {[0, 1].map((i) => (
+        <div key={i} style={{ display: 'flex', alignItems: 'center', gap: 16, padding: '16px 0', borderTop: '1px solid #eef1f5' }}>
+          <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+            <SkeletonBlock width="40%" height={14} />
+            <SkeletonBlock width="78%" height={13} />
+            <SkeletonBlock width="30%" height={13} />
+          </div>
+          <SkeletonBlock width={116} height={44} radius={10} />
+        </div>
+      ))}
+    </SkeletonRegion>
+  )
+}
+
+function NotificationListSkeleton() {
+  return (
+    <SkeletonRegion label="Loading your notifications" style={{ margin: '14px 0 0' }}>
+      {[0, 1, 2, 3].map((i) => (
+        <div key={i} style={{ display: 'flex', gap: 14, alignItems: 'flex-start', padding: '16px 0', borderTop: '1px solid #eef1f5' }}>
+          <div style={{ flex: 1, minWidth: 0 }}>
+            <SkeletonBlock width={84} height={22} radius={6} />
+            <SkeletonBlock width={`${[88, 72, 80, 64][i]}%`} height={13} style={{ marginTop: 10 }} />
+          </div>
+          <SkeletonBlock width={64} height={13} />
+        </div>
+      ))}
+    </SkeletonRegion>
+  )
 }
 
 function EscalationRow({ esc, busy, onAct }: { esc: Escalation; busy: boolean; onAct: (id: string, action: 'acknowledge' | 'resolve') => void }) {
@@ -151,7 +208,7 @@ function DispatchLog() {
       </div>
 
       {error && <p role="alert" style={{ fontSize: 14, fontWeight: 600, color: '#b42318', margin: '14px 0 0' }}>{error}</p>}
-      {entries === null && <p role="status" style={{ fontSize: 14, color: '#5f6b7d', margin: '16px 0 0' }}>Loading…</p>}
+      {entries === null && <DispatchLogSkeleton />}
       {entries !== null && entries.length === 0 && !error && <p style={{ fontSize: 14, color: '#5f6b7d', margin: '16px 0 0' }}>Nothing has been sent yet. Run a compliance scan from the Modules Registry to generate reminders.</p>}
 
       {entries !== null && entries.length > 0 && (
@@ -293,7 +350,7 @@ export default function Notifications() {
               </div>
             </div>
             {escError && <p role="alert" style={{ fontSize: 14, fontWeight: 600, color: '#b42318', margin: '12px 0 0' }}>{escError}</p>}
-            {escalations === null && <p role="status" style={{ fontSize: 14, color: '#5f6b7d', margin: '16px 0 0' }}>Loading…</p>}
+            {escalations === null && <EscalationsSkeleton />}
             {escalations !== null && shownEsc.length === 0 && !escError && (
               <p style={{ fontSize: 14, color: '#5f6b7d', margin: '16px 0 0' }}>{escView === 'open' ? 'No open escalations — nothing needs your action right now.' : 'No resolved escalations yet.'}</p>
             )}
@@ -314,7 +371,7 @@ export default function Notifications() {
           </div>
         </div>
         {itemsError && <p role="alert" style={{ fontSize: 14, fontWeight: 600, color: '#b42318', margin: '12px 0 0' }}>{itemsError}</p>}
-        {items === null && <p role="status" style={{ fontSize: 14, color: '#5f6b7d', margin: '16px 0 0' }}>Loading…</p>}
+        {items === null && <NotificationListSkeleton />}
         {items !== null && shownItems.length === 0 && !itemsError && (
           <p style={{ fontSize: 14, color: '#5f6b7d', margin: '16px 0 0' }}>{items.length === 0 ? 'No notifications yet.' : 'No notifications of this kind.'}</p>
         )}

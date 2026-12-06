@@ -1,5 +1,14 @@
 import { wrapEmail, COLORS } from './layout';
-import { badge, ctaButton, detailTable, greeting, heading, sectionPad, DetailRow, Tier } from './components';
+import {
+  badge,
+  ctaButton,
+  detailTable,
+  greeting,
+  heading,
+  sectionPad,
+  DetailRow,
+  Tier,
+} from './components';
 import { BuiltEmail } from './otp.template';
 
 export interface EventEmailParams {
@@ -10,15 +19,28 @@ export interface EventEmailParams {
   detectedAt: Date;
   dueDate?: string | null;
   appBaseUrl: string;
+  /** Only for ESCALATION_NOTICE: who the escalation is about, and which role the reader holds (it decides where the button goes). */
+  escalation?: {
+    subjectName: string;
+    subjectEmployeeId: string;
+    departmentName: string;
+    reason: string;
+    recipientRole: 'UNIT_HEAD' | 'ADMIN';
+  };
 }
 
 function formatDate(value: string | Date): string {
   const d = typeof value === 'string' ? new Date(value) : value;
-  return d.toLocaleDateString('en-US', { month: 'short', day: '2-digit', year: 'numeric', timeZone: 'Asia/Manila' });
+  return d.toLocaleDateString('en-US', {
+    month: 'short',
+    day: '2-digit',
+    year: 'numeric',
+    timeZone: 'Asia/Manila',
+  });
 }
 
 interface SubtypeContent {
-  subject: string;
+  subject: string | ((p: EventEmailParams) => string);
   tier: Tier;
   badgeLabel: string;
   headline: string;
@@ -34,9 +56,15 @@ const SUBTYPE_CONTENT: Record<string, SubtypeContent> = {
     headline: 'Your clearance window is open',
     rows: (p) => [
       { label: 'Window Opened', value: formatDate(p.detectedAt) },
-      { label: 'Deadline (Your Birth Month)', value: p.dueDate ? formatDate(p.dueDate) : '—' },
+      {
+        label: 'Deadline (Your Birth Month)',
+        value: p.dueDate ? formatDate(p.dueDate) : '—',
+      },
     ],
-    cta: (p) => ({ label: 'Upload Your Results', href: `${p.appBaseUrl}/upload` }),
+    cta: (p) => ({
+      label: 'Upload Your Results',
+      href: `${p.appBaseUrl}/upload`,
+    }),
   },
   BIRTHDAY_DUE: {
     subject: 'Your VMMC clearance is due today',
@@ -44,22 +72,36 @@ const SUBTYPE_CONTENT: Record<string, SubtypeContent> = {
     badgeLabel: 'Due Today',
     headline: 'Your clearance is due today',
     rows: (p) => [
-      { label: 'Due Date', value: `Today, ${formatDate(p.detectedAt)}`, emphasis: 'danger' },
+      {
+        label: 'Due Date',
+        value: `Today, ${formatDate(p.detectedAt)}`,
+        emphasis: 'danger',
+      },
       { label: 'If No Submission', value: 'Status → Non-Compliant' },
     ],
-    cta: (p) => ({ label: 'Upload Your Results', href: `${p.appBaseUrl}/upload` }),
+    cta: (p) => ({
+      label: 'Upload Your Results',
+      href: `${p.appBaseUrl}/upload`,
+    }),
   },
   MANUAL_REMINDER: {
-    subject: 'Reminder from the VMMC TB DOTS Unit',
+    subject: 'Reminder from VMMC TB DOTS',
     tier: 'exception',
     badgeLabel: 'Follow-up',
-    headline: 'The TB DOTS Unit is following up on your clearance',
+    headline: 'TB DOTS is following up on your clearance',
     rows: (p) => [
       { label: 'Employee', value: p.employeeId },
-      { label: 'Deadline', value: p.dueDate ? formatDate(p.dueDate) : formatDate(p.detectedAt), emphasis: 'danger' },
+      {
+        label: 'Deadline',
+        value: p.dueDate ? formatDate(p.dueDate) : formatDate(p.detectedAt),
+        emphasis: 'danger',
+      },
       { label: 'Reminder Sent', value: formatDate(p.detectedAt) },
     ],
-    cta: (p) => ({ label: 'Upload Your Results', href: `${p.appBaseUrl}/upload` }),
+    cta: (p) => ({
+      label: 'Upload Your Results',
+      href: `${p.appBaseUrl}/upload`,
+    }),
   },
   WEEKLY_REMINDER: {
     subject: 'Your VMMC clearance is still pending',
@@ -70,7 +112,10 @@ const SUBTYPE_CONTENT: Record<string, SubtypeContent> = {
       { label: 'Reminder Sent', value: formatDate(p.detectedAt) },
       { label: 'Current Status', value: 'Non-Compliant' },
     ],
-    cta: (p) => ({ label: 'Upload Your Results', href: `${p.appBaseUrl}/upload` }),
+    cta: (p) => ({
+      label: 'Upload Your Results',
+      href: `${p.appBaseUrl}/upload`,
+    }),
   },
   THREE_MONTH_HR_NOTICE: {
     subject: 'Action required: 3 months non-compliant',
@@ -79,9 +124,12 @@ const SUBTYPE_CONTENT: Record<string, SubtypeContent> = {
     headline: "You've been non-compliant for 3 months",
     rows: (p) => [
       { label: 'Flagged On', value: formatDate(p.detectedAt) },
-      { label: 'Escalated To', value: 'HR Department' },
+      { label: 'Status', value: 'Flagged for follow-up' },
     ],
-    cta: (p) => ({ label: 'Upload Your Results', href: `${p.appBaseUrl}/upload` }),
+    cta: (p) => ({
+      label: 'Upload Your Results',
+      href: `${p.appBaseUrl}/upload`,
+    }),
   },
   SLA_BREACH: {
     subject: 'Your VMMC clearance deadline has passed',
@@ -90,9 +138,16 @@ const SUBTYPE_CONTENT: Record<string, SubtypeContent> = {
     headline: 'Your clearance deadline has passed',
     rows: (p) => [
       { label: 'Employee', value: p.employeeId },
-      { label: 'Deadline', value: p.dueDate ? formatDate(p.dueDate) : formatDate(p.detectedAt), emphasis: 'danger' },
+      {
+        label: 'Deadline',
+        value: p.dueDate ? formatDate(p.dueDate) : formatDate(p.detectedAt),
+        emphasis: 'danger',
+      },
     ],
-    cta: (p) => ({ label: 'View Compliance Record', href: `${p.appBaseUrl}/compliance` }),
+    cta: (p) => ({
+      label: 'View Compliance Record',
+      href: `${p.appBaseUrl}/compliance`,
+    }),
   },
   CLINICAL_ALERT: {
     subject: 'Urgent: your result requires clinical review',
@@ -103,7 +158,11 @@ const SUBTYPE_CONTENT: Record<string, SubtypeContent> = {
       { label: 'Clinical Status', value: 'Critical', emphasis: 'danger' },
       { label: 'Flagged On', value: formatDate(new Date()) },
     ],
-    cta: (p) => ({ label: 'Contact TB DOTS Office', href: `${p.appBaseUrl}/compliance`, color: COLORS.red }),
+    cta: (p) => ({
+      label: 'Contact an Administrator',
+      href: `${p.appBaseUrl}/compliance`,
+      color: COLORS.red,
+    }),
   },
   PEP_FOLLOWUP_MISSED: {
     subject: 'Your post-exposure follow-up is overdue',
@@ -111,7 +170,10 @@ const SUBTYPE_CONTENT: Record<string, SubtypeContent> = {
     badgeLabel: 'Follow-Up Overdue',
     headline: 'Your post-exposure follow-up is overdue',
     rows: (p) => [{ label: 'Flagged On', value: formatDate(p.detectedAt) }],
-    cta: (p) => ({ label: 'Schedule Follow-Up', href: `${p.appBaseUrl}/upload` }),
+    cta: (p) => ({
+      label: 'Schedule Follow-Up',
+      href: `${p.appBaseUrl}/upload`,
+    }),
   },
   IMMUNIZATION_OVERDUE: {
     subject: 'Your next vaccine dose is overdue',
@@ -121,13 +183,57 @@ const SUBTYPE_CONTENT: Record<string, SubtypeContent> = {
     rows: (p) => [{ label: 'Flagged On', value: formatDate(p.detectedAt) }],
     cta: (p) => ({ label: 'Schedule Dose', href: `${p.appBaseUrl}/upload` }),
   },
+  // Sent to the unit head and to every administrator, never to the staff member it is about. It names the person and the
+  // reason only: no result, no document, no clinical detail, because an email can be forwarded or read on a shared screen.
+  ESCALATION_NOTICE: {
+    subject: (p) =>
+      `VMMC escalation: ${p.escalation?.subjectName ?? 'a staff member'} needs follow-up`,
+    tier: 'exception',
+    badgeLabel: 'Escalation',
+    headline: 'An escalation needs your attention',
+    rows: (p) => [
+      {
+        label: 'Staff Member',
+        value: p.escalation
+          ? `${p.escalation.subjectName} (${p.escalation.subjectEmployeeId})`
+          : p.employeeId,
+      },
+      { label: 'Department', value: p.escalation?.departmentName ?? '—' },
+      {
+        label: 'Reason',
+        value: p.escalation?.reason ?? 'Follow-up needed',
+        emphasis: 'danger',
+      },
+      { label: 'Raised On', value: formatDate(p.detectedAt) },
+    ],
+    cta: (p) =>
+      p.escalation?.recipientRole === 'UNIT_HEAD'
+        ? { label: 'Review & Acknowledge', href: `${p.appBaseUrl}/dashboard` }
+        : { label: 'Open Escalations', href: `${p.appBaseUrl}/notifications` },
+  },
+  // Only the non-reactive case is emailed; a reactive result is told in the app alone. The email does not name the result:
+  // it can be forwarded or read on a shared screen.
+  HEPB_TITER_FOLLOW_UP: {
+    subject: 'Your Hep B titer needs a follow-up',
+    tier: 'warning',
+    badgeLabel: 'Follow-Up Needed',
+    headline: 'Your Hep B titer needs a follow-up',
+    rows: (p) => [{ label: 'Reviewed On', value: formatDate(p.detectedAt) }],
+    cta: (p) => ({
+      label: 'View My Health Profile',
+      href: `${p.appBaseUrl}/dashboard`,
+    }),
+  },
   DOCUMENT_REJECTED: {
     subject: "Your submitted result wasn't approved",
     tier: 'exception',
     badgeLabel: 'Resubmission Needed',
     headline: "Your submitted result wasn't approved",
     rows: (p) => [{ label: 'Reviewed On', value: formatDate(p.detectedAt) }],
-    cta: (p) => ({ label: 'Resubmit Your Results', href: `${p.appBaseUrl}/upload` }),
+    cta: (p) => ({
+      label: 'Resubmit Your Results',
+      href: `${p.appBaseUrl}/upload`,
+    }),
   },
 };
 
@@ -146,7 +252,8 @@ const FALLBACK_CONTENT: SubtypeContent = {
 export function buildEventEmail(params: EventEmailParams): BuiltEmail {
   const content = SUBTYPE_CONTENT[params.subtype] ?? FALLBACK_CONTENT;
   const cta = content.cta(params);
-  const accentColor = content.tier === 'exception' ? COLORS.redAccent : undefined;
+  const accentColor =
+    content.tier === 'exception' ? COLORS.redAccent : undefined;
 
   const bodyHtml = `
     <div ${sectionPad('28px 32px 8px')}>
@@ -163,7 +270,10 @@ export function buildEventEmail(params: EventEmailParams): BuiltEmail {
   `;
 
   return {
-    subject: content.subject,
+    subject:
+      typeof content.subject === 'function'
+        ? content.subject(params)
+        : content.subject,
     html: wrapEmail({ accentColor, bodyHtml }),
     text: `Hi ${params.name},\n\n${params.message}\n\nOpen VMMC Surveillance: ${cta.href}`,
   };

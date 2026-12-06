@@ -24,8 +24,17 @@ export interface ApeRegistryRow extends RegistryPerson {
   genexpertResult: GeneXpertResult;
   /** Current cycle's deadline while it is open; the following year's once this cycle is cleared. */
   nextDueDate: string;
-  /** True only when a certificate can truthfully be issued (cleared this cycle, not CRITICAL). */
+  /** True only when a certificate can truthfully be issued (cleared this cycle, not CRITICAL, and the approved exam is not
+   * a positive one: a certificate for a positive result would print the finding beside "fit for duty"). */
   certificateAvailable: boolean;
+  /** Set when the person is cleared only because a physician cleared them after a positive result (their Critical case was
+   * closed). The name and day come from the closure on file and are null if it cannot be found. Null for everyone else. */
+  clinicalClearance: ClinicalClearance | null;
+}
+
+export interface ClinicalClearance {
+  physicianName: string | null;
+  clearanceDate: string | null;
 }
 
 export interface PreEmploymentRegistryRow extends RegistryPerson {

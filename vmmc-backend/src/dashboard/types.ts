@@ -8,6 +8,12 @@ export interface ScreeningChecklistItem {
   label: string;
   status: 'VERIFIED' | 'DUE' | 'MISSING';
   detail: string | null;
+  /** Why the document was rejected, when that is what the row is waiting on. Optional so an older client
+   * (or an older backend answering a newer client) simply doesn't have it. */
+  reason?: string | null;
+  /** True on the Hep B row when the approved titer needs a follow-up. The row's status stays VERIFIED so the progress count
+   * is unchanged; the screen shows the detail text instead of "Verified". Optional, so an older client simply ignores it. */
+  followUp?: boolean;
 }
 
 export interface ScreeningProgress {
@@ -54,6 +60,18 @@ export interface FollowUpEntry {
   lastReminderAt: string | null;
 }
 
+/** How quickly escalations are acknowledged this cycle (paper p.12: the time from an Exception Event's detection to the
+ * acknowledgment). The average counts only escalations that WERE acknowledged, so `waiting` is shown beside it: an average
+ * of the quick ones must not hide escalations nobody has answered. */
+export interface AcknowledgmentStats {
+  /** Average whole minutes from an escalation opening to its acknowledgment; null when none has been acknowledged yet. */
+  averageMinutes: number | null;
+  /** Escalations raised this cycle that someone has acknowledged (including ones resolved afterwards). */
+  acknowledged: number;
+  /** Escalations of any year still OPEN, i.e. nobody has acknowledged them. */
+  waiting: number;
+}
+
 export interface AdminOverview {
   role: 'admin';
   /** targetPercent is the clearance-rate goal stored on the APE SLA row (a whole percent, default 95). */
@@ -72,4 +90,6 @@ export interface AdminOverview {
   /** Overdue personnel, most overdue first, capped at FOLLOW_UP_LIMIT; followUpTotal is the uncapped count. */
   followUps: FollowUpEntry[];
   followUpTotal: number;
+  /** Time-to-acknowledge for escalations; null when it could not be read (the rest of the page still loads). */
+  acknowledgment: AcknowledgmentStats | null;
 }

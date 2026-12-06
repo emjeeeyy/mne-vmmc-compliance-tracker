@@ -28,7 +28,7 @@ export class DocumentsController {
       type: 'object',
       properties: {
         file: { type: 'string', format: 'binary' },
-        category: { type: 'string', enum: ['APE', 'HEPB_TITER'] },
+        category: { type: 'string', enum: ['APE', 'HEPB_TITER', 'IMMUNIZATION'] },
         examDate: { type: 'string', format: 'date' },
         // Optional and no longer sent by the app: the reviewer records the result when approving. Kept so an older
         // client still works; a value sent here is only a pre-fill for the reviewer to confirm or correct.
@@ -52,7 +52,7 @@ export class DocumentsController {
   }
 
   /** A short-lived link to view an uploaded file. Access follows assertDocumentAccess: the owner, ADMIN, a unit
-   * head for their own department, and TB DOTS / HR staff. */
+   * head for their own department. */
   @Get(':id/file-url')
   getFileUrl(@CurrentUser() currentUser: EmployeeContext, @Param('id') id: string) {
     return this.documentsService.getFileUrl(currentUser, id);

@@ -1,4 +1,24 @@
-import { computeCycleDates } from './sla-evaluator';
+import { computeCycleDates, timelineStatus } from './sla-evaluator';
+
+describe('timelineStatus', () => {
+  // June 15 birthday, 14-day window: opens 2026-06-01, the deadline is the end of June.
+  const dates = computeCycleDates(new Date(Date.UTC(1990, 5, 15)), 2026, 14);
+
+  it('is PENDING before the window opens', () => {
+    expect(timelineStatus(dates, '2026-05-31')).toBe('PENDING');
+  });
+
+  it('is NON_COMPLIANT from the day the window opens, through the last day of the birth month', () => {
+    expect(timelineStatus(dates, '2026-06-01')).toBe('NON_COMPLIANT');
+    expect(timelineStatus(dates, '2026-06-15')).toBe('NON_COMPLIANT');
+    expect(timelineStatus(dates, '2026-06-30')).toBe('NON_COMPLIANT'); // the deadline day itself is still on time
+  });
+
+  it('is OVERDUE from the day after the birth month ends', () => {
+    expect(timelineStatus(dates, '2026-07-01')).toBe('OVERDUE');
+    expect(timelineStatus(dates, '2026-12-05')).toBe('OVERDUE');
+  });
+});
 
 describe('computeCycleDates', () => {
   const FIRST_REMINDER_DAYS = 14;

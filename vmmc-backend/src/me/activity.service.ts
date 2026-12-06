@@ -48,8 +48,13 @@ const ENTITY_LABELS: Record<string, string> = {
   'pep-logs': 'PEP Exposure Log',
   immunizations: 'Immunization Record',
   'pre-employment': 'Pre-Employment Screening',
+  imports: 'Health Record Import',
+  'imports-check': 'Import File Check',
+  'imports-commit': 'Health Record Import',
   'change-requests': 'Change Request',
   monitoring: 'Compliance Scan',
+  'clinical-cases': 'Critical Case',
+  'compliance-record': 'Compliance Record',
   me: 'Profile',
   'me-profile': 'Profile',
   'me-compliance-summary': 'My Compliance Record',
@@ -76,6 +81,10 @@ export function describe(action: string, entityType: string | null): string {
   if (action === 'PASSWORD_RESET_OTP_VERIFIED') return 'Password Reset Code Verified';
   if (action === 'PASSWORD_RESET_OTP_FAILED') return 'Failed Password Reset Code Attempt';
   if (action === 'PASSWORD_CHANGE_FAILED') return 'Failed Password Change Attempt';
+  if (action === 'CRITICAL_CASE_CLOSED') return 'Closed a Critical Case';
+  // Checking an import file saves nothing; "Created ... Entry" would say it did.
+  if (entityType === 'imports-check' && action === 'CREATE') return 'Checked a Health Record Import File';
+  if (entityType === 'imports-commit' && action === 'CREATE') return 'Imported Health Records from a File';
   if (action === 'ACCESS_DENIED') return `Blocked Access Attempt: ${label}`;
   if (action === 'FAILED_ACCESS') return `Failed to Access ${label}`;
   if (action === 'FAILED_CREATE') return `Failed to Create ${label} Entry`;

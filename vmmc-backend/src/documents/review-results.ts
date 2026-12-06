@@ -22,9 +22,17 @@ const NOT_APPLICABLE = 'NOT_APPLICABLE';
  *
  * Same rules the upload used to enforce on the staff member: an annual physical exam needs at least one of the
  * chest X-ray or GeneXpert results; a Hep B titer needs the titer. A result that does not belong to the document's
- * category is refused rather than silently ignored, so a mistake is visible.
+ * category is refused rather than silently ignored, so a mistake is visible. An immunization certificate has no test
+ * result at all: what the reviewer records for it is the vaccine and dose (review-dose.ts), so any result is refused.
  */
 export function resolveReviewResults(docType: string, input: ReviewResultsInput): DocumentResults {
+  if (docType === 'IMMUNIZATION') {
+    if (input.cxrResult || input.genexpertResult || input.titerResult) {
+      throw new BadRequestException('A test result does not apply to an immunization certificate. Record the vaccine and dose instead.');
+    }
+    return { cxr_result: NOT_APPLICABLE, genexpert_result: NOT_APPLICABLE, titer_result: NOT_APPLICABLE };
+  }
+
   if (docType === 'HEPB_TITER') {
     if (input.cxrResult || input.genexpertResult) {
       throw new BadRequestException('A chest X-ray or GeneXpert result does not apply to a Hep B titer.');

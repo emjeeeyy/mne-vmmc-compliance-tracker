@@ -17,6 +17,7 @@ import { HealthModule } from './health/health.module';
 import { MeModule } from './me/me.module';
 import { MonitoringModule } from './monitoring/monitoring.module';
 import { NotificationsModule } from './notifications/notifications.module';
+import { ImportsModule } from './imports/imports.module';
 import { RegistryModule } from './registry/registry.module';
 import { ReportsModule } from './reports/reports.module';
 import { SupabaseModule } from './supabase/supabase.module';
@@ -42,6 +43,7 @@ import { TrackingModule } from './tracking/tracking.module';
     ReportsModule,
     TrackingModule,
     RegistryModule,
+    ImportsModule,
     AuditTrailModule,
     ChangeRequestsModule,
   ],

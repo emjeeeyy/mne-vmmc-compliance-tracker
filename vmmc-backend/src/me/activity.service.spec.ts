@@ -9,6 +9,18 @@ describe('describe', () => {
     expect(describeAuditAction('LOGOUT', 'auth')).toBe('Signed Out');
     expect(describeAuditAction('PASSWORD_CHANGED', 'auth')).toBe('Password Changed');
   });
+
+  it('says a file check only checked, and an import imported, rather than "Created ... Entry" for both', () => {
+    expect(describeAuditAction('CREATE', 'imports-check')).toBe('Checked a Health Record Import File');
+    expect(describeAuditAction('CREATE', 'imports-commit')).toBe('Imported Health Records from a File');
+    expect(describeAuditAction('FAILED_CREATE', 'imports-commit')).toBe('Failed to Create Health Record Import Entry');
+    expect(describeAuditAction('ACCESS_DENIED', 'imports-check')).toBe('Blocked Access Attempt: Import File Check');
+  });
+
+  it('names the closing of a critical case, and the page the request goes through', () => {
+    expect(describeAuditAction('CRITICAL_CASE_CLOSED', 'compliance-record')).toBe('Closed a Critical Case');
+    expect(describeAuditAction('CREATE', 'clinical-cases')).toBe('Created Critical Case Entry');
+  });
 });
 
 const EMPLOYEE = { id: 'employee-1', role: 'STAFF' } as EmployeeContext;

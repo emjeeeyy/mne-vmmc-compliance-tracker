@@ -1,10 +1,13 @@
 'use client'
 
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
 import { Check, ChevronDown, Printer, Search, X } from 'lucide-react'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
+import { SkeletonBlock, SkeletonLine, SkeletonRegion } from '@/components/Skeleton'
+import { clearanceFormError, clearanceRequest, MAX_CLEARANCE_NOTE_LENGTH } from '@/lib/clearance'
+import { todayInManila } from '@/lib/format'
 import {
   cxrText,
   genexpertText,
@@ -14,16 +17,18 @@ import {
   longDate,
   matchesSearch,
   PEP_STATUS_LABEL,
+  staffRecordFacts,
   type ApeRow,
   type ClearanceCertificate,
   type PreEmploymentRow,
   type RegistryPerson,
+  type StaffRecordSheet,
 } from '@/lib/registry'
 
 const GREEN = '#006042'
 const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
 
-function apiMessage(err: unknown, fallback: string) {
+export function apiMessage(err: unknown, fallback: string) {
   if (err instanceof ApiError) return err.message || fallback
   if (err instanceof ApiConnectionError) return 'Connection is slow or unavailable. Please try again.'
   return fallback
@@ -32,7 +37,7 @@ function apiMessage(err: unknown, fallback: string) {
 /** Overlay + dialog, portaled to <body> (so a print can show just the sheet — see the .print-portal rules in
  * globals.css). Focus moves into the dialog and is trapped there, Escape closes it, and focus goes back to
  * whatever opened it. */
-function ModalShell({ labelId, onClose, maxWidth, busy, children }: { labelId: string; onClose: () => void; maxWidth: number; busy?: boolean; children: ReactNode }) {
+export function ModalShell({ labelId, onClose, maxWidth, busy, children }: { labelId: string; onClose: () => void; maxWidth: number; busy?: boolean; children: ReactNode }) {
   const dialogRef = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
@@ -74,12 +79,12 @@ function ModalShell({ labelId, onClose, maxWidth, busy, children }: { labelId: s
   )
 }
 
-function CloseButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
+export function CloseButton({ onClick, disabled }: { onClick: () => void; disabled?: boolean }) {
   return <button type="button" onClick={onClick} disabled={disabled} aria-label="Close" className="no-print" style={{ width: 44, height: 44, borderRadius: '50%', background: 'none', border: 'none', cursor: 'pointer', color: '#5f6b7d', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><X size={22} /></button>
 }
 
-const secondaryButton: CSSProperties = { minHeight: 44, padding: '0 22px', border: '1px solid #e2e6ec', borderRadius: 10, background: '#f7f9fc', color: '#374151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer' }
-const primaryButton: CSSProperties = { minHeight: 44, padding: '0 22px', border: 'none', borderRadius: 10, background: GREEN, color: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 10 }
+export const secondaryButton: CSSProperties = { minHeight: 44, padding: '0 22px', border: '1px solid #e2e6ec', borderRadius: 10, background: '#f7f9fc', color: '#374151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer' }
+export const primaryButton: CSSProperties = { minHeight: 44, padding: '0 22px', border: 'none', borderRadius: 10, background: GREEN, color: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 10 }
 
 // ---------------------------------------------------------------------------------------------------------------
 // Printable sheets
@@ -107,8 +112,68 @@ function CertificateFrame({ title, subtitle, footerLeft, footerRight, children }
   )
 }
 
-function Fact({ label, children, danger }: { label: string; children: ReactNode; danger?: boolean }) {
-  return <li style={{ marginTop: 2 }}>{label}: <strong style={{ color: danger ? '#b42318' : '#006042' }}>{children}</strong></li>
+function Fact({ label, children, danger, plain }: { label: string; children: ReactNode; danger?: boolean; plain?: boolean }) {
+  let color = '#006042'
+  if (danger) color = '#b42318'
+  else if (plain) color = '#111827'
+  return <li style={{ marginTop: 2 }}>{label}: <strong style={{ color }}>{children}</strong></li>
+}
+
+const CERTIFICATE_TITLE = 'Annual TB Health Clearance Certificate'
+const CERTIFICATE_SUBTITLE = 'In compliance with National TB Control Program & VMMC Infection Control Guidelines'
+
+/** The certificate while it is being fetched: the real frame (hospital heading, title and subtitle are fixed text, so they are
+ * already there) with grey bars where the person, the findings, the dates and the signatory go. The line boxes are as tall as the
+ * body's 13px text at its 1.65 line height, so the sheet does not change height when the data arrives. */
+function CertificateSkeleton({ name }: { name: string }) {
+  const line = 13 * 1.65
+  return (
+    <SkeletonRegion label={`Preparing the certificate for ${name}`}>
+      <CertificateFrame
+        title={CERTIFICATE_TITLE}
+        subtitle={CERTIFICATE_SUBTITLE}
+        footerLeft={<><SkeletonLine width={190} line={13 * 1.7} bar={12} /><SkeletonLine width={170} line={13 * 1.7} bar={12} /></>}
+        footerRight={
+          <>
+            <SkeletonBlock width={160} height={64} radius={8} style={{ margin: '0 auto 4px' }} />
+            <div style={{ borderTop: '2px solid #cdd6d3', paddingTop: 8 }}>
+              <SkeletonLine width="70%" line={21} bar={14} style={{ justifyContent: 'center' }} />
+              <SkeletonLine width="48%" line={20} bar={12} style={{ justifyContent: 'center' }} />
+            </div>
+          </>
+        }
+      >
+        {/* The opening sentence runs to two lines at laptop width, like the closing one. */}
+        <SkeletonLine width="100%" line={line} bar={12} />
+        <SkeletonLine width="62%" line={line} bar={12} />
+        <div style={{ margin: '14px 0', paddingLeft: 22 }}>
+          <SkeletonLine width="56%" line={line} bar={12} />
+          <SkeletonLine width="44%" line={line} bar={12} />
+          <SkeletonLine width="50%" line={line} bar={12} />
+        </div>
+        <SkeletonLine width="96%" line={line} bar={12} />
+        <SkeletonLine width="48%" line={line} bar={12} />
+      </CertificateFrame>
+    </SkeletonRegion>
+  )
+}
+
+/** A line of the history rows' 13px text at its 1.5 line height. */
+const HISTORY_LINE = 19.5
+
+/** The dose or exposure history while it loads: the same bordered boxes the loaded rows are. A dose is one line of text; an
+ * exposure carries a second line under it (its prophylaxis status). */
+function HistorySkeleton({ kind }: { kind: 'pep' | 'immunization' }) {
+  return (
+    <SkeletonRegion label="Loading the history" style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+      {[0, 1].map(i => (
+        <div key={i} style={{ border: '1px solid #e2e6ec', borderRadius: 10, padding: '10px 14px' }}>
+          <SkeletonLine width={i === 0 ? '64%' : '52%'} line={HISTORY_LINE} bar={12} />
+          {kind === 'pep' && <SkeletonLine width="30%" line={HISTORY_LINE} bar={12} style={{ marginTop: 2 }} />}
+        </div>
+      ))}
+    </SkeletonRegion>
+  )
 }
 
 /** Annual TB Health Clearance Certificate. Only ever fetched for a cleared person; the API refuses otherwise,
@@ -128,7 +193,7 @@ export function CertificateModal({ row, onClose }: { row: ApeRow; onClose: () =>
   const hasExam = Boolean(cert?.examDate)
   return (
     <ModalShell labelId="print-title" onClose={onClose} maxWidth={860}>
-      {!cert && !error && <div role="status" style={{ padding: '48px 0', textAlign: 'center', fontSize: 14, color: '#5f6b7d' }}>Preparing the certificate for {row.fullName}…</div>}
+      {!cert && !error && <CertificateSkeleton name={row.fullName} />}
       {error && (
         <div style={{ padding: '24px 4px' }}>
           <h2 id="print-title" style={{ fontSize: 20, fontWeight: 700, margin: 0 }}>Certificate unavailable</h2>
@@ -137,8 +202,8 @@ export function CertificateModal({ row, onClose }: { row: ApeRow; onClose: () =>
       )}
       {cert && (
         <CertificateFrame
-          title="Annual TB Health Clearance Certificate"
-          subtitle="In compliance with National TB Control Program & VMMC Infection Control Guidelines"
+          title={CERTIFICATE_TITLE}
+          subtitle={CERTIFICATE_SUBTITLE}
           footerLeft={<><div>Date Issued: <strong>{longDate(cert.issuedAt)}</strong></div><div>Valid Until: <strong>{longDate(cert.validUntil)}</strong></div></>}
           footerRight={
             <>
@@ -183,9 +248,9 @@ export function PreEmploymentPrintModal({ row, printedBy, onClose }: { row: PreE
     <ModalShell labelId="print-title" onClose={onClose} maxWidth={860}>
       <CertificateFrame
         title="Pre-Employment Health Record"
-        subtitle="Baseline screening on file with the VMMC TB DOTS Unit"
+        subtitle="Baseline screening on file with the VMMC TB DOTS Program"
         footerLeft={<><div>Cleared On: <strong>{row.clearedAt ? longDate(row.clearedAt) : '—'}</strong></div><div>Printed On: <strong>{longDate(new Date().toISOString())}</strong></div></>}
-        footerRight={<div style={{ borderTop: '2px solid #cdd6d3', paddingTop: 8 }}><div style={{ fontSize: 14, fontWeight: 700 }}>{printedBy || 'TB DOTS Unit'}</div><div style={{ fontSize: 13, color: '#55667e' }}>Printed from the Modules Registry</div></div>}
+        footerRight={<div style={{ borderTop: '2px solid #cdd6d3', paddingTop: 8 }}><div style={{ fontSize: 14, fontWeight: 700 }}>{printedBy || 'TB DOTS'}</div><div style={{ fontSize: 13, color: '#55667e' }}>Printed from the Modules Registry</div></div>}
       >
         <p style={{ margin: 0 }}>
           Pre-employment record of <strong>{row.fullName}</strong>{row.jobTitle ? <>, {row.jobTitle},</> : null} in the department of <strong>{row.department.name}</strong> (Employee ID: <strong>{row.employeeId}</strong>).
@@ -198,6 +263,42 @@ export function PreEmploymentPrintModal({ row, printedBy, onClose }: { row: PreE
       <div className="no-print" style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, marginTop: 20, flexWrap: 'wrap' }}>
         <button type="button" onClick={onClose} style={secondaryButton}>Cancel</button>
         <button type="button" onClick={() => window.print()} style={primaryButton}><Printer size={18} aria-hidden="true" /> Print Record</button>
+      </div>
+    </ModalShell>
+  )
+}
+
+/** The unit head's "Download Full PDF Report": one staff member's annual TB surveillance record, printed (or saved as a PDF from
+ * the browser's print window, the same way the certificate is). It is a status sheet, not a clearance certificate: there is no
+ * signatory and no "fit for duty" statement, so it names the unit head who printed it, as the pre-employment sheet names its
+ * admin, and says so on the page. Everything on it is a field of the Tracker row; nothing is looked up or invented. */
+export function StaffRecordPrintModal({ record, printedBy, printedByTitle, onClose }: { record: StaffRecordSheet; printedBy: string; printedByTitle: string; onClose: () => void }) {
+  return (
+    <ModalShell labelId="print-title" onClose={onClose} maxWidth={860}>
+      <CertificateFrame
+        title="Staff Health Record"
+        subtitle="Annual TB surveillance status held by the VMMC TB DOTS Program"
+        footerLeft={<div>Printed On: <strong>{longDate(new Date().toISOString())}</strong></div>}
+        footerRight={
+          <div style={{ borderTop: '2px solid #cdd6d3', paddingTop: 8 }}>
+            <div style={{ fontSize: 14, fontWeight: 700 }}>{printedBy || 'Unit Head'}</div>
+            <div style={{ fontSize: 13, color: '#55667e' }}>{printedByTitle ? `${printedByTitle}, printed` : 'Printed'} from the Staff Tracker</div>
+          </div>
+        }
+      >
+        <p style={{ margin: 0 }}>
+          Surveillance record of <strong>{record.fullName}</strong>{record.jobTitle ? <>, {record.jobTitle},</> : null} in the department of <strong>{record.department.name}</strong> (Employee ID: <strong>{record.employeeId}</strong>).
+        </p>
+        <ul style={{ margin: '14px 0', paddingLeft: 22 }}>
+          {staffRecordFacts(record).map((fact) => <Fact key={fact.label} label={fact.label} danger={fact.danger} plain={fact.plain}>{fact.value}</Fact>)}
+        </ul>
+        <p style={{ margin: 0, fontSize: 12, color: '#55667e' }}>
+          These statuses are as held in the surveillance system on the date printed. This is a status record, not a clearance certificate.
+        </p>
+      </CertificateFrame>
+      <div className="no-print" style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, marginTop: 20, flexWrap: 'wrap' }}>
+        <button type="button" onClick={onClose} style={secondaryButton}>Cancel</button>
+        <button type="button" onClick={() => window.print()} style={primaryButton}><Printer size={18} aria-hidden="true" /> Print or Save as PDF</button>
       </div>
     </ModalShell>
   )
@@ -219,16 +320,16 @@ interface PepLogApi { id: string; exposure_date: string; exposure_type: string; 
 interface DoseApi { id: string; vaccine_type: string; dose: number; administered_date: string; next_due_date: string | null; quarter: string | null }
 interface PreEmploymentApi { screening_result: string | null; fit_for_duty: boolean; cleared_at: string | null }
 
-const fieldLabel: CSSProperties = { display: 'block', fontSize: 13, fontWeight: 500, color: '#454545', marginBottom: 6 }
-const inputStyle: CSSProperties = { width: '100%', border: '1px solid #cfd6df', borderRadius: 10, background: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 13, color: '#1f2937', boxSizing: 'border-box', minHeight: 44, padding: '0 14px' }
-const focusRing = 'outline-none placeholder:text-[#767676] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#006042]'
+export const fieldLabel: CSSProperties = { display: 'block', fontSize: 13, fontWeight: 500, color: '#454545', marginBottom: 6 }
+export const inputStyle: CSSProperties = { width: '100%', border: '1px solid #cfd6df', borderRadius: 10, background: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 13, color: '#1f2937', boxSizing: 'border-box', minHeight: 44, padding: '0 14px' }
+export const focusRing = 'outline-none placeholder:text-[#767676] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#006042]'
 const today = () => new Date().toISOString().slice(0, 10)
 
-function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {
+export function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {
   return <div><label htmlFor={htmlFor} style={fieldLabel}>{label}</label>{children}</div>
 }
 
-function SelectBox({ id, value, onChange, children }: { id: string; value: string; onChange: (v: string) => void; children: ReactNode }) {
+export function SelectBox({ id, value, onChange, children }: { id: string; value: string; onChange: (v: string) => void; children: ReactNode }) {
   return (
     <div style={{ position: 'relative' }}>
       <select id={id} value={value} onChange={(e) => onChange(e.target.value)} className={focusRing} style={{ ...inputStyle, padding: '0 44px 0 14px', appearance: 'none', cursor: 'pointer' }}>{children}</select>
@@ -471,7 +572,7 @@ export function RecordModal({ initialKind, lockKind, person: initialPerson, peop
         {person && (kind === 'pep' || kind === 'immunization') && (
           <section aria-labelledby={`${uid}-history`}>
             <h3 id={`${uid}-history`} style={{ fontSize: 13, fontWeight: 600, color: '#374151', letterSpacing: '0.03em', textTransform: 'uppercase', margin: '4px 0 8px' }}>{kind === 'pep' ? 'Exposure history' : 'Dose history'}</h3>
-            {!currentHistory && !historyError && <div role="status" style={{ fontSize: 13, color: '#5f6b7d' }}>Loading…</div>}
+            {!currentHistory && !historyError && <HistorySkeleton kind={kind} />}
             {currentHistory && currentHistory.length === 0 && <div style={{ fontSize: 13, color: '#5f6b7d' }}>{kind === 'pep' ? 'No exposures on file.' : 'No doses on file.'}</div>}
             {currentHistory && currentHistory.length > 0 && (
               <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -524,5 +625,108 @@ function PepHistoryItem({ log, onUpdate }: { log: PepLogApi; onUpdate: (id: stri
         </div>
       )}
     </li>
+  )
+}
+
+// ---------------------------------------------------------------------------------------------------------------
+// Closing a Critical case
+// ---------------------------------------------------------------------------------------------------------------
+
+/** Closes a Critical case: the administrator records that a physician has cleared the person. The administrator decides nothing
+ * clinical (HR cannot declare medical fitness); this is the evidence that the physician did. The person then counts as cleared,
+ * is told in the app, and the open clinical alert is resolved. No certificate is issued for a positive result. The form is
+ * checked here first (lib/clearance.ts), and the server checks it again and adds what only it knows, such as a date before the
+ * exam; its message is shown as it is. */
+export function CloseCaseModal({ row, onClose, onClosed }: { row: ApeRow; onClose: () => void; onClosed: () => void }) {
+  const nameId = useId()
+  const dateId = useId()
+  const noteId = useId()
+  const noteHintId = useId()
+  const errorId = useId()
+  const [physicianName, setPhysicianName] = useState('')
+  const [clearanceDate, setClearanceDate] = useState('')
+  const [note, setNote] = useState('')
+  const [busy, setBusy] = useState(false)
+  const [error, setError] = useState('')
+  const [done, setDone] = useState(false)
+  const todayIso = todayInManila()
+
+  const submit = async (e: FormEvent) => {
+    e.preventDefault()
+    if (busy) return
+    const form = { physicianName, clearanceDate, note }
+    const problem = clearanceFormError(form, todayIso)
+    if (problem) { setError(problem); return }
+    setBusy(true)
+    setError('')
+    try {
+      await api.post(`/clinical-cases/${row.id}/close`, clearanceRequest(form))
+      setDone(true)
+      onClosed() // the list behind this window refreshes now; the window stays to say it worked
+    } catch (err) {
+      setError(apiMessage(err, 'The case could not be closed. Please try again.'))
+    } finally {
+      setBusy(false)
+    }
+  }
+
+  return (
+    <ModalShell labelId="close-case-title" onClose={onClose} maxWidth={540} busy={busy}>
+      <div style={{ display: 'flex', alignItems: 'flex-start', justifyContent: 'space-between', gap: 12 }}>
+        <div style={{ minWidth: 0 }}>
+          <h2 id="close-case-title" style={{ fontSize: 20, fontWeight: 700, margin: 0, color: '#111827' }}>{done ? 'Case closed' : 'Close critical case'}</h2>
+          <p style={{ fontSize: 13, color: '#55667e', margin: '4px 0 0', overflowWrap: 'anywhere' }}>{row.fullName} · {row.employeeId} · {row.department.name}</p>
+        </div>
+        <CloseButton onClick={onClose} disabled={busy} />
+      </div>
+
+      {done ? (
+        <div>
+          <p role="status" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 14, color: '#00643a', fontWeight: 600, lineHeight: 1.5, margin: '18px 0 0' }}>
+            <Check size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+            <span>{row.fullName} now counts as cleared and has been told in the app. Their clinical alert is resolved.</span>
+          </p>
+          <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 22 }}>
+            <button type="button" onClick={onClose} style={primaryButton}>Done</button>
+          </div>
+        </div>
+      ) : (
+        <form onSubmit={submit} noValidate aria-describedby={error ? errorId : undefined}>
+          <p style={{ fontSize: 13, color: '#374151', lineHeight: 1.55, margin: '16px 0 0' }}>
+            An approved result for this person was positive. Close the case only once a physician has cleared them, and record who did and when. You are not deciding anything clinical: this keeps the physician&rsquo;s clearance on record, with your name beside it.
+          </p>
+          <ul style={{ margin: '10px 0 0', paddingLeft: 20, listStyle: 'disc', fontSize: 13, color: '#55667e', lineHeight: 1.55 }}>
+            <li>They will count as cleared for this year and will be told in the app.</li>
+            <li>Their open clinical alert will be marked resolved.</li>
+            <li>No clearance certificate is issued for a positive result.</li>
+          </ul>
+
+          <div style={{ display: 'grid', gap: 14, marginTop: 18 }}>
+            <Field label="Physician’s name *" htmlFor={nameId}>
+              <input id={nameId} value={physicianName} onChange={(e) => setPhysicianName(e.target.value)} autoComplete="off" required aria-required="true" disabled={busy}
+                className={focusRing} style={inputStyle} />
+            </Field>
+            <Field label="Date the physician cleared them *" htmlFor={dateId}>
+              <input id={dateId} type="date" value={clearanceDate} max={todayIso} onChange={(e) => setClearanceDate(e.target.value)} required aria-required="true" disabled={busy}
+                className={focusRing} style={inputStyle} />
+            </Field>
+            <Field label="Note (optional)" htmlFor={noteId}>
+              <textarea id={noteId} value={note} onChange={(e) => setNote(e.target.value)} rows={3} disabled={busy} aria-describedby={noteHintId}
+                className={focusRing} style={{ ...inputStyle, minHeight: 88, padding: '10px 14px', resize: 'vertical', lineHeight: 1.45 }} />
+              <div id={noteHintId} style={{ fontSize: 13, color: '#5f6b7d', marginTop: 4 }}>For example a reference number. Up to {MAX_CLEARANCE_NOTE_LENGTH} characters.</div>
+            </Field>
+          </div>
+
+          {error && <p id={errorId} role="alert" style={{ fontSize: 13, color: '#b42318', fontWeight: 600, lineHeight: 1.5, margin: '14px 0 0' }}>{error}</p>}
+
+          <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, marginTop: 22, flexWrap: 'wrap' }}>
+            <button type="button" onClick={onClose} disabled={busy} style={secondaryButton}>Cancel</button>
+            <button type="submit" disabled={busy} style={{ ...primaryButton, opacity: busy ? 0.7 : 1, cursor: busy ? 'default' : 'pointer' }}>
+              {busy ? 'Closing…' : 'Close case'}
+            </button>
+          </div>
+        </form>
+      )}
+    </ModalShell>
   )
 }

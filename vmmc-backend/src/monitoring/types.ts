@@ -14,7 +14,25 @@ export type EventSubtype =
   | 'PEP_FOLLOWUP_MISSED'
   | 'IMMUNIZATION_OVERDUE'
   | 'DOCUMENT_REJECTED'
-  | 'MANUAL_REMINDER';
+  | 'MANUAL_REMINDER'
+  // Told to the person whose change request (job title, birth date, status, department) an administrator just decided.
+  | 'CHANGE_REQUEST_APPROVED'
+  | 'CHANGE_REQUEST_REJECTED'
+  // Told to the unit head and to every administrator when an escalation is opened for someone else's Exception event.
+  // One event per person told, so each one's bell, email and delivery record are their own.
+  | 'ESCALATION_NOTICE'
+  // Told to the person whose open Critical case an administrator closed after recording the physician's clearance.
+  // Its payload is the evidence: the physician's name, the day, the note and who recorded it.
+  | 'CRITICAL_CASE_CLOSED'
+  // Told to the person whose Hep B titer an administrator just approved. A reactive (immune) result is INFORMATIONAL (the
+  // app only); a non-reactive one is a WARNING that also goes out by text and email, because the person has to act on it.
+  // Neither message states the result.
+  | 'HEPB_TITER_APPROVED'
+  | 'HEPB_TITER_FOLLOW_UP'
+  // Told to the person whose uploaded immunization certificate an administrator just approved (the vaccine and dose were recorded
+  // from it). INFORMATIONAL: the app only, nothing is asked of the person. A rejected certificate gets DOCUMENT_REJECTED like any
+  // other document.
+  | 'IMMUNIZATION_APPROVED';
 
 export interface ComplianceRecordRow {
   id: string;

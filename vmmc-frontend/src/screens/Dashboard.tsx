@@ -6,12 +6,13 @@ import { motion, AnimatePresence } from 'framer-motion'
 import { AlertTriangle, CheckCircle2, FileText, ShieldCheck, Clock, Users, AlertCircle, BarChart3, TrendingDown, TrendingUp, ChevronLeft, Siren, Download, Check, Upload, User, CalendarDays, ArrowRight } from 'lucide-react'
 import { fadeRise } from '@/lib/motion'
 import { getRole, getPreciseRole } from '@/lib/auth'
-import { api } from '@/lib/api'
-import { SkeletonBlock, SkeletonCard } from '@/components/Skeleton'
+import { api, ApiError, ApiConnectionError } from '@/lib/api'
+import { DashboardSkeleton } from './DashboardSkeleton'
 import HeroBand from '@/components/HeroBand'
 import AdminLanding, { AdminPhoneOverview, type AdminOverview } from './AdminLanding'
 import { DEFAULT_TARGET_PERCENT, targetStatus } from '@/lib/compliance-target'
 import { formatFullDate, toCsv } from '@/lib/format'
+import { screeningRowLook } from '@/lib/screening-row'
 
 interface Escalation {
   id: string
@@ -28,6 +29,10 @@ interface ScreeningChecklistItem {
   label: string
   status: 'VERIFIED' | 'DUE' | 'MISSING'
   detail: string | null
+  /** The reviewer's reason when a document was rejected. Optional: an older backend does not send it. */
+  reason?: string | null
+  /** True on the Hep B row when the approved titer needs a follow-up. Optional: an older backend does not send it. */
+  followUp?: boolean
 }
 
 interface ScreeningProgress {
@@ -53,34 +58,6 @@ interface StaffOverview {
 }
 
 type Overview = StaffOverview | AdminOverview
-
-function DashboardSkeleton() {
-  return (
-    <>
-      {/* Mobile skeleton */}
-      <div className="sm:hidden">
-        <SkeletonBlock width="55%" height={22} style={{ marginBottom: 20 }} />
-        <div style={{ borderRadius: 20, padding: 20, background: '#f1f5f9', marginBottom: 16 }}>
-          <SkeletonBlock width="40%" height={11} style={{ marginBottom: 12, background: '#e2e8f0' }} />
-          <SkeletonBlock width="35%" height={26} style={{ marginBottom: 14, background: '#e2e8f0' }} />
-          <SkeletonBlock height={6} radius={999} style={{ background: '#e2e8f0' }} />
-        </div>
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12 }}>
-          {[0, 1, 2, 3].map(i => <SkeletonCard key={i} height={40} />)}
-        </div>
-      </div>
-
-      {/* Desktop skeleton */}
-      <div className="hidden sm:block" style={{ maxWidth: 1100, margin: '0 auto' }}>
-        <SkeletonBlock width={260} height={26} style={{ marginBottom: 24 }} />
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr 1fr', gap: 16, marginBottom: 24 }}>
-          {[0, 1, 2, 3].map(i => <SkeletonCard key={i} height={36} />)}
-        </div>
-        <SkeletonCard height={220} style={{ marginBottom: 24 }} />
-      </div>
-    </>
-  )
-}
 
 function EscalationsCard({ escalations, onAcknowledge, acknowledging }: { escalations: Escalation[]; onAcknowledge: (id: string) => void; acknowledging: string | null }) {
   const open = escalations.filter(e => e.status !== 'RESOLVED')
@@ -126,6 +103,14 @@ function EscalationsCard({ escalations, onAcknowledge, acknowledging }: { escala
   )
 }
 
+/** What to tell the person when a call failed. The server's own message is shown when it is a plain statement they can act on
+ * (for example "This account is not active"); anything else gets a neutral line instead of a raw status text. */
+function failureMessage(err: unknown, whatFailed: string) {
+  if (err instanceof ApiConnectionError) return `${whatFailed} The connection is slow or unavailable. Please check your signal and try again.`
+  if (err instanceof ApiError && (err.status === 401 || err.status === 403) && err.message) return err.message
+  return `${whatFailed} Something went wrong on our side. Please try again in a moment.`
+}
+
 const REPORTS = [
   { key: 'delinquency', label: 'Departmental Delinquency Log', path: '/reports/delinquency' },
   { key: 'clearance-summary', label: 'Institutional Clearance Summary', path: '/reports/clearance-summary' },
@@ -135,9 +120,11 @@ const REPORTS = [
 function ReportsExportCard() {
   const [exporting, setExporting] = useState<string | null>(null)
   const [exported, setExported] = useState<string | null>(null)
+  const [exportError, setExportError] = useState('')
 
   const handleExport = async (path: string, key: string, label: string) => {
     setExporting(key)
+    setExportError('')
     try {
       const rows = await api.get<Record<string, unknown>[]>(path)
       const csv = toCsv(rows)
@@ -150,8 +137,9 @@ function ReportsExportCard() {
       URL.revokeObjectURL(url)
       setExported(key)
       setTimeout(() => setExported(null), 2200)
-    } catch {
-      // best-effort — the button simply reverts to its normal state on failure
+    } catch (err) {
+      // Used to fail silently: the button just went back to "Export CSV" and nothing said the file was never made.
+      setExportError(failureMessage(err, `${label} could not be exported.`))
     } finally {
       setExporting(null)
     }
@@ -191,6 +179,11 @@ function ReportsExportCard() {
           </div>
         ))}
       </div>
+      {exportError && (
+        <div role="alert" style={{ marginTop: 12, background: '#fff5f5', border: '1px solid #feb2b2', color: '#9b1c1c', borderRadius: 12, padding: '12px 16px', fontSize: 13, fontWeight: 600 }}>
+          {exportError}
+        </div>
+      )}
     </motion.div>
   )
 }
@@ -237,15 +230,22 @@ function StatusDot({ verified }: { verified: boolean }) {
 }
 
 function ScreeningChecklistRow({ item }: { item: ScreeningChecklistItem }) {
-  const verified = item.status === 'VERIFIED'
+  // `done` is the green look. A Hep B titer that was approved but needs a follow-up counts in the ring yet is drawn amber.
+  const { done: verified, label } = screeningRowLook(item)
   const ink = verified ? '#101010' : '#7b381b'
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 11, minHeight: 32, padding: '0 14px 0 16px', borderRadius: 8, border: `1px solid ${verified ? '#e8edf3' : '#f6e2a3'}`, background: verified ? '#f7f9fc' : '#fffbe8', fontFamily: 'Poppins,sans-serif' }}>
-      <StatusDot verified={verified} />
-      <div style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 400, color: ink, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</div>
-      <div style={{ fontSize: 12, fontWeight: 600, color: verified ? '#006042' : ink, flexShrink: 0 }}>
-        {verified ? 'Verified' : item.detail}
+    <div style={{ borderRadius: 8, border: `1px solid ${verified ? '#e8edf3' : '#f6e2a3'}`, background: verified ? '#f7f9fc' : '#fffbe8', fontFamily: 'Poppins,sans-serif' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 11, minHeight: 30, padding: '0 14px 0 16px' }}>
+        <StatusDot verified={verified} />
+        <div style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 400, color: ink, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</div>
+        <div style={{ fontSize: 12, fontWeight: 600, color: verified ? '#006042' : ink, flexShrink: 0 }}>
+          {label}
+        </div>
       </div>
+      {/* Why a document was rejected, in the reviewer's own words, so the person knows what to fix before resubmitting. */}
+      {!verified && item.reason && (
+        <div style={{ padding: '0 14px 8px 43px', fontSize: 12, lineHeight: 1.4, color: ink, overflowWrap: 'anywhere' }}>Reason: {item.reason}</div>
+      )}
     </div>
   )
 }
@@ -318,21 +318,31 @@ function monthlyStats(data: MonthlyPoint[]) {
 
 export default function Dashboard() {
   const router = useRouter()
-  const [role, setRole] = useState<'staff' | 'admin'>('staff')
+  // Read before the first paint: this screen is only mounted on the client once the auth guard has passed, and the skeleton
+  // below has to be the right role's shape from the very first frame.
+  const [role] = useState<'staff' | 'admin'>(() => getRole())
   const [showAnalytics, setShowAnalytics] = useState(false)
   const [isUnitHead, setIsUnitHead] = useState(false)
   const [escalations, setEscalations] = useState<Escalation[]>([])
   const [acknowledging, setAcknowledging] = useState<string | null>(null)
   const [overview, setOverview] = useState<Overview | null>(null)
+  const [loadError, setLoadError] = useState('')
+  const [loadAttempt, setLoadAttempt] = useState(0)
 
   useEffect(() => {
-    setRole(getRole())
     setIsUnitHead(getPreciseRole() === 'UNIT_HEAD')
   }, [])
 
+  // A failed load used to be swallowed, which left the grey skeleton on screen for ever with no way out.
   useEffect(() => {
-    api.get<Overview>('/dashboard/overview').then(setOverview).catch(() => {})
-  }, [])
+    let cancelled = false
+    setLoadError('')
+    api
+      .get<Overview>('/dashboard/overview')
+      .then((data) => { if (!cancelled) setOverview(data) })
+      .catch((err) => { if (!cancelled) setLoadError(failureMessage(err, 'The dashboard could not be loaded.')) })
+    return () => { cancelled = true }
+  }, [loadAttempt])
 
   useEffect(() => {
     if (!isUnitHead) return
@@ -351,8 +361,18 @@ export default function Dashboard() {
     }
   }
 
+  if (!overview && loadError) {
+    return (
+      <div role="alert" style={{ background: '#fff', border: '1px solid #feb2b2', borderRadius: 20, padding: '32px 24px', maxWidth: 560, margin: '32px auto', textAlign: 'center', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
+        <AlertCircle size={28} color="#c53030" aria-hidden="true" />
+        <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 16, fontWeight: 800, color: '#1f3151', marginTop: 10 }}>We could not load your dashboard</div>
+        <p style={{ fontSize: 13, color: '#4a5568', lineHeight: 1.55, margin: '8px 0 18px' }}>{loadError}</p>
+        <button type="button" onClick={() => setLoadAttempt((n) => n + 1)} style={{ minHeight: 44, padding: '0 22px', border: 'none', borderRadius: 999, background: '#008541', color: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>Try again</button>
+      </div>
+    )
+  }
   if (!overview) {
-    return <DashboardSkeleton />
+    return <DashboardSkeleton role={role} />
   }
   const adminData = overview.role === 'admin' ? overview : null
   const staffData = overview.role === 'staff' ? overview : null
@@ -705,7 +725,7 @@ export default function Dashboard() {
         <div className="sm:-mx-6 sm:-mt-6 lg:-mx-12 lg:-mt-12" style={{ fontFamily: 'Poppins,sans-serif' }}>
           <HeroBand
             title={<>My <span style={{ color: '#80d4aa' }}>Health Clearance</span><br />&amp; Screening Center</>}
-            description="View your personal annual physical exam status, submit diagnostic files (Chest X-Rays, vaccine cards), and check pending clearance approvals."
+            description="View your personal annual physical exam status, submit diagnostic files (Chest X-Rays, Hep B titers), and check pending clearance approvals."
             chips={[{ icon: User, text: `${staffData?.totalPersonnel ?? 0} Staff Registered` }, { icon: CalendarDays, text: 'Birth-Month APE Cycle' }]}
           />
 

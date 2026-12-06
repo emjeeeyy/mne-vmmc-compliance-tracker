@@ -4,8 +4,10 @@ import { useEffect, useId, useState, useRef, type ReactNode } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import { CloudUpload, FileText, FileCheck, Clock, Camera, File, X, ChevronRight, ChevronDown } from 'lucide-react'
 import { fadeRise } from '@/lib/motion'
+import { SkeletonIconRow, SkeletonRegion } from '@/components/Skeleton'
 import { getRole } from '@/lib/auth'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
+import { todayInManila } from '@/lib/format'
 import { ReviewQueueTable, VerificationModal, type ReviewQueueEntry, type ReviewAction } from './DocumentVerification'
 
 /** Backend shape from POST /documents and GET /me/documents. */
@@ -55,6 +57,7 @@ function formatUploadedAt(iso: string) {
  * derive a human label from the submission's category/result(s). */
 function resultLabel(docType: string, cxrResult: DocumentEntry['cxrResult'], genexpertResult: DocumentEntry['genexpertResult']) {
   if (docType === 'HEPB_TITER') return 'Hepatitis B Titer'
+  if (docType === 'IMMUNIZATION') return 'Immunization Certificate'
   const hasCxr = cxrResult !== 'NOT_APPLICABLE'
   const hasGenexpert = genexpertResult !== 'NOT_APPLICABLE'
   if (hasCxr && hasGenexpert) return 'Chest X-Ray & GeneXpert Result'
@@ -107,9 +110,11 @@ function FormSelect({ id, value, onChange, placeholder, children }: { id: string
   )
 }
 
+type UploadCategory = 'APE' | 'HEPB_TITER' | 'IMMUNIZATION'
+
 interface UploadFormFieldsProps {
-  category: '' | 'APE' | 'HEPB_TITER'
-  setCategory: (v: 'APE' | 'HEPB_TITER') => void
+  category: '' | UploadCategory
+  setCategory: (v: UploadCategory) => void
   title: string
   setTitle: (v: string) => void
   facilityName: string
@@ -136,24 +141,25 @@ function UploadFormFields(p: UploadFormFieldsProps) {
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-x-7 gap-y-[22px]">
         <div>
           <label htmlFor={`${id}-category`} style={formLabelStyle}>Select Health Screening Category *</label>
-          <FormSelect id={`${id}-category`} value={p.category} onChange={v => p.setCategory(v as 'APE' | 'HEPB_TITER')} placeholder="Select a category">
+          <FormSelect id={`${id}-category`} value={p.category} onChange={v => p.setCategory(v as UploadCategory)} placeholder="Select a category">
             <option value="APE">1. Annual Physical Exam (APE)</option>
             <option value="HEPB_TITER">2. Hepatitis B Titer</option>
+            <option value="IMMUNIZATION">3. Immunization Certificate</option>
           </FormSelect>
         </div>
         <div>
           {/* The mockup labels this field "Select Health Screening Category" a second time, a Figma
               copy-paste slip (its placeholder is a document title), so it's built as Document Title. */}
           <label htmlFor={`${id}-title`} style={formLabelStyle}>Document Title</label>
-          <input id={`${id}-title`} value={p.title} onChange={e => p.setTitle(e.target.value)} placeholder="e.g. Chest Radiograph Report 2026" className={formInputClass} style={formInputStyle} />
+          <input id={`${id}-title`} value={p.title} onChange={e => p.setTitle(e.target.value)} placeholder={p.category === 'IMMUNIZATION' ? 'e.g. Influenza Vaccination Card 2026' : 'e.g. Chest Radiograph Report 2026'} className={formInputClass} style={formInputStyle} />
         </div>
         <div>
           <label htmlFor={`${id}-facility`} style={formLabelStyle}>Clinic / Diagnostic Facility Name</label>
-          <input id={`${id}-facility`} value={p.facilityName} onChange={e => p.setFacilityName(e.target.value)} placeholder="e.g. VMMC Radiology Department" className={formInputClass} style={formInputStyle} />
+          <input id={`${id}-facility`} value={p.facilityName} onChange={e => p.setFacilityName(e.target.value)} placeholder={p.category === 'IMMUNIZATION' ? 'e.g. The clinic that gave the vaccine' : 'e.g. VMMC Radiology Department'} className={formInputClass} style={formInputStyle} />
         </div>
         <div>
-          <label htmlFor={`${id}-date`} style={formLabelStyle}>Date Exam Conducted *</label>
-          <input id={`${id}-date`} type="date" value={p.examDate} onChange={e => p.setExamDate(e.target.value)} className={formInputClass} style={{ ...formInputStyle, color: p.examDate ? '#454545' : '#767676' }} />
+          <label htmlFor={`${id}-date`} style={formLabelStyle}>{p.category === 'IMMUNIZATION' ? 'Date Dose Given *' : 'Date Exam Conducted *'}</label>
+          <input id={`${id}-date`} type="date" value={p.examDate} max={todayInManila()} onChange={e => p.setExamDate(e.target.value)} className={formInputClass} style={{ ...formInputStyle, color: p.examDate ? '#454545' : '#767676' }} />
         </div>
         <div className="sm:col-span-2">
           <label htmlFor={`${id}-dept`} style={formLabelStyle}>Department *</label>
@@ -164,9 +170,12 @@ function UploadFormFields(p: UploadFormFieldsProps) {
       <div style={{ marginTop: 22 }}>{p.dropzone}</div>
 
       {/* No result fields: the TB DOTS reviewer reads the result from the file and records it when approving, so a
-          typo here can no longer raise a false clinical alert or hide a real one. */}
+          typo here can no longer raise a false clinical alert or hide a real one. The same goes for the vaccine and dose on
+          an immunization certificate. */}
       <p style={{ fontSize: 13, color: '#5f6b7d', lineHeight: 1.5, margin: '14px 0 0' }}>
-        You don&apos;t need to enter any results. The TB DOTS reviewer reads them from the file you upload.
+        {p.category === 'IMMUNIZATION'
+          ? "You don't need to enter the vaccine or the dose. The TB DOTS reviewer reads them from the certificate you upload."
+          : "You don't need to enter any results. The TB DOTS reviewer reads them from the file you upload."}
       </p>
 
       <div style={{ marginTop: 22 }}>
@@ -175,7 +184,7 @@ function UploadFormFields(p: UploadFormFieldsProps) {
           id={`${id}-notes`}
           value={p.notes}
           onChange={e => p.setNotes(e.target.value)}
-          placeholder="e.g. Chest radiograph shows clear lung fields. No active parenchymal lesion."
+          placeholder={p.category === 'IMMUNIZATION' ? 'e.g. This is my second dose of the series.' : 'e.g. Chest radiograph shows clear lung fields. No active parenchymal lesion.'}
           className={formInputClass}
           style={{ ...formInputStyle, height: 100, padding: '12px 14px', resize: 'none', display: 'block' }}
         />
@@ -220,7 +229,7 @@ export default function Upload() {
 
   const [pendingFile, setPendingFile] = useState<File | null>(null)
   const [uploadKey, setUploadKey] = useState('')
-  const [category, setCategory] = useState<'' | 'APE' | 'HEPB_TITER'>('')
+  const [category, setCategory] = useState<'' | UploadCategory>('')
   const [title, setTitle] = useState('')
   const [facilityName, setFacilityName] = useState('')
   const [examDate, setExamDate] = useState('')
@@ -294,7 +303,10 @@ export default function Upload() {
   const handleSaveClearanceRecord = async () => {
     if (!pendingFile) { setFormError('Please attach a file.'); return }
     if (!category) { setFormError('Please select a screening category.'); return }
-    if (!examDate) { setFormError('Please enter the exam date.'); return }
+    const isDose = category === 'IMMUNIZATION'
+    if (!examDate) { setFormError(isDose ? 'Please enter the date the dose was given.' : 'Please enter the exam date.'); return }
+    // The calendar stops at today, but a typed year gets past it. The server refuses a future date as well.
+    if (examDate > todayInManila()) { setFormError(isDose ? 'The date cannot be in the future. Enter the day the dose was actually given.' : 'The exam date cannot be in the future. Enter the day the exam was actually taken.'); return }
 
     setFormError('')
     setSubmitting(true)
@@ -345,7 +357,7 @@ export default function Upload() {
               </span>
             </motion.div>
 
-            {queueLoading && <div style={{ textAlign: 'center', padding: '40px 0', color: '#5f6b7d', fontSize: 13 }}>Loading…</div>}
+            {queueLoading && <SkeletonRegion label="Loading the review queue">{[0, 1, 2, 3].map(i => <SkeletonIconRow key={i} second="pill-and-date" />)}</SkeletonRegion>}
             {queueError && <div style={{ textAlign: 'center', padding: '20px 0', color: '#c53030', fontSize: 12, fontWeight: 700 }}>{queueError}</div>}
             <AnimatePresence initial={false}>
               {!queueLoading && pendingQueue.map((item, i) => (
@@ -479,7 +491,7 @@ export default function Upload() {
         </AnimatePresence>
 
         <div style={{ fontSize: 12, color: '#5f6b7d', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 12 }}>Recent Submissions</div>
-        {docsLoading && <div style={{ textAlign: 'center', padding: '20px 0', color: '#5f6b7d', fontSize: 13 }}>Loading…</div>}
+        {docsLoading && <SkeletonRegion label="Loading your submissions">{[0, 1, 2].map(i => <SkeletonIconRow key={i} />)}</SkeletonRegion>}
         <AnimatePresence initial={false}>
           {!docsLoading && documents.map((doc, i) => (
             <motion.div
@@ -522,7 +534,7 @@ export default function Upload() {
               <FileCheck size={14} strokeWidth={2.4} aria-hidden="true" /> Document Upload Portal
             </span>
             <h1 style={{ fontSize: 22, fontWeight: 700, color: '#111827', lineHeight: 1.3, margin: '16px 0 0' }}>Submit Health Screening Documents</h1>
-            <p style={{ fontSize: 13, color: '#5e6d85', lineHeight: 1.5, margin: '4px 0 0' }}>Upload your diagnostic reports, chest radiographs, or vaccination certificates directly to the VMMC TB DOTS Unit for review and clearance.</p>
+            <p style={{ fontSize: 13, color: '#5e6d85', lineHeight: 1.5, margin: '4px 0 0' }}>Upload your diagnostic reports, chest radiographs, Hep B titer results, or immunization certificates directly to the VMMC TB DOTS Program for review and clearance.</p>
           </motion.div>
 
           <motion.div custom={1} variants={fadeRise} initial="hidden" animate="visible" className="mx-auto w-full lg:w-[79.5%]"
@@ -582,7 +594,7 @@ export default function Upload() {
           >
             <h2 style={{ fontSize: 17, fontWeight: 700, color: '#111827', margin: '0 0 18px' }}>Recent Submissions</h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-              {docsLoading && <div style={{ textAlign: 'center', padding: '32px 0', color: '#5f6b7d', fontSize: 13 }}>Loading…</div>}
+              {docsLoading && <SkeletonRegion label="Loading your submissions" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>{[0, 1, 2].map(i => <SkeletonIconRow key={i} variant="bordered" end="badge" />)}</SkeletonRegion>}
               <AnimatePresence initial={false}>
                 {!docsLoading && documents.map((doc, i) => {
                   const badge = reviewBadgeStyles[doc.reviewStatus]
@@ -619,7 +631,7 @@ export default function Upload() {
               )}
             </div>
             <p style={{ fontSize: 12, color: '#5f6b7d', lineHeight: 1.6, margin: '20px 0 0', textAlign: 'center' }}>
-              Missing a previous submission? Contact the TB DOTS Unit archives to retrieve previous records.
+              Missing a previous submission? Contact an administrator to retrieve previous records.
             </p>
           </motion.div>
         </div>

@@ -3,11 +3,12 @@
 import { useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { User, CalendarDays, PieChart, Clock, AlertTriangle, CheckCircle2, Bell, ArrowRight, TrendingUp, TrendingDown, BarChart3, AlertCircle, Flame, Send, Check, RefreshCw } from 'lucide-react'
+import { User, CalendarDays, PieChart, Clock, AlertTriangle, CheckCircle2, Bell, ArrowRight, TrendingUp, TrendingDown, BarChart3, AlertCircle, Flame, Send, Check, RefreshCw, Timer } from 'lucide-react'
 import HeroBand from '@/components/HeroBand'
 import { fadeRise } from '@/lib/motion'
 import { api, ApiError } from '@/lib/api'
 import { DEFAULT_TARGET_PERCENT, reminderCadenceLabel, targetStatus, type ReminderCadence } from '@/lib/compliance-target'
+import { acknowledgmentTile, type AcknowledgmentStats } from '@/lib/acknowledgment'
 
 export interface DepartmentClearance { name: string; code: string; upToDate: number; dueSoon: number; overdue: number }
 export interface FollowUpEntry {
@@ -33,6 +34,8 @@ export interface AdminOverview {
   departmentClearance: DepartmentClearance[]
   followUps: FollowUpEntry[]
   followUpTotal: number
+  // Escalation time-to-acknowledge; optional so an older backend still renders, null when the backend could not read it.
+  acknowledgment?: AcknowledgmentStats | null
 }
 
 // Status colors for the charts. Validated together (scripts/validate_palette.js, light surface): lightness band,
@@ -58,6 +61,7 @@ export function withAdminDefaults(raw: AdminOverview): AdminOverview {
     departmentClearance: raw.departmentClearance ?? [],
     followUps: raw.followUps ?? [],
     followUpTotal: raw.followUpTotal ?? 0,
+    acknowledgment: raw.acknowledgment ?? null,
   }
 }
 
@@ -419,6 +423,23 @@ export function DepartmentRows({ data }: { data: DepartmentClearance[] }) {
   )
 }
 
+/** The average time from an escalation alert to its acknowledgment (paper p.12). The average counts only escalations that were
+ * acknowledged, so the number still waiting is shown under it. */
+function AcknowledgmentCard({ stats }: { stats: AcknowledgmentStats | null | undefined }) {
+  const tile = acknowledgmentTile(stats)
+  return (
+    <div className="md:col-span-2 xl:col-span-1" style={{ ...cardStyle, padding: '20px 24px', display: 'flex', alignItems: 'center', gap: 16 }}>
+      <span aria-hidden="true" style={{ width: 48, height: 48, borderRadius: 12, background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><Timer size={22} color="#2b6cb0" /></span>
+      <div style={{ minWidth: 0 }}>
+        <div style={{ fontSize: 12, fontWeight: 500, color: '#5f6b7d', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Avg. Time to Acknowledge</div>
+        <div style={{ fontSize: 28, fontWeight: 700, color: '#111827', lineHeight: 1.2 }}>{tile.value}</div>
+        <div style={{ fontSize: 12, color: '#5f6b7d' }}>{tile.basis}</div>
+        {tile.waiting && <div style={{ fontSize: 12, fontWeight: 600, color: '#92400e', marginTop: 2 }}>{tile.waiting}</div>}
+      </div>
+    </div>
+  )
+}
+
 /** Everything the desktop Health Overview has that the phone's "Hospital Metrics" screen was missing: the due-soon and
  * action-required counts, the department chart, the compliance ratio with its target, and the overdue follow-up list
  * with its working "Send Reminder". The phone keeps its own look; the charts and the follow-up list are the same
@@ -426,6 +447,7 @@ export function DepartmentRows({ data }: { data: DepartmentClearance[] }) {
 export function AdminPhoneOverview({ data: raw }: { data: AdminOverview }) {
   const data = withAdminDefaults(raw)
   const { clearanceCounts: counts } = data
+  const ack = acknowledgmentTile(data.acknowledgment)
   const phoneCard = { background: '#fff', borderRadius: 20, padding: 20, boxShadow: '0 2px 8px rgba(0,0,0,0.04)', marginBottom: 16 } as const
   const phoneTitle = { fontSize: 12, fontWeight: 800, color: '#1f3151', textTransform: 'uppercase', letterSpacing: '0.03em' } as const
   const tile = { background: '#fff', borderRadius: 16, padding: 16, boxShadow: '0 2px 8px rgba(0,0,0,0.04)', minWidth: 0 } as const
@@ -463,6 +485,14 @@ export function AdminPhoneOverview({ data: raw }: { data: AdminOverview }) {
       </motion.div>
 
       <div style={{ marginBottom: 16 }}><FollowUpCard data={data} /></div>
+
+      <motion.div custom={8} variants={fadeRise} initial="hidden" animate="visible" style={phoneCard}>
+        <div style={phoneTitle}>Avg. Time to Acknowledge</div>
+        <div style={{ fontSize: 12, color: '#5f6b7d', marginTop: 2 }}>From an escalation alert to its acknowledgment</div>
+        <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 22, fontWeight: 800, color: '#111827', marginTop: 10 }}>{ack.value}</div>
+        <div style={{ fontSize: 12, color: '#5f6b7d', marginTop: 2 }}>{ack.basis}</div>
+        {ack.waiting && <div style={{ fontSize: 12, fontWeight: 600, color: '#92400e', marginTop: 2 }}>{ack.waiting}</div>}
+      </motion.div>
     </>
   )
 }
@@ -532,7 +562,7 @@ export default function AdminLanding({ data: raw, onShowAnalytics, moreContent }
 
         <motion.div custom={7} variants={fadeRise} initial="hidden" animate="visible" style={{ marginTop: 24 }}>
           <h2 style={{ fontSize: 15, fontWeight: 700, color: '#111827', margin: '0 0 12px' }}>More Overview</h2>
-          <div className="grid grid-cols-1 md:grid-cols-2 gap-6" style={{ marginBottom: 24 }}>
+          <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-6" style={{ marginBottom: 24 }}>
             <div style={{ ...cardStyle, padding: '20px 24px', display: 'flex', alignItems: 'center', gap: 16 }}>
               <span aria-hidden="true" style={{ width: 48, height: 48, borderRadius: 12, background: '#ffe4e6', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}><AlertCircle size={22} color="#be123c" /></span>
               <div style={{ minWidth: 0 }}>
@@ -548,6 +578,7 @@ export default function AdminLanding({ data: raw, onShowAnalytics, moreContent }
               </div>
               <button onClick={onShowAnalytics} style={{ height: 40, padding: '0 18px', background: '#111625', color: '#fff', border: 'none', borderRadius: 8, fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>View Detailed Analytics ›</button>
             </div>
+            <AcknowledgmentCard stats={data.acknowledgment} />
           </div>
           {moreContent}
         </motion.div>

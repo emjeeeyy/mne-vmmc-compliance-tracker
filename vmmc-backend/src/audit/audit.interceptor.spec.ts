@@ -63,6 +63,13 @@ describe('deriveEntityType', () => {
     expect(deriveEntityType('/api/me/security/pin')).toBe('me-security');
   });
 
+  it('tells a check of an import file from the import itself, because one saves nothing and the other saves a lot', () => {
+    expect(deriveEntityType('/api/imports/check/immunization')).toBe('imports-check');
+    expect(deriveEntityType('/api/imports/commit/pep')).toBe('imports-commit');
+    expect(deriveEntityType('/api/imports/template/pre-employment')).toBe('imports');
+    expect(deriveEntityType('/api/imports/kinds')).toBe('imports');
+  });
+
   it('falls back to "me" for a bare /me path with no sub-resource', () => {
     expect(deriveEntityType('/api/me')).toBe('me');
   });

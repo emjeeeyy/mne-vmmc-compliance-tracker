@@ -99,8 +99,8 @@ export class MeController {
   }
 
   @Patch('security/two-factor')
-  updateTwoFactor(@CurrentUser() employee: EmployeeContext, @Body() dto: UpdateTwoFactorDto) {
-    return this.securityService.updateTwoFactor(employee, dto.enabled);
+  updateTwoFactor(@Body() dto: UpdateTwoFactorDto) {
+    return this.securityService.updateTwoFactor(dto.enabled);
   }
 
   @Get('privacy-settings')

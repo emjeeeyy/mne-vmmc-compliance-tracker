@@ -15,6 +15,13 @@ export interface RegistryPerson {
 export type CxrResult = 'CLEARED' | 'INFILTRATE' | 'PENDING' | 'NOT_APPLICABLE'
 export type GeneXpertResult = 'NOT_DETECTED' | 'DETECTED' | 'PENDING' | 'NOT_APPLICABLE'
 
+/** Set on a row cleared only because a physician cleared the person after a positive result (their Critical case was
+ * closed). The name and day come from the closure on file and are null if it cannot be found. */
+export interface ClinicalClearance {
+  physicianName: string | null
+  clearanceDate: string | null
+}
+
 export interface ApeRow extends RegistryPerson {
   bucket: RegistryBucket
   status: 'COMPLIANT' | 'PENDING' | 'NON_COMPLIANT' | 'OVERDUE'
@@ -24,6 +31,8 @@ export interface ApeRow extends RegistryPerson {
   genexpertResult: GeneXpertResult
   nextDueDate: string
   certificateAvailable: boolean
+  /** Optional on purpose: a new frontend can meet an old backend for a while after a deploy, which does not send it. */
+  clinicalClearance?: ClinicalClearance | null
 }
 
 export interface PreEmploymentRow extends RegistryPerson {
@@ -143,6 +152,73 @@ export function longDate(iso: string): string {
 }
 
 export const isoDay = (iso: string | null | undefined) => (iso ? iso.slice(0, 10) : '—')
+
+/** "Cleared by Dr. Elena Cruz on June 19, 2026", for a person whose Critical case was closed. Either part may be missing. */
+export function clinicalClearanceText(clearance: ClinicalClearance): string {
+  const who = clearance.physicianName?.trim() ? `Cleared by ${clearance.physicianName.trim()}` : 'Cleared by a physician'
+  return clearance.clearanceDate ? `${who} on ${longDate(clearance.clearanceDate)}` : who
+}
+
+/** One person's row of the unit head's Tracker (GET /compliance/tracker): everything the printable staff record may say.
+ * Deliberately nothing the tracker does not already show that person's unit head. */
+export interface StaffRecordSheet {
+  fullName: string
+  employeeId: string
+  jobTitle: string | null
+  department: { name: string }
+  status: 'COMPLIANT' | 'PENDING' | 'NON_COMPLIANT' | 'OVERDUE'
+  clinicalStatus: 'COMPLIANT' | 'CRITICAL' | 'PENDING'
+  dueDate: string
+  cxrResult: CxrResult
+  genexpertResult: GeneXpertResult
+  examDate: string | null
+}
+
+export interface RecordFact {
+  label: string
+  value: string
+  /** Red: a positive finding, a missed deadline or a critical case. */
+  danger?: boolean
+  /** Neutral ink instead of the sheet's green: nothing to celebrate and nothing wrong (a pending item, a due date). */
+  plain?: boolean
+}
+
+const SCREENING_STATUS_TEXT: Record<StaffRecordSheet['status'], string> = { COMPLIANT: 'Compliant', PENDING: 'Pending', NON_COMPLIANT: 'Non-Compliant', OVERDUE: 'Overdue' }
+const CLINICAL_STATUS_TEXT: Record<StaffRecordSheet['clinicalStatus'], string> = { COMPLIANT: 'Cleared', PENDING: 'No result yet', CRITICAL: 'Critical, needs clinical follow-up' }
+
+/** The lines of the printable staff record, in print order. The two statuses stay separate lines on purpose: someone can be
+ * on time yet critical, or free of findings yet overdue (the same two-status design the Tracker's strip and badge show). The
+ * result lines reuse the certificate's wording, so the two sheets never describe the same finding differently. */
+export function staffRecordFacts(record: StaffRecordSheet): RecordFact[] {
+  const hasExam = Boolean(record.examDate)
+  // Green is for a result that really is clear or negative; red for a positive one; a pending, unreported or missing result is neutral.
+  const facts: RecordFact[] = [
+    { label: 'Chest Radiograph Status', value: cxrText(record.cxrResult, hasExam), danger: isDangerFinding(record.cxrResult), plain: record.cxrResult !== 'CLEARED' && !isDangerFinding(record.cxrResult) },
+  ]
+  if (record.genexpertResult !== 'NOT_APPLICABLE') {
+    facts.push({ label: 'GeneXpert Status', value: genexpertText(record.genexpertResult, hasExam), danger: isDangerFinding(record.genexpertResult), plain: record.genexpertResult !== 'NOT_DETECTED' && !isDangerFinding(record.genexpertResult) })
+  }
+  facts.push(
+    { label: 'Annual Physical Exam Date', value: record.examDate ? longDate(record.examDate) : 'No exam on file', plain: !record.examDate },
+    { label: 'Annual Exam Due By', value: longDate(record.dueDate), plain: true },
+    {
+      label: 'Compliance Status',
+      value: SCREENING_STATUS_TEXT[record.status],
+      danger: record.status === 'OVERDUE' || record.status === 'NON_COMPLIANT',
+      plain: record.status === 'PENDING',
+    },
+    { label: 'Clinical Status', value: CLINICAL_STATUS_TEXT[record.clinicalStatus], danger: record.clinicalStatus === 'CRITICAL', plain: record.clinicalStatus === 'PENDING' },
+  )
+  return facts
+}
+
+/** The unit head's tracker title: the paper's "Staff Pulmonary Registry" names one section, so each head's own section goes
+ * after the dot ("Staff Registry · Oncology"). Until the department list has answered (or if it never does) the plain title
+ * stands, which is still correct. */
+export function registryTitle(departmentName?: string | null): string {
+  const name = departmentName?.trim()
+  return name ? `Staff Registry · ${name}` : 'Staff Registry'
+}
 
 /** Clamp a page index after the row count shrinks (a new search leaves fewer pages than before). */
 export function clampPage(page: number, total: number, pageSize: number): number {

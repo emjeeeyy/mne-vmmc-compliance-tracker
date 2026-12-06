@@ -62,7 +62,14 @@ const EVENT_TITLE: Record<string, string> = {
   PEP_FOLLOWUP_MISSED: 'Missed PEP Follow-up',
   IMMUNIZATION_OVERDUE: 'Immunization Dose Overdue',
   DOCUMENT_REJECTED: 'Document Needs Re-upload',
-  MANUAL_REMINDER: 'Manual Reminder from the TB DOTS Unit',
+  MANUAL_REMINDER: 'Manual Reminder from TB DOTS',
+  CHANGE_REQUEST_APPROVED: 'Change Request Approved',
+  CHANGE_REQUEST_REJECTED: 'Change Request Not Approved',
+  ESCALATION_NOTICE: 'Escalation Alert',
+  CRITICAL_CASE_CLOSED: 'Clinical Follow-up Closed',
+  HEPB_TITER_APPROVED: 'Hep B Titer Approved',
+  HEPB_TITER_FOLLOW_UP: 'Hep B Titer Follow-up Needed',
+  IMMUNIZATION_APPROVED: 'Immunization Record Approved',
 }
 
 export function eventTitle(subtype: string): string {

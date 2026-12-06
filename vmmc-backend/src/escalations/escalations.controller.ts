@@ -22,12 +22,15 @@ export class EscalationsController {
 
   @Patch(':id/acknowledge')
   @Roles('UNIT_HEAD', 'ADMIN')
-  acknowledge(@CurrentUser() employee: EmployeeContext, @Param('id') id: string) {
+  acknowledge(
+    @CurrentUser() employee: EmployeeContext,
+    @Param('id') id: string,
+  ) {
     return this.escalationsService.acknowledge(employee, id);
   }
 
   @Patch(':id/resolve')
-  @Roles('UNIT_HEAD', 'ADMIN')
+  @Roles('ADMIN')
   resolve(@CurrentUser() employee: EmployeeContext, @Param('id') id: string) {
     return this.escalationsService.resolve(employee, id);
   }

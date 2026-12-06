@@ -94,6 +94,49 @@ describe('buildApeRows', () => {
   });
 });
 
+describe('buildApeRows: a person cleared by a physician after a positive result', () => {
+  const record = (over: object = {}) => ({ employee_id: 'emp-1', status: 'COMPLIANT' as const, clinical_status: 'COMPLIANT' as const, due_date: '2026-08-31', approved_document_id: 'doc-pos', ...over });
+  const positive = { id: 'doc-pos', employee_id: 'emp-1', exam_date: '2026-06-02', cxr_result: 'INFILTRATE' as const, genexpert_result: 'NOT_APPLICABLE' as const };
+  const negative = { id: 'doc-neg', employee_id: 'emp-1', exam_date: '2026-06-02', cxr_result: 'CLEARED' as const, genexpert_result: 'NOT_DETECTED' as const };
+  const closure = { employee_id: 'emp-1', detected_at: '2026-06-20T02:00:00Z', payload: { physicianName: 'Dr. Cruz', clearanceDate: '2026-06-19' } };
+  const build = (rec: object, docs: object[], closures: object[] = []) =>
+    buildApeRows([ANA], [record(rec)], docs as never[], TODAY, closures as never[])[0];
+
+  it('is cleared and up to date, but gets no certificate, and shows who cleared them and when', () => {
+    const row = build({}, [positive], [closure]);
+    expect(row.bucket).toBe('UP_TO_DATE');
+    expect(row.certificateAvailable).toBe(false);
+    expect(row.clinicalClearance).toEqual({ physicianName: 'Dr. Cruz', clearanceDate: '2026-06-19' });
+  });
+
+  it('uses the newest closure when a later positive result reopened and closed the case again', () => {
+    const later = { employee_id: 'emp-1', detected_at: '2026-07-20T02:00:00Z', payload: { physicianName: 'Dr. Lim', clearanceDate: '2026-07-19' } };
+    expect(build({}, [positive], [closure, later]).clinicalClearance).toEqual({ physicianName: 'Dr. Lim', clearanceDate: '2026-07-19' });
+  });
+
+  it('still says cleared by a physician, with no name, if the closure cannot be found', () => {
+    expect(build({}, [positive]).clinicalClearance).toEqual({ physicianName: null, clearanceDate: null });
+    expect(build({}, [positive], [{ ...closure, payload: null }]).clinicalClearance).toEqual({ physicianName: null, clearanceDate: null });
+  });
+
+  it('is not shown for a person cleared by a normal negative exam, who keeps the certificate', () => {
+    const row = build({ approved_document_id: 'doc-neg' }, [negative, positive], [closure]);
+    expect(row.clinicalClearance).toBeNull();
+    expect(row.certificateAvailable).toBe(true);
+  });
+
+  it('is not shown while the case is still open: the person is CRITICAL and has no certificate', () => {
+    const row = build({ clinical_status: 'CRITICAL' }, [positive], [closure]);
+    expect(row.clinicalClearance).toBeNull();
+    expect(row.certificateAvailable).toBe(false);
+    expect(row.bucket).toBe('OVERDUE');
+  });
+
+  it('is not shown for someone who is not cleared at all', () => {
+    expect(build({ status: 'OVERDUE', approved_document_id: null }, [], [closure]).clinicalClearance).toBeNull();
+  });
+});
+
 describe('buildPreEmploymentRows', () => {
   const rows = buildPreEmploymentRows([ANA, BEN, CARLA], [
     { employee_id: 'emp-1', screening_result: 'Cleared', fit_for_duty: true, cleared_at: '2026-08-02T03:53:19Z' },

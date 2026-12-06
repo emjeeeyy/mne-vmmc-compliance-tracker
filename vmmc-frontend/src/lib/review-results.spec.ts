@@ -14,6 +14,15 @@ describe('initialResults', () => {
   })
 })
 
+describe('an immunization certificate has no test result', () => {
+  it('needs no result to approve, whatever the window holds', () => {
+    expect(reviewResultError('IMMUNIZATION', EMPTY_RESULTS)).toBeNull()
+  })
+  it('sends no result with the approval, even if a stray one is in the form', () => {
+    expect(resultPayload('IMMUNIZATION', { cxr: 'CLEARED', genexpert: 'DETECTED', titer: 'REACTIVE' })).toEqual({})
+  })
+})
+
 describe('hasPrefill', () => {
   it('is true only when something is filled in', () => {
     expect(hasPrefill(EMPTY_RESULTS)).toBe(false)

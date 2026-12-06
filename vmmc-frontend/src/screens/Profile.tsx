@@ -7,8 +7,12 @@ import { Lock, Smartphone, Shield, Activity, Check, User, LogOut, Clock, Chevron
 import { fadeRise } from '@/lib/motion'
 import { logout, getRole, getPreciseRole, getInitials, updateUser, type PreciseRole } from '@/lib/auth'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
+import { displayChangeValue, EMPLOYMENT_STATUS_OPTIONS } from '@/lib/employment-status'
 import { formatBirthDate, calculateAge, toCsv } from '@/lib/format'
+import { displayNameError } from '@/lib/name'
 import { PH_COUNTRY_CODE, isValidPhMobile, toE164, toNationalDigits } from '@/lib/phone'
+import { TWO_FACTOR_STATUS, twoFactorExplanation } from '@/lib/two-factor'
+import { SkeletonLine, SkeletonRegion, SkeletonTableRows, type SkeletonColumn } from '@/components/Skeleton'
 
 function apiErrorMessage(err: unknown, fallback: string) {
   if (err instanceof ApiError) return err.message || fallback
@@ -41,6 +45,12 @@ const AUDIT_COLUMNS: { label: string; width: string; icon: React.ReactNode }[] =
   { label: 'Action', width: '26%', icon: null },
   { label: 'Resource', width: '22%', icon: <Database size={15} color="#788ba5" aria-hidden="true" /> },
 ]
+
+/** The loading rows of the audit table, one shape per column of AUDIT_COLUMNS (same order, same widths). The administrator's
+ * User column is the employee ID over the name; staff see only their own ID, so theirs is a single line. */
+function auditSkeletonColumns(admin: boolean): SkeletonColumn[] {
+  return AUDIT_COLUMNS.map((c, i) => ({ width: c.width, kind: i === 1 && admin ? 'two-line' : 'line' }))
+}
 
 /** "2026-08-20 14:10:02" in local time, matching the mockup's audit-table format. */
 function formatAuditTimestamp(iso: string) {
@@ -160,6 +170,21 @@ function formatRelativeTime(iso: string | null) {
   return `${date.toLocaleDateString('en-US', { month: 'short', day: 'numeric', year: 'numeric' })}, ${timePart}`
 }
 
+/** Two-factor sign-in is required for every account (team decision, 6 December 2026; the paper's NFR-1), so there is nothing to
+ * switch: this says so, and where the code goes. `large` is the desktop admin card's size. */
+function TwoFactorRequiredNote({ email, large }: { email: string; large?: boolean }) {
+  return (
+    <div>
+      <div style={{ fontFamily: large ? 'Poppins,sans-serif' : undefined, fontSize: large ? 14 : 13, fontWeight: large ? 800 : 700, color: '#1f3151', marginBottom: large ? 6 : 4 }}>Two-factor authentication is required</div>
+      <div style={{ fontSize: large ? 13 : 12, color: '#5f6b7d', lineHeight: large ? 1.6 : 1.5 }}>{twoFactorExplanation(email)}</div>
+      <div style={{ display: 'flex', gap: large ? 12 : 10, background: '#f0fff4', border: '1px solid #c6f6d5', borderRadius: 14, padding: large ? 16 : 14, marginTop: large ? 24 : 16 }}>
+        <Check size={large ? 18 : 16} color="#008d46" strokeWidth={2.5} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
+        <span style={{ fontSize: large ? 13 : 12, fontWeight: 700, color: '#047857', lineHeight: large ? 1.6 : 1.5 }}>Always on for your account</span>
+      </div>
+    </div>
+  )
+}
+
 function ToggleSwitch({ checked, onChange, labelledBy }: { checked: boolean; onChange: () => void; labelledBy?: string }) {
   return (
     <button
@@ -182,6 +207,8 @@ export default function Profile() {
   const [jobTitle, setJobTitle] = useState('')
   const [employeeId, setEmployeeId] = useState('')
   const [birthDate, setBirthDate] = useState('')
+  /** The name, email and phone as last saved on the server: what closing Account Settings puts back. */
+  const savedContact = useRef({ displayName: '', email: '', phone: '' })
   const [saved, setSaved] = useState(false)
   const [saveError, setSaveError] = useState('')
   const [activeModal, setActiveModal] = useState<MobileModalKey | null>(null)
@@ -193,6 +220,9 @@ export default function Profile() {
   const [activityCursor, setActivityCursor] = useState<ActivityLogCursor | null>(null)
   const [activityLoadingMore, setActivityLoadingMore] = useState(false)
   const [activityError, setActivityError] = useState('')
+  // False until the first page of the person's own log has answered (or failed), so the table shows loading rows
+  // instead of flashing "No activity recorded yet" first.
+  const [activityLoaded, setActivityLoaded] = useState(false)
   const [loginHistoryEntries, setLoginHistoryEntries] = useState<LoginHistoryEntry[]>([])
   const [devices, setDevices] = useState<DeviceEntry[]>([])
   const [performanceStats, setPerformanceStats] = useState<PerformanceStats>({ reviews: 0, approvals: 0, approvalRate: 0 })
@@ -258,21 +288,22 @@ export default function Profile() {
   }, [])
 
   useEffect(() => {
-    api.get<{ fullName: string; email: string; phone: string | null; jobTitle: string | null; employeeId: string; birthDate: string; twoFactorEnabled: boolean; departmentId?: string }>('/me/profile')
+    api.get<{ fullName: string; email: string; phone: string | null; jobTitle: string | null; employeeId: string; birthDate: string; departmentId?: string }>('/me/profile')
       .then((data) => {
         setDepartmentId(data.departmentId ?? '')
         setDisplayName(data.fullName)
         setEmail(data.email)
         setPhone(data.phone ?? '')
+        savedContact.current = { displayName: data.fullName, email: data.email, phone: data.phone ?? '' }
         setJobTitle(data.jobTitle ?? '')
         setEmployeeId(data.employeeId)
         setBirthDate(data.birthDate)
-        setTwoFactorEnabled(data.twoFactorEnabled)
       })
       .catch(() => {})
     api.get<ActivityLogPage>(`/me/activity-logs?limit=${ACTIVITY_PAGE_SIZE}`)
       .then(page => { setActivityLogs(page.items); setActivityCursor(page.nextCursor) })
       .catch(err => setActivityError(apiErrorMessage(err, 'Could not load activity history.')))
+      .finally(() => setActivityLoaded(true))
     api.get<LoginHistoryEntry[]>('/me/login-history').then(setLoginHistoryEntries).catch(() => {})
     api.get<DeviceEntry[]>('/me/devices').then(setDevices).catch(() => {})
     api.get<Partial<typeof dataToggles>>('/me/privacy-settings')
@@ -330,18 +361,6 @@ export default function Profile() {
   const [pwAttempted, setPwAttempted] = useState(false)
   const [pwSaved, setPwSaved] = useState(false)
   const [passwordChangedLabel, setPasswordChangedLabel] = useState('Manage your account password')
-  const [twoFactorEnabled, setTwoFactorEnabled] = useState(false)
-
-  const toggleTwoFactor = async () => {
-    const next = !twoFactorEnabled
-    setTwoFactorEnabled(next) // optimistic — reverted below if the save fails
-    try {
-      await api.patch('/me/security/two-factor', { enabled: next })
-    } catch {
-      setTwoFactorEnabled(!next)
-    }
-  }
-
   const adminStats = [
     { label: 'Reviews', value: String(performanceStats.reviews), color: '#1f3151' },
     { label: 'Approvals', value: String(performanceStats.approvals), color: '#047857' },
@@ -350,7 +369,7 @@ export default function Profile() {
 
   const adminPrivacyRows: { icon: typeof Clock; color: string; bg: string; label: string; subtitle: string; view: AdminPrivacyView }[] = [
     { icon: Lock, color: '#4299e1', bg: '#ebf8ff', label: 'Change Password', subtitle: passwordChangedLabel, view: 'password' },
-    { icon: Smartphone, color: '#047857', bg: '#f0fff4', label: 'Two-Factor Authentication', subtitle: twoFactorEnabled ? 'Enabled' : 'Disabled', view: '2fa' },
+    { icon: Smartphone, color: '#047857', bg: '#f0fff4', label: 'Two-Factor Authentication', subtitle: 'Required for every account', view: '2fa' },
     { icon: Clock, color: '#92400e', bg: '#fffaf0', label: 'Login History', subtitle: loginHistoryEntries[0] ? `Last active ${formatRelativeTime(loginHistoryEntries[0].time)}` : 'View recent sign-ins', view: 'history' },
   ]
 
@@ -434,17 +453,17 @@ export default function Profile() {
     setSyncing(true)
     try {
       const [profile, logs, logins] = await Promise.all([
-        api.get<{ fullName: string; email: string; phone: string | null; jobTitle: string | null; employeeId: string; birthDate: string; twoFactorEnabled: boolean }>('/me/profile'),
+        api.get<{ fullName: string; email: string; phone: string | null; jobTitle: string | null; employeeId: string; birthDate: string }>('/me/profile'),
         api.get<ActivityLogPage>(`/me/activity-logs?limit=${ACTIVITY_PAGE_SIZE}`),
         api.get<LoginHistoryEntry[]>('/me/login-history'),
       ])
       setDisplayName(profile.fullName)
       setEmail(profile.email)
       setPhone(profile.phone ?? '')
+      savedContact.current = { displayName: profile.fullName, email: profile.email, phone: profile.phone ?? '' }
       setJobTitle(profile.jobTitle ?? '')
       setEmployeeId(profile.employeeId)
       setBirthDate(profile.birthDate)
-      setTwoFactorEnabled(profile.twoFactorEnabled)
       setActivityLogs(logs.items)
       setActivityCursor(logs.nextCursor)
       setActivityError('')
@@ -498,10 +517,23 @@ export default function Profile() {
       setSaveError(`Enter a 10-digit mobile number after ${PH_COUNTRY_CODE}, starting with 9 (e.g. 917 123 4567).`)
       return
     }
+    // The same rule the server enforces (lib/name.ts): the name is trimmed, at most 100 characters, with no < or > or line
+    // breaks. It is checked here only so the message appears at once; the server still decides.
+    const nameProblem = displayNameError(displayName)
+    if (nameProblem) {
+      setSaveError(nameProblem)
+      return
+    }
+    const savedName = displayName.trim()
     try {
-      await api.patch('/me/profile', { fullName: displayName, email, ...(phone ? { phone: toE164(phone) } : {}) })
+      await api.patch('/me/profile', { fullName: savedName, email, ...(phone ? { phone: toE164(phone) } : {}) })
+      // The server stores the address trimmed and lower-case, and the name trimmed, so show and remember them that way.
+      const savedEmail = email.trim().toLowerCase()
+      setDisplayName(savedName)
+      setEmail(savedEmail)
       setPhone(toE164(phone))
-      updateUser({ fullName: displayName, email }) // so the navbar shows the new name right away
+      savedContact.current = { displayName: savedName, email: savedEmail, phone: toE164(phone) }
+      updateUser({ fullName: savedName, email: savedEmail }) // so the navbar shows the new name right away
       setSaved(true)
       // Show "Saved!" briefly, then close the window (same as the password window: success message, then it closes).
       setTimeout(() => { setSaved(false); closeModal() }, 1400)
@@ -511,6 +543,20 @@ export default function Profile() {
   }
 
   const closeModal = () => { setActiveModal(null); setPrivacyView('list') }
+
+  // Closing Account Settings, by any route (the X, Escape, a click outside, or after a save), throws away unsaved edits and
+  // any error. Before, the window only hid: the fields are page-level state, so a rejected address was still there when it
+  // was reopened and looked like the saved one (found 5 December 2026 while testing the email change).
+  const previousModal = useRef<typeof activeModal>(null)
+  useEffect(() => {
+    if (previousModal.current === 'account' && activeModal !== 'account') {
+      setDisplayName(savedContact.current.displayName)
+      setEmail(savedContact.current.email)
+      setPhone(savedContact.current.phone)
+      setSaveError('')
+    }
+    previousModal.current = activeModal
+  }, [activeModal])
 
   useEffect(() => {
     if (!activeModal) return
@@ -701,6 +747,7 @@ export default function Profile() {
   const trailLoaded = role === 'admin' ? (auditTrail?.length ?? 0) : activityLogs.length
   const trailHasMore = Boolean(role === 'admin' ? auditTrailCursor : activityCursor)
   const trailCountLabel = `${trailLoaded}${trailHasMore ? '+ loaded' : ' total'}`
+  const trailLoading = role === 'admin' ? auditTrail === null : !activityLoaded
 
   return (
     <div>
@@ -875,21 +922,7 @@ export default function Profile() {
 
             {adminView === 'privacy' && adminPrivacyView === '2fa' && (
               <motion.div custom={1} variants={fadeRise} initial="hidden" animate="visible" style={{ background: '#fff', borderRadius: 20, padding: 20, boxShadow: '0 4px 12px rgba(0,0,0,0.05)' }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
-                  <div style={{ flex: 1 }}>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: '#1f3151', marginBottom: 4 }}>Enable Two-Factor Authentication</div>
-                    <div style={{ fontSize: 12, color: '#5f6b7d', lineHeight: 1.5 }}>Require a one-time verification code in addition to your password when signing in.</div>
-                  </div>
-                  <ToggleSwitch checked={twoFactorEnabled} onChange={toggleTwoFactor} />
-                </div>
-                {twoFactorEnabled && (
-                  <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ display: 'flex', gap: 10, background: '#f0fff4', border: '1px solid #c6f6d5', borderRadius: 14, padding: 14, marginTop: 16 }}>
-                    <Check size={16} color="#008d46" strokeWidth={2.5} style={{ flexShrink: 0, marginTop: 1 }} />
-                    <span style={{ fontSize: 12, fontWeight: 700, color: '#2f855a', lineHeight: 1.5 }}>
-                      Verification codes will be sent to your registered device on every new sign-in.
-                    </span>
-                  </motion.div>
-                )}
+                <TwoFactorRequiredNote email={email} />
               </motion.div>
             )}
 
@@ -936,7 +969,7 @@ export default function Profile() {
                       <div key={cr.id} style={{ background: '#fff', borderRadius: 16, padding: 14, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
                         <div style={{ fontSize: 13, fontWeight: 800, color: '#1f3151', textTransform: 'uppercase', marginBottom: 2 }}>{cr.employee?.fullName}</div>
                         <div style={{ fontSize: 12, color: '#5f6b7d', marginBottom: 8 }}>{cr.employee?.employeeId} • {fieldLabel}</div>
-                        <div style={{ fontSize: 12, color: '#1f3151', marginBottom: 4 }}>{cr.currentValue ?? '—'} → <strong>{cr.requestedValue}</strong></div>
+                        <div style={{ fontSize: 12, color: '#1f3151', marginBottom: 4 }}>{displayChangeValue(cr.fieldName, cr.currentValue)} → <strong>{displayChangeValue(cr.fieldName, cr.requestedValue)}</strong></div>
                         <div style={{ fontSize: 12, color: '#5f6b7d', marginBottom: 12 }}>&ldquo;{cr.reason}&rdquo;</div>
                         <div style={{ display: 'flex', gap: 8 }}>
                           <button
@@ -1244,21 +1277,7 @@ export default function Profile() {
 
                   {adminPrivacyView === '2fa' && (
                     <motion.div custom={2} variants={fadeRise} initial="hidden" animate="visible" style={{ background: '#fff', borderRadius: 24, padding: 32, boxShadow: '0 4px 12px rgba(0,0,0,0.05)' }}>
-                      <div style={{ display: 'flex', alignItems: 'center', gap: 20 }}>
-                        <div style={{ flex: 1 }}>
-                          <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 14, fontWeight: 800, color: '#1f3151', marginBottom: 6 }}>Enable Two-Factor Authentication</div>
-                          <div style={{ fontSize: 13, color: '#5f6b7d', lineHeight: 1.6 }}>Require a one-time verification code in addition to your password when signing in.</div>
-                        </div>
-                        <ToggleSwitch checked={twoFactorEnabled} onChange={toggleTwoFactor} />
-                      </div>
-                      {twoFactorEnabled && (
-                        <motion.div initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ display: 'flex', gap: 12, background: '#f0fff4', border: '1px solid #c6f6d5', borderRadius: 14, padding: 16, marginTop: 24 }}>
-                          <Check size={18} color="#008d46" strokeWidth={2.5} style={{ flexShrink: 0, marginTop: 1 }} />
-                          <span style={{ fontSize: 13, fontWeight: 700, color: '#2f855a', lineHeight: 1.6 }}>
-                            Verification codes will be sent to your registered device on every new sign-in.
-                          </span>
-                        </motion.div>
-                      )}
+                      <TwoFactorRequiredNote email={email} large />
                     </motion.div>
                   )}
 
@@ -1311,7 +1330,7 @@ export default function Profile() {
                             <div style={{ flex: 1, minWidth: 0 }}>
                               <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 15, fontWeight: 800, color: '#1f3151', textTransform: 'uppercase', marginBottom: 4 }}>{cr.employee?.fullName}</div>
                               <div style={{ fontSize: 12, color: '#5f6b7d', marginBottom: 8 }}>{cr.employee?.employeeId} • {fieldLabel}</div>
-                              <div style={{ fontSize: 13, color: '#1f3151', marginBottom: 4 }}>{cr.currentValue ?? '—'} → <strong>{cr.requestedValue}</strong></div>
+                              <div style={{ fontSize: 13, color: '#1f3151', marginBottom: 4 }}>{displayChangeValue(cr.fieldName, cr.currentValue)} → <strong>{displayChangeValue(cr.fieldName, cr.requestedValue)}</strong></div>
                               <div style={{ fontSize: 12, color: '#5f6b7d' }}>&ldquo;{cr.reason}&rdquo;</div>
                             </div>
                             <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
@@ -1416,15 +1435,15 @@ export default function Profile() {
               <h2 style={{ fontSize: 17, fontWeight: 700, color: '#111827', margin: 0 }}>Security Controls</h2>
               <div style={{ height: 1, background: '#eef1f5', margin: '16px 0 18px' }} />
               <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <button onClick={() => setActiveModal('2fa')} aria-label={`Two-factor authentication: ${twoFactorEnabled ? 'enabled' : 'disabled'}. Change setting.`}
-                  style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px', borderRadius: 12, textAlign: 'left', cursor: 'pointer', fontFamily: 'Poppins,sans-serif', background: twoFactorEnabled ? '#ecfdf5' : '#f7f9fc', border: `1px solid ${twoFactorEnabled ? '#a7f3d0' : '#e5e9f0'}` }}
+                <button onClick={() => setActiveModal('2fa')} aria-label="Two-factor authentication: required for every account. Show details."
+                  style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px', borderRadius: 12, textAlign: 'left', cursor: 'pointer', fontFamily: 'Poppins,sans-serif', background: '#ecfdf5', border: '1px solid #a7f3d0' }}
                 >
                   <ShieldCheck size={24} color="#047857" fill="#bbf7d0" aria-hidden="true" style={{ flexShrink: 0 }} />
                   <span style={{ flex: 1, minWidth: 0 }}>
                     <span style={{ display: 'block', fontSize: 15, fontWeight: 700, color: '#111827' }}>Two-Factor Authentication</span>
                     <span style={{ display: 'block', fontSize: 12, color: '#5f6b7d' }}>Email one-time code at sign-in</span>
                   </span>
-                  <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.04em', padding: '4px 8px', borderRadius: 4, background: twoFactorEnabled ? '#047857' : '#e2e8f0', color: twoFactorEnabled ? '#fff' : '#374151' }}>{twoFactorEnabled ? 'ENABLED' : 'DISABLED'}</span>
+                  <span style={{ fontSize: 11, fontWeight: 700, letterSpacing: '0.04em', padding: '4px 8px', borderRadius: 4, background: '#047857', color: '#fff' }}>{TWO_FACTOR_STATUS.toUpperCase()}</span>
                 </button>
                 {[
                   { icon: <Database size={24} color="#7e22ce" aria-hidden="true" />, title: 'Audit Trail', desc: 'Append-only log, cannot be altered', badge: 'ACTIVE', badgeBg: '#1e293b', badgeColor: '#fff' },
@@ -1502,6 +1521,7 @@ export default function Profile() {
                   </tr>
                 </thead>
                 <tbody>
+                  {trailLoading && <SkeletonTableRows columns={auditSkeletonColumns(role === 'admin')} rows={role === 'admin' ? 5 : AUDIT_ROWS_SHOWN} rowHeight={role === 'admin' ? 54 : 50} firstPadding="0 12px 0 24px" />}
                   {role === 'admin'
                     ? (auditTrail ?? []).map((e, i) => {
                         const asLog: ActivityLogEntry = { title: e.title, time: e.time, ip: null, action: e.action, entityType: e.entityType, entityRef: e.entityRef }
@@ -1531,7 +1551,7 @@ export default function Profile() {
               </table>
             </div>
             {role === 'admin' && auditTrailError && <div role="alert" style={{ padding: '16px 24px', fontSize: 13, fontWeight: 600, color: '#b42318' }}>{auditTrailError}</div>}
-            {role === 'admin' && auditTrail === null && <div role="status" style={{ padding: '24px', textAlign: 'center', fontSize: 13, color: '#5f6b7d' }}>Loading the audit trail…</div>}
+            {trailLoading && <p role="status" className="sr-only">Loading the audit trail</p>}
             {role === 'admin' && auditTrail !== null && auditTrail.length === 0 && !auditTrailError && <div style={{ padding: '28px 24px', textAlign: 'center', fontSize: 13, color: '#5f6b7d' }}>No activity recorded yet.</div>}
             {role === 'admin' && Boolean(auditTrailCursor) && (
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14, padding: '14px 24px', borderTop: '1px solid #eef1f5' }}>
@@ -1540,7 +1560,7 @@ export default function Profile() {
               </div>
             )}
             {role === 'staff' && activityError && <div role="alert" style={{ padding: '12px 24px', fontSize: 13, color: '#b42318' }}>{activityError}</div>}
-            {role !== 'admin' && activityLogs.length === 0 && !activityError && (
+            {role !== 'admin' && activityLoaded && activityLogs.length === 0 && !activityError && (
               <div style={{ padding: '28px 24px', textAlign: 'center', fontSize: 13, color: '#5f6b7d' }}>No activity recorded yet.</div>
             )}
           </motion.div>
@@ -1718,6 +1738,7 @@ export default function Profile() {
                       </tr>
                     </thead>
                     <tbody>
+                      {!activityLoaded && <SkeletonTableRows columns={auditSkeletonColumns(false)} rows={6} rowHeight={50} firstPadding="0 12px 0 24px" />}
                       {activityLogs.map((log, i) => (
                         <tr key={`${log.time}-${log.title}-${i}`} style={{ height: 50, borderTop: '1px solid #eef1f5', fontSize: 13, color: '#4b5563', letterSpacing: '0.02em' }}>
                           <td style={{ padding: '0 12px 0 24px', whiteSpace: 'nowrap' }}>{formatAuditTimestamp(log.time)}</td>
@@ -1729,7 +1750,8 @@ export default function Profile() {
                       ))}
                     </tbody>
                   </table>
-                  {activityLogs.length === 0 && !activityError && (
+                  {!activityLoaded && <p role="status" className="sr-only">Loading your activity</p>}
+                  {activityLoaded && activityLogs.length === 0 && !activityError && (
                     <div style={{ textAlign: 'center', color: '#5f6b7d', fontSize: 13, padding: '28px 24px' }}>No activity recorded yet.</div>
                   )}
                   {activityError && <div role="alert" style={{ padding: '12px 24px', color: '#b42318', fontSize: 13 }}>{activityError}</div>}
@@ -1743,7 +1765,22 @@ export default function Profile() {
 
               {activeModal === 'activity' && role === 'admin' && (
                 <div role="region" aria-label="System audit trail" tabIndex={0} style={{ overflow: 'auto', minHeight: 0, flex: '1 1 auto', overscrollBehavior: 'contain' }}>
-                  {auditTrail === null && <div role="status" style={{ textAlign: 'center', color: '#5f6b7d', fontSize: 13, padding: '28px 24px' }}>Loading the audit trail…</div>}
+                  {auditTrail === null && (
+                    // The same entry the loaded list draws: the action and its time (which wrap onto two lines on a phone, as
+                    // they do here), then the resource, then who did it. Same wrapping row, same line heights, so an entry is as tall.
+                    <SkeletonRegion label="Loading the audit trail" style={{ padding: '4px 22px 8px' }}>
+                      {[0, 1, 2, 3, 4, 5].map(i => (
+                        <div key={i} style={{ padding: '12px 0', borderTop: i > 0 ? '1px solid #eef1f5' : 'none' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '2px 10px', flexWrap: 'wrap' }}>
+                            <SkeletonLine width="100%" line={19.5} bar={13} style={{ width: `${[64, 62, 66, 63, 65, 62][i]}%` }} />
+                            <SkeletonLine width="100%" line={18} bar={12} style={{ width: 116 }} />
+                          </div>
+                          <SkeletonLine width="48%" line={18} bar={12} style={{ marginTop: 2 }} />
+                          <SkeletonLine width="72%" line={18} bar={12} style={{ marginTop: 2 }} />
+                        </div>
+                      ))}
+                    </SkeletonRegion>
+                  )}
                   {auditTrail !== null && auditTrail.length === 0 && !auditTrailError && (
                     <div style={{ textAlign: 'center', color: '#5f6b7d', fontSize: 13, padding: '28px 24px' }}>No activity recorded yet.</div>
                   )}
@@ -1778,7 +1815,7 @@ export default function Profile() {
                       <row.icon size={17} color="#1f3151" strokeWidth={1.5} />
                       <span style={{ flex: 1, fontSize: 13, fontWeight: 700, color: '#1f3151', textAlign: 'left' }}>{row.label}</span>
                       {row.view === '2fa' && (
-                        <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.04em', color: twoFactorEnabled ? '#047857' : '#5f6b7d' }}>{twoFactorEnabled ? 'ON' : 'OFF'}</span>
+                        <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.04em', color: '#047857' }}>{TWO_FACTOR_STATUS.toUpperCase()}</span>
                       )}
                       <ChevronRight size={16} color="#cbd5e0" />
                     </button>
@@ -1963,15 +2000,7 @@ export default function Profile() {
               )}
 
               {(activeModal === '2fa' || (activeModal === 'privacy' && privacyView === '2fa')) && (
-                <div>
-                  <p style={{ fontSize: 13, color: '#5f6b7d', lineHeight: 1.6, marginBottom: 16 }}>
-                    When on, each sign-in also asks for a one-time code sent to your email ({email || 'your account email'}).
-                  </p>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 12, background: '#f8fafc', borderRadius: 14, padding: '14px 16px' }}>
-                    <span id="twofa-label" style={{ flex: 1, fontSize: 13, fontWeight: 700, color: '#1f3151' }}>Require email code at sign-in</span>
-                    <ToggleSwitch checked={twoFactorEnabled} onChange={toggleTwoFactor} labelledBy="twofa-label" />
-                  </div>
-                </div>
+                <TwoFactorRequiredNote email={email} />
               )}
 
               {activeModal === 'changeRequests' && (
@@ -1985,7 +2014,7 @@ export default function Profile() {
                     <select
                       id="cr-field"
                       value={crFieldName}
-                      onChange={e => setCrFieldName(e.target.value)}
+                      onChange={e => { setCrFieldName(e.target.value); setCrRequestedValue('') }}
                       style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
                     >
                       {EDITABLE_FIELDS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
@@ -1994,14 +2023,27 @@ export default function Profile() {
 
                   <div style={{ marginBottom: 12 }}>
                     <label htmlFor="cr-value" style={{ display: 'block', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#5f6b7d', marginBottom: 6 }}>New Value</label>
-                    <input
-                      id="cr-value"
-                      type={crFieldName === 'birth_date' ? 'date' : 'text'}
-                      value={crRequestedValue}
-                      onChange={e => setCrRequestedValue(e.target.value)}
-                      placeholder={crFieldName === 'department_code' ? 'e.g. RAD' : ''}
-                      style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
-                    />
+                    {crFieldName === 'employment_status' ? (
+                      // A fixed list, not free text: every report and the sign-in check treat exactly "Active" as active.
+                      <select
+                        id="cr-value"
+                        value={crRequestedValue}
+                        onChange={e => setCrRequestedValue(e.target.value)}
+                        style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
+                      >
+                        <option value="">Choose a status…</option>
+                        {EMPLOYMENT_STATUS_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
+                      </select>
+                    ) : (
+                      <input
+                        id="cr-value"
+                        type={crFieldName === 'birth_date' ? 'date' : 'text'}
+                        value={crRequestedValue}
+                        onChange={e => setCrRequestedValue(e.target.value)}
+                        placeholder={crFieldName === 'department_code' ? 'e.g. RAD' : ''}
+                        style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
+                      />
+                    )}
                   </div>
 
                   <div style={{ marginBottom: 16 }}>
@@ -2039,7 +2081,7 @@ export default function Profile() {
                           <span style={{ fontSize: 13, fontWeight: 700, color: '#1f3151' }}>{fieldLabel}</span>
                           <span style={{ fontSize: 12, fontWeight: 800, color: statusStyle.color, background: statusStyle.bg, borderRadius: 999, padding: '2px 10px', textTransform: 'uppercase' }}>{cr.status}</span>
                         </div>
-                        <div style={{ fontSize: 12, color: '#5f6b7d' }}>{cr.currentValue ?? '—'} → {cr.requestedValue}</div>
+                        <div style={{ fontSize: 12, color: '#5f6b7d' }}>{displayChangeValue(cr.fieldName, cr.currentValue)} → {displayChangeValue(cr.fieldName, cr.requestedValue)}</div>
                         {cr.status === 'REJECTED' && cr.reviewNotes && (
                           <div style={{ fontSize: 12, color: '#b42318', marginTop: 4 }}>Reason: {cr.reviewNotes}</div>
                         )}

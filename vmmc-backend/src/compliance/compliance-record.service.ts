@@ -1,8 +1,10 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { ForbiddenException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { SupabaseService } from '../supabase/supabase.service';
+import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { EmployeeContext } from '../auth/types/role';
-import { computeCycleDates } from './sla-evaluator';
+import { computeCycleDates, timelineStatus } from './sla-evaluator';
 import { DossierResponse, TrackerEntry } from './types';
+import { ACTIVE_STATUS } from '../common/employment-status';
 
 interface EmployeeRow {
   id: string;
@@ -45,58 +47,86 @@ export class ComplianceRecordService {
   constructor(private readonly supabaseService: SupabaseService) {}
 
   // This was previously re-checked (SLA lookup + full active-employee fetch + upsert) on every
-  // single tracker/dossier read, which measurably slowed those endpoints down for no benefit —
-  // employees in this app are only ever added via seed scripts followed by a server restart
-  // (there's no runtime "create employee" endpoint), so once a cycle year has been provisioned
-  // in this process's lifetime, re-checking it again is pure overhead. Cached per cycle year.
+  // single tracker/dossier read, which measurably slowed those endpoints down for no benefit,
+  // so once a cycle year has been provisioned in this process's lifetime, re-checking it again on a
+  // read is pure overhead. Cached per cycle year, but ONLY after the upsert really succeeded (it used to be
+  // marked done even when the write failed, so one dropped connection meant no records for the whole
+  // process lifetime). Two things keep the cache from hiding a new hire:
+  //  - the nightly scan passes `force`, so everyone added since the last scan gets a record that night;
+  //  - `getCurrentCycleRecordId` creates a person's own record on the spot if it is missing (below).
   private readonly ensuredCycleYears = new Set<number>();
+  private readonly logger = new Logger(ComplianceRecordService.name);
 
-  /** Idempotent: creates this cycle's compliance_records row for every active employee under
-   * the APE SLA, but never touches status/clinical_status on a row that already exists. */
-  async ensureCurrentCycleRecords(cycleYear = new Date().getUTCFullYear()) {
-    if (this.ensuredCycleYears.has(cycleYear)) return;
-    const client = this.supabaseService.getClient();
-
-    const { data: apeSla } = await client
+  private async loadApeSla() {
+    const { data } = await this.supabaseService
+      .getClient()
       .from('sla_definitions')
       .select('id, first_reminder_days_before_birthday')
       .eq('tracking_type', 'APE')
       .eq('active', true)
       .maybeSingle();
+    return data as { id: string; first_reminder_days_before_birthday: number } | null;
+  }
+
+  private buildRecordRow(
+    employee: { id: string; birth_date: string },
+    apeSla: { id: string; first_reminder_days_before_birthday: number },
+    cycleYear: number,
+  ) {
+    const dates = computeCycleDates(new Date(employee.birth_date), cycleYear, apeSla.first_reminder_days_before_birthday);
+    return {
+      employee_id: employee.id,
+      sla_definition_id: apeSla.id,
+      cycle_year: cycleYear,
+      birthday_date: dates.birthdayDate,
+      window_open_date: dates.windowOpenDate,
+      due_date: dates.dueDate,
+    };
+  }
+
+  /** Idempotent: creates this cycle's compliance_records row for every active employee under
+   * the APE SLA, but never touches status/clinical_status on a row that already exists.
+   * `force` skips the once-per-process cache (the nightly scan uses it, to pick up people added since). */
+  async ensureCurrentCycleRecords(cycleYear = new Date().getUTCFullYear(), options: { force?: boolean } = {}) {
+    if (!options.force && this.ensuredCycleYears.has(cycleYear)) return;
+    const client = this.supabaseService.getClient();
+
+    const apeSla = await this.loadApeSla();
     if (!apeSla) return;
 
     const { data: employees } = await client
       .from('employees')
       .select('id, birth_date')
-      .eq('employment_status', 'ACTIVE');
+      .eq('employment_status', ACTIVE_STATUS)
+      .neq('role', SCREENING_EXEMPT_ROLE); // administrators are not screened (common/screened.ts)
     if (!employees || employees.length === 0) return;
 
-    const rows = employees.map((employee) => {
-      const dates = computeCycleDates(
-        new Date(employee.birth_date),
-        cycleYear,
-        apeSla.first_reminder_days_before_birthday,
-      );
-      return {
-        employee_id: employee.id,
-        sla_definition_id: apeSla.id,
-        cycle_year: cycleYear,
-        birthday_date: dates.birthdayDate,
-        window_open_date: dates.windowOpenDate,
-        due_date: dates.dueDate,
-      };
-    });
+    const rows = employees.map((employee) => this.buildRecordRow(employee, apeSla, cycleYear));
 
-    await client
+    const { error } = await client
       .from('compliance_records')
       .upsert(rows, { onConflict: 'employee_id,sla_definition_id,cycle_year', ignoreDuplicates: true });
+    if (error) {
+      // Not cached, so the next call tries again.
+      this.logger.error(`Could not create the ${cycleYear} compliance records: ${error.message}`);
+      return;
+    }
 
     this.ensuredCycleYears.add(cycleYear);
   }
 
-  /** The current cycle's compliance_records row id for an employee — documents link to this. */
+  /** The current cycle's compliance_records row id for an employee — documents link to this. If the person has no record
+   * yet (a new hire added since the last scan, in a server that has been up a while), it is created now, so their upload
+   * links to a real record and its approval changes something, instead of silently doing nothing. Administrators and
+   * people who are not active are not screened and get none (null). */
   async getCurrentCycleRecordId(employeeId: string, cycleYear = new Date().getUTCFullYear()): Promise<string | null> {
     await this.ensureCurrentCycleRecords(cycleYear);
+    const existing = await this.findRecordId(employeeId, cycleYear);
+    if (existing) return existing;
+    return this.createRecordFor(employeeId, cycleYear);
+  }
+
+  private async findRecordId(employeeId: string, cycleYear: number): Promise<string | null> {
     const { data } = await this.supabaseService
       .getClient()
       .from('compliance_records')
@@ -105,6 +135,90 @@ export class ComplianceRecordService {
       .eq('cycle_year', cycleYear)
       .maybeSingle();
     return data?.id ?? null;
+  }
+
+  private async createRecordFor(employeeId: string, cycleYear: number): Promise<string | null> {
+    const client = this.supabaseService.getClient();
+    const { data: employee } = await client
+      .from('employees')
+      .select('id, birth_date')
+      .eq('id', employeeId)
+      .eq('employment_status', ACTIVE_STATUS)
+      .neq('role', SCREENING_EXEMPT_ROLE)
+      .maybeSingle();
+    if (!employee) return null;
+    const apeSla = await this.loadApeSla();
+    if (!apeSla) return null;
+
+    const { error } = await client
+      .from('compliance_records')
+      .upsert(this.buildRecordRow(employee, apeSla, cycleYear), { onConflict: 'employee_id,sla_definition_id,cycle_year', ignoreDuplicates: true });
+    if (error) {
+      this.logger.error(`Could not create a ${cycleYear} compliance record on demand: ${error.message}`);
+      return null;
+    }
+    return this.findRecordId(employeeId, cycleYear);
+  }
+
+  /** An approved birth-date change: moves this year's birthday, window and deadline to the person's stored birth date.
+   *
+   * The three dates are written once, when the record is created, so before this an approved change updated only the
+   * employee row and the exam deadline stayed on the old birth month (found in the 5 Dec 2026 paper check). Left alone:
+   *  - a record that is already cleared (COMPLIANT): this year's clearance stands, and next year's record is created from the
+   *    new birth date;
+   *  - earlier years' records (history), and a person with no record yet (theirs is created from the new date).
+   * The timeline status is re-derived from the new dates (timelineStatus), so a person who was OVERDUE against the old month is
+   * not left OVERDUE with a deadline that is still ahead. Events already sent against the old dates are append-only and stay;
+   * the scan does not repeat a reminder type it has already sent for the record.
+   *
+   * Throws if the database fails, so the approval can say so and be retried (the update is the same each time).
+   * Returns true when the record was changed. */
+  async refreshCycleDates(employeeId: string, cycleYear = new Date().getUTCFullYear(), today: Date = new Date()): Promise<boolean> {
+    const client = this.supabaseService.getClient();
+
+    const { data: employee, error: employeeError } = await client
+      .from('employees')
+      .select('id, birth_date')
+      .eq('id', employeeId)
+      .maybeSingle<{ id: string; birth_date: string }>();
+    if (employeeError) throw new Error(employeeError.message);
+    if (!employee) return false;
+
+    const { data: record, error: recordError } = await client
+      .from('compliance_records')
+      .select('id, status, birthday_date, window_open_date, due_date')
+      .eq('employee_id', employeeId)
+      .eq('cycle_year', cycleYear)
+      .maybeSingle<{ id: string; status: TrackerEntry['status']; birthday_date: string; window_open_date: string; due_date: string }>();
+    if (recordError) throw new Error(recordError.message);
+    if (!record || record.status === 'COMPLIANT') return false;
+
+    const apeSla = await this.loadApeSla();
+    if (!apeSla) return false;
+
+    const dates = computeCycleDates(new Date(employee.birth_date), cycleYear, apeSla.first_reminder_days_before_birthday);
+    const status = timelineStatus(dates, today.toISOString().slice(0, 10));
+    if (
+      dates.birthdayDate === record.birthday_date &&
+      dates.windowOpenDate === record.window_open_date &&
+      dates.dueDate === record.due_date &&
+      status === record.status
+    ) {
+      return false;
+    }
+
+    const { error } = await client
+      .from('compliance_records')
+      .update({
+        birthday_date: dates.birthdayDate,
+        window_open_date: dates.windowOpenDate,
+        due_date: dates.dueDate,
+        status,
+        updated_at: today.toISOString(),
+      })
+      .eq('id', record.id);
+    if (error) throw new Error(error.message);
+    return true;
   }
 
   async getTracker(currentUser: EmployeeContext, search?: string, department?: string): Promise<TrackerEntry[]> {
@@ -119,7 +233,8 @@ export class ComplianceRecordService {
          departments!employees_department_id_fkey ( id, name, code ),
          compliance_records!inner ( ${RECORD_SELECT} )`,
       )
-      .eq('employment_status', 'ACTIVE')
+      .eq('employment_status', ACTIVE_STATUS)
+      .neq('role', SCREENING_EXEMPT_ROLE)
       .eq('compliance_records.cycle_year', cycleYear)
       .order('full_name');
 

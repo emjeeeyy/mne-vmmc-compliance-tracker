@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clampPage, cxrText, exposureDay, filterRows, genexpertText, longDate, matchesSearch, monthYear, type RegistryBucket, type RegistryPerson } from './registry'
+import { clampPage, clinicalClearanceText, cxrText, exposureDay, filterRows, genexpertText, longDate, matchesSearch, monthYear, registryTitle, staffRecordFacts, type RegistryBucket, type RegistryPerson, type StaffRecordSheet } from './registry'
 
 const person = (over: Partial<RegistryPerson> & { bucket?: RegistryBucket } = {}) => ({
   id: 'e1',
@@ -69,6 +69,81 @@ describe('date formatting is timezone-stable', () => {
   it('longDate formats a plain date and a timestamp', () => {
     expect(longDate('2026-09-05')).toBe('September 5, 2026')
     expect(longDate('2026-09-05T08:30:00Z')).toBe('September 5, 2026')
+  })
+})
+
+describe('staffRecordFacts — the unit head\'s printable staff record', () => {
+  const record = (over: Partial<StaffRecordSheet> = {}): StaffRecordSheet => ({
+    fullName: 'Pio Ramirez',
+    employeeId: 'VMMC-25-0024',
+    jobTitle: 'Pulmonary Medicine Staff',
+    department: { name: 'Pulmonary Medicine' },
+    status: 'COMPLIANT',
+    clinicalStatus: 'COMPLIANT',
+    dueDate: '2026-12-31',
+    cxrResult: 'CLEARED',
+    genexpertResult: 'NOT_DETECTED',
+    examDate: '2026-11-01',
+    ...over,
+  })
+  const byLabel = (r: StaffRecordSheet) => Object.fromEntries(staffRecordFacts(r).map((f) => [f.label, f]))
+
+  it('a cleared person reads cleared and compliant, with the exam and due dates in words', () => {
+    const f = byLabel(record())
+    expect(f['Chest Radiograph Status']).toMatchObject({ value: 'Cleared', danger: false, plain: false })
+    expect(f['GeneXpert Status']).toMatchObject({ value: 'MTB Not Detected', danger: false, plain: false })
+    expect(f['Annual Physical Exam Date'].value).toBe('November 1, 2026')
+    expect(f['Annual Exam Due By'].value).toBe('December 31, 2026')
+    expect(f['Compliance Status']).toMatchObject({ value: 'Compliant', danger: false })
+    expect(f['Clinical Status']).toMatchObject({ value: 'Cleared', danger: false })
+  })
+
+  it('a positive finding is flagged red and the clinical status says it needs follow-up', () => {
+    const f = byLabel(record({ cxrResult: 'INFILTRATE', genexpertResult: 'DETECTED', clinicalStatus: 'CRITICAL' }))
+    expect(f['Chest Radiograph Status']).toMatchObject({ value: 'Infiltrate noted', danger: true })
+    expect(f['GeneXpert Status']).toMatchObject({ value: 'MTB Detected', danger: true })
+    expect(f['Clinical Status']).toMatchObject({ value: 'Critical, needs clinical follow-up', danger: true })
+  })
+
+  it('someone with no exam on file gets no GeneXpert line and no invented dates or results', () => {
+    const f = byLabel(record({ examDate: null, cxrResult: 'NOT_APPLICABLE', genexpertResult: 'NOT_APPLICABLE', status: 'PENDING', clinicalStatus: 'PENDING' }))
+    expect(f['GeneXpert Status']).toBeUndefined()
+    expect(f['Chest Radiograph Status']).toMatchObject({ value: 'No exam on file', danger: false, plain: true }) // never green: nothing was cleared
+    expect(f['Annual Physical Exam Date']).toMatchObject({ value: 'No exam on file', plain: true })
+    expect(f['Compliance Status']).toMatchObject({ value: 'Pending', danger: false, plain: true })
+    expect(f['Clinical Status']).toMatchObject({ value: 'No result yet', plain: true })
+  })
+
+  it('keeps the two statuses separate: overdue yet free of findings, and on time yet critical', () => {
+    const overdue = byLabel(record({ status: 'OVERDUE', clinicalStatus: 'COMPLIANT' }))
+    expect(overdue['Compliance Status']).toMatchObject({ value: 'Overdue', danger: true })
+    expect(overdue['Clinical Status'].danger).toBe(false)
+    const onTimeCritical = byLabel(record({ status: 'COMPLIANT', clinicalStatus: 'CRITICAL' }))
+    expect(onTimeCritical['Compliance Status'].danger).toBe(false)
+    expect(onTimeCritical['Clinical Status'].danger).toBe(true)
+    expect(byLabel(record({ status: 'NON_COMPLIANT' }))['Compliance Status']).toMatchObject({ value: 'Non-Compliant', danger: true })
+  })
+})
+
+describe('registryTitle — the unit head\'s tracker heading names their own section', () => {
+  it.each(['Oncology', 'Heart Institute', 'Neurology', 'Gastroenterology', 'Nephrology', 'Pulmonary Medicine'])(
+    'puts "%s" after the dot, never another section\'s name',
+    (name) => expect(registryTitle(name)).toBe(`Staff Registry · ${name}`),
+  )
+  it('falls back to the plain title while the department is unknown, never "Pulmonary" or "undefined"', () => {
+    for (const unknown of [undefined, null, '', '   ']) expect(registryTitle(unknown)).toBe('Staff Registry')
+  })
+  it('trims stray spaces around the name', () => expect(registryTitle('  Oncology ')).toBe('Staff Registry · Oncology'))
+})
+
+describe('clinicalClearanceText', () => {
+  it('names the physician and the day', () => {
+    expect(clinicalClearanceText({ physicianName: 'Dr. Elena Cruz', clearanceDate: '2026-06-19' })).toBe('Cleared by Dr. Elena Cruz on June 19, 2026')
+  })
+  it('still reads sensibly when the closure on file cannot be found', () => {
+    expect(clinicalClearanceText({ physicianName: null, clearanceDate: null })).toBe('Cleared by a physician')
+    expect(clinicalClearanceText({ physicianName: '  ', clearanceDate: '2026-06-19' })).toBe('Cleared by a physician on June 19, 2026')
+    expect(clinicalClearanceText({ physicianName: 'Dr. Cruz', clearanceDate: null })).toBe('Cleared by Dr. Cruz')
   })
 })
 

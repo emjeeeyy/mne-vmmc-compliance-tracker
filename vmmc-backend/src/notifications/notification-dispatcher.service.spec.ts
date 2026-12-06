@@ -1,6 +1,8 @@
+import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { EscalationsService } from '../escalations/escalations.service';
 import { SupabaseService } from '../supabase/supabase.service';
+import { InMemoryDatabase } from '../test-utils/in-memory-supabase';
 import { createSupabaseClientMock } from '../test-utils/supabase-chain-mock';
 import { EmailChannel } from './channels/email.channel';
 import { SmsChannel } from './channels/sms.channel';
@@ -8,7 +10,9 @@ import { NotificationDispatcherService } from './notification-dispatcher.service
 
 function serviceWith(result: { data: unknown; error: unknown }) {
   const { client } = createSupabaseClientMock([result]);
-  const supabase = { getClient: jest.fn(() => client) } as unknown as SupabaseService;
+  const supabase = {
+    getClient: jest.fn(() => client),
+  } as unknown as SupabaseService;
   const service = new NotificationDispatcherService(
     supabase,
     {} as SmsChannel,
@@ -23,14 +27,21 @@ describe('NotificationDispatcherService', () => {
   it('returns read state for the caller’s in-app notifications', async () => {
     const readAt = '2026-11-24T09:00:00.000Z';
     const { service } = serviceWith({
-      data: [{
-        id: 'notification-1',
-        status: 'SENT',
-        sent_at: '2026-11-24T08:00:00.000Z',
-        created_at: '2026-11-24T08:00:00.000Z',
-        read_at: readAt,
-        events: { event_type: 'WARNING', event_subtype: 'FIRST_REMINDER', severity: 1, message: 'A reminder' },
-      }],
+      data: [
+        {
+          id: 'notification-1',
+          status: 'SENT',
+          sent_at: '2026-11-24T08:00:00.000Z',
+          created_at: '2026-11-24T08:00:00.000Z',
+          read_at: readAt,
+          events: {
+            event_type: 'WARNING',
+            event_subtype: 'FIRST_REMINDER',
+            severity: 1,
+            message: 'A reminder',
+          },
+        },
+      ],
       error: null,
     });
 
@@ -41,7 +52,10 @@ describe('NotificationDispatcherService', () => {
   });
 
   it('marks only unread in-app notifications belonging to the caller', async () => {
-    const { service, client } = serviceWith({ data: [{ id: 'notification-1' }], error: null });
+    const { service, client } = serviceWith({
+      data: [{ id: 'notification-1' }],
+      error: null,
+    });
 
     const result = await service.markMineRead('employee-1');
 
@@ -64,5 +78,372 @@ describe('NotificationDispatcherService', () => {
     const { service } = serviceWith({ data: null, error });
 
     await expect(service.markMineRead('employee-1')).rejects.toBe(error);
+  });
+});
+
+/**
+ * The escalation notice: when an Exception event opens an escalation, the unit head and every administrator are told
+ * (paper pp.10 and 50). Real dispatcher and real escalation service over the in-memory database; only the senders are fakes.
+ */
+interface SendResult {
+  status: string;
+  providerRef: string | null;
+  retryCount: number;
+}
+
+describe('NotificationDispatcherService: escalation notices', () => {
+  const BREACH = {
+    id: 'evt-breach',
+    employee_id: 'emp-ana',
+    compliance_record_id: 'rec-ana',
+    event_type: 'EXCEPTION' as const,
+    event_subtype: 'SLA_BREACH',
+    severity: 2,
+    message: 'Birth-month deadline passed with no approved clearance.',
+    detected_at: '2026-07-01T00:00:00.000Z',
+  };
+
+  function world(options: { unitHeadId?: string | null } = {}) {
+    const db = new InMemoryDatabase();
+    const supabase = {
+      getClient: () => db.client,
+    } as unknown as SupabaseService;
+    db.seed('departments', {
+      id: 'dept-onc',
+      name: 'Oncology',
+      code: 'ONC',
+      unit_head_id:
+        options.unitHeadId === undefined ? 'emp-head' : options.unitHeadId,
+    });
+    db.seed('departments', {
+      id: 'dept-hr',
+      name: 'Human Resources',
+      code: 'HR',
+    });
+    db.seed('sla_definitions', {
+      id: 'sla-ape',
+      name: 'APE',
+      tracking_type: 'APE',
+    });
+    const person = (
+      id: string,
+      name: string,
+      role: string,
+      department: string,
+      extra: Record<string, unknown> = {},
+    ) =>
+      db.seed('employees', {
+        id,
+        employee_id: `VMMC-${id}`,
+        full_name: name,
+        email: `${id}@example.test`,
+        phone: '09171234567',
+        role,
+        department_id: department,
+        birth_date: '1990-06-20',
+        ...extra,
+      });
+    person('emp-ana', 'Ana Reyes', 'STAFF', 'dept-onc', {
+      created_at: '2026-01-05T00:00:00.000Z',
+    });
+    person('emp-head', 'Dr. Santos', 'UNIT_HEAD', 'dept-onc', {
+      created_at: '2026-01-02T00:00:00.000Z',
+    });
+    person('emp-admin', 'Dr. Lim', 'ADMIN', 'dept-hr', {
+      created_at: '2026-01-01T00:00:00.000Z',
+    });
+    person('emp-admin-2', 'Ms. Tan', 'ADMIN', 'dept-hr', {
+      created_at: '2026-01-04T00:00:00.000Z',
+    });
+    db.seed('compliance_records', {
+      id: 'rec-ana',
+      employee_id: 'emp-ana',
+      sla_definition_id: 'sla-ape',
+      cycle_year: 2026,
+      birthday_date: '2026-06-20',
+      window_open_date: '2026-06-06',
+      due_date: '2026-06-30',
+      status: 'OVERDUE',
+    });
+    db.seed('events', {
+      id: BREACH.id,
+      employee_id: BREACH.employee_id,
+      compliance_record_id: BREACH.compliance_record_id,
+      event_type: 'EXCEPTION',
+      event_subtype: 'SLA_BREACH',
+      severity: 2,
+      message: BREACH.message,
+    });
+
+    const sms = {
+      send: jest.fn<Promise<SendResult>, [string]>().mockResolvedValue({
+        status: 'SENT',
+        providerRef: 'sms-1',
+        retryCount: 0,
+      }),
+    };
+    const email = {
+      send: jest.fn<Promise<SendResult>, [string]>().mockResolvedValue({
+        status: 'SENT',
+        providerRef: 'mail-1',
+        retryCount: 0,
+      }),
+    };
+    const config = {
+      get: jest.fn().mockReturnValue('https://vmmc.example.test'),
+    };
+    const service = new NotificationDispatcherService(
+      supabase,
+      sms as never,
+      email as never,
+      new EscalationsService(supabase),
+      config as never,
+    );
+
+    const notices = () =>
+      db.all('events').filter((e) => e.event_subtype === 'ESCALATION_NOTICE');
+    const noticeFor = (id: string) =>
+      notices().find((e) => e.employee_id === id);
+    const notificationsFor = (id: string) =>
+      db.all('notifications').filter((n) => n.employee_id === id);
+    const emailTo = (address: string) =>
+      email.send.mock.calls.find((call) => call[0] === address) as unknown as
+        [string, string, string, string] | undefined;
+    return {
+      db,
+      service,
+      sms,
+      email,
+      notices,
+      noticeFor,
+      notificationsFor,
+      emailTo,
+    };
+  }
+
+  let errorLog: jest.SpyInstance;
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    errorLog = jest
+      .spyOn(Logger.prototype, 'error')
+      .mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('tells the unit head and every administrator, in the app and by email, and nobody by text message', async () => {
+    const w = world();
+
+    await w.service.handleEvent(BREACH);
+
+    expect(w.notices().map((e) => e.employee_id)).toEqual([
+      'emp-head',
+      'emp-admin',
+      'emp-admin-2',
+    ]);
+    for (const id of ['emp-head', 'emp-admin', 'emp-admin-2']) {
+      expect(
+        w
+          .notificationsFor(id)
+          .map((n) => [n.channel, n.status])
+          .sort(),
+      ).toEqual([
+        ['EMAIL', 'SENT'],
+        ['IN_APP', 'SENT'],
+      ]);
+    }
+    // The overdue person's own three notices are unchanged: in-app, text and email.
+    expect(
+      w
+        .notificationsFor('emp-ana')
+        .map((n) => n.channel)
+        .sort(),
+    ).toEqual(['EMAIL', 'IN_APP', 'SMS']);
+    expect(w.sms.send).toHaveBeenCalledTimes(1);
+    expect(w.sms.send.mock.calls[0][0]).toBe('09171234567'); // Ana's only
+    expect(errorLog).not.toHaveBeenCalled();
+  });
+
+  it('writes each notice as its own Exception event for the person told, with the escalation recorded in its payload', async () => {
+    const w = world();
+
+    await w.service.handleEvent(BREACH);
+
+    const escalation = w.db.all('escalations')[0];
+    expect(w.noticeFor('emp-head')).toMatchObject({
+      event_type: 'EXCEPTION',
+      severity: 2,
+      compliance_record_id: null,
+      payload: {
+        sourceId: escalation.id,
+        subjectId: 'emp-ana',
+        escalationEventId: 'evt-breach',
+      },
+    });
+  });
+
+  it('words the notice for where each person acts, and names the person and the deadline', async () => {
+    const w = world();
+
+    await w.service.handleEvent(BREACH);
+
+    expect(w.noticeFor('emp-head')!.message).toBe(
+      'Escalation opened for Ana Reyes (VMMC-emp-ana, Oncology). The clearance deadline of Jun 30, 2026 has passed with no approved clearance. Please acknowledge it on your dashboard.',
+    );
+    expect(w.noticeFor('emp-admin')!.message).toBe(
+      'Escalation opened for Ana Reyes (VMMC-emp-ana, Oncology). The clearance deadline of Jun 30, 2026 has passed with no approved clearance. Open Escalations in Notifications to follow it up.',
+    );
+  });
+
+  it('sends the head to the dashboard and the administrators to Notifications, naming the person in the subject', async () => {
+    const w = world();
+
+    await w.service.handleEvent(BREACH);
+
+    const [, headSubject, , headHtml] = w.emailTo('emp-head@example.test')!;
+    expect(headSubject).toBe('VMMC escalation: Ana Reyes needs follow-up');
+    expect(headHtml).toContain('https://vmmc.example.test/dashboard');
+    const [, , , adminHtml] = w.emailTo('emp-admin@example.test')!;
+    expect(adminHtml).toContain('https://vmmc.example.test/notifications');
+  });
+
+  it('puts the notice in the bell of the person told, and not in the overdue person’s', async () => {
+    const w = world();
+
+    await w.service.handleEvent(BREACH);
+
+    const head = await w.service.listMine('emp-head');
+    expect(head).toHaveLength(1);
+    expect(head[0]).toMatchObject({
+      eventType: 'EXCEPTION',
+      eventSubtype: 'ESCALATION_NOTICE',
+    });
+    expect(head[0].message).toContain('Ana Reyes');
+    const ana = await w.service.listMine('emp-ana');
+    expect(
+      (ana as { eventSubtype: string }[]).map((n) => n.eventSubtype),
+    ).toEqual(['SLA_BREACH']);
+  });
+
+  it('tells no one a second time when the same event is handled again', async () => {
+    const w = world();
+
+    await w.service.handleEvent(BREACH);
+    const emailsAfterFirst = w.email.send.mock.calls.length;
+    await w.service.handleEvent(BREACH);
+
+    expect(w.notices()).toHaveLength(3);
+    expect(w.db.all('escalations')).toHaveLength(1);
+    expect(w.notificationsFor('emp-head')).toHaveLength(2);
+    // Only the overdue person's own notices repeat on a repeat call (that has always been the caller's job to prevent).
+    expect(w.email.send.mock.calls.length - emailsAfterFirst).toBe(1);
+  });
+
+  it('carries no clinical detail: a clinical alert is named as an alert only', async () => {
+    const w = world();
+    w.db.seed('events', {
+      id: 'evt-clinical',
+      employee_id: 'emp-ana',
+      compliance_record_id: 'rec-ana',
+      event_type: 'EXCEPTION',
+      event_subtype: 'CLINICAL_ALERT',
+      severity: 2,
+      message:
+        'Approved result is positive — restricted pending clinical review.',
+    });
+
+    await w.service.handleEvent({
+      ...BREACH,
+      id: 'evt-clinical',
+      event_subtype: 'CLINICAL_ALERT',
+      message:
+        'Approved result is positive — restricted pending clinical review.',
+    });
+
+    const message = String(w.noticeFor('emp-head')!.message);
+    expect(message).toContain('A clinical alert is open and needs follow-up.');
+    expect(message).not.toMatch(/positive|result|x-ray|genexpert/i);
+    const [, , plain, html] = w.emailTo('emp-head@example.test')!;
+    expect(`${plain} ${html}`).not.toMatch(/positive|restricted/i);
+  });
+
+  it('tells the administrators when the department has no unit head', async () => {
+    const w = world({ unitHeadId: null });
+
+    await w.service.handleEvent(BREACH);
+
+    expect(w.notices().map((e) => e.employee_id)).toEqual([
+      'emp-admin',
+      'emp-admin-2',
+    ]);
+  });
+
+  it('does not let an email that fails for one person stop the others, or break the scan', async () => {
+    const w = world();
+    w.email.send.mockImplementation((to: string) =>
+      to === 'emp-head@example.test'
+        ? Promise.reject(new Error('mail server down'))
+        : Promise.resolve({ status: 'SENT', providerRef: 'm', retryCount: 0 }),
+    );
+
+    await expect(w.service.handleEvent(BREACH)).resolves.toBeUndefined();
+
+    expect(
+      w
+        .notificationsFor('emp-admin')
+        .map((n) => n.channel)
+        .sort(),
+    ).toEqual(['EMAIL', 'IN_APP']);
+    expect(
+      w
+        .notificationsFor('emp-admin-2')
+        .map((n) => n.channel)
+        .sort(),
+    ).toEqual(['EMAIL', 'IN_APP']);
+    expect(w.notificationsFor('emp-head').map((n) => n.channel)).toEqual([
+      'IN_APP',
+    ]); // the bell notice was written before the email failed
+    expect(errorLog).toHaveBeenCalledTimes(1);
+  });
+
+  it('records a failed email, not a silent gap, for a person with no email address', async () => {
+    const w = world();
+    w.db.rows('employees').find((e) => e.id === 'emp-head')!.email = null;
+
+    await w.service.handleEvent(BREACH);
+
+    expect(
+      w
+        .notificationsFor('emp-head')
+        .map((n) => [n.channel, n.status, n.recipient])
+        .sort(),
+    ).toEqual([
+      ['EMAIL', 'FAILED', 'unknown'],
+      ['IN_APP', 'SENT', 'VMMC-emp-head'],
+    ]);
+  });
+
+  it('opens no escalation and tells no one for a Warning or Informational event', async () => {
+    const w = world();
+    w.db.seed('events', {
+      id: 'evt-weekly',
+      employee_id: 'emp-ana',
+      compliance_record_id: 'rec-ana',
+      event_type: 'WARNING',
+      event_subtype: 'WEEKLY_REMINDER',
+      severity: 1,
+      message: 'x',
+    });
+
+    await w.service.handleEvent({
+      ...BREACH,
+      id: 'evt-weekly',
+      event_type: 'WARNING',
+      event_subtype: 'WEEKLY_REMINDER',
+      severity: 1,
+    });
+
+    expect(w.db.all('escalations')).toHaveLength(0);
+    expect(w.notices()).toHaveLength(0);
   });
 });

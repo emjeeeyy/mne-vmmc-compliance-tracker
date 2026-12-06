@@ -9,6 +9,9 @@ const API_URL = process.env.NEXT_PUBLIC_API_URL?.trim() ?? 'http://localhost:844
 const REQUEST_TIMEOUT_MS = 10_000
 const MAX_RETRIES = 2
 const RETRY_BACKOFF_MS = [500, 1500]
+/** A write that is never repeated waits this long for its ONE answer instead of giving up at 10 seconds: a slow line can
+ * take 12 seconds or more for the several database calls a sign-in (or an approval) makes. */
+const SINGLE_ATTEMPT_TIMEOUT_MS = 30_000
 
 export class ApiError extends Error {
   status: number
@@ -37,6 +40,9 @@ type ApiRequestOptions = Omit<RequestInit, 'body'> & {
   /** Called with 'retrying' before each retry attempt, so the UI can show a "retrying…" state. */
   onRetry?: (attempt: number) => void
   timeoutMs?: number
+  /** How many times to repeat a request that timed out or failed with a 5xx. Defaults to 2 for a read and for a write that
+   * carries an idempotencyKey, and to 0 for every other write and for anything under /auth/. */
+  maxRetries?: number
 }
 
 function isRetryableStatus(status: number) {
@@ -48,7 +54,23 @@ async function sleep(ms: number) {
 }
 
 async function request<T>(path: string, options: ApiRequestOptions = {}): Promise<T> {
-  const { body, idempotencyKey, onRetry, timeoutMs = REQUEST_TIMEOUT_MS, headers, ...rest } = options
+  const { body, idempotencyKey, onRetry, timeoutMs: timeoutOption, maxRetries: retriesOption, headers, ...rest } = options
+
+  // A request that CHANGES something is repeated by the client only when the server can recognise the repeat, which today
+  // means a write that carries an idempotencyKey (the document upload). Every other write is sent once and waits for the one
+  // answer: repeating "send this reminder", "approve this exam", "submit this change request" after a slow line is what
+  // produces a second text message, a second pending request or a baffling "already reviewed" error for something that
+  // actually worked (the 3 December 2026 review). A read is always safe to repeat, so it keeps its retries.
+  //
+  // Everything under /auth/ is stricter still, and stays single-attempt even if a key is ever added: "log in" creates and
+  // emails a new code each time it reaches the server, and "check this code" uses the code up (and counts a wrong try). On a
+  // slow line the browser used to give up at 10 seconds and send it again, twice: one click produced three code emails, only
+  // the newest worked, one wrong code cost three of the five tries, and a correct code that the server had already accepted
+  // came back as "Invalid or expired code" on the repeat (found on 4 December 2026).
+  const isWrite = !['GET', 'HEAD'].includes((rest.method ?? 'GET').toUpperCase())
+  const singleAttempt = isWrite && (path.startsWith('/auth/') || !idempotencyKey)
+  const timeoutMs = timeoutOption ?? (singleAttempt ? SINGLE_ATTEMPT_TIMEOUT_MS : REQUEST_TIMEOUT_MS)
+  const maxRetries = retriesOption ?? (singleAttempt ? 0 : MAX_RETRIES)
 
   const finalHeaders: Record<string, string> = {
     Accept: 'application/json',
@@ -70,7 +92,7 @@ async function request<T>(path: string, options: ApiRequestOptions = {}): Promis
 
   let lastError: unknown
 
-  for (let attempt = 0; attempt <= MAX_RETRIES; attempt++) {
+  for (let attempt = 0; attempt <= maxRetries; attempt++) {
     if (attempt > 0) {
       onRetry?.(attempt)
       await sleep(RETRY_BACKOFF_MS[attempt - 1] ?? RETRY_BACKOFF_MS[RETRY_BACKOFF_MS.length - 1])
@@ -97,7 +119,7 @@ async function request<T>(path: string, options: ApiRequestOptions = {}): Promis
           parsedBody = undefined
         }
 
-        if (isRetryableStatus(res.status) && attempt < MAX_RETRIES) {
+        if (isRetryableStatus(res.status) && attempt < maxRetries) {
           lastError = new ApiError(res.status, res.statusText, parsedBody)
           continue
         }
@@ -120,7 +142,7 @@ async function request<T>(path: string, options: ApiRequestOptions = {}): Promis
 
       // Network drop or abort (timeout) — retry, since this is exactly the "weak signal" case.
       lastError = err
-      if (attempt < MAX_RETRIES) continue
+      if (attempt < maxRetries) continue
     }
   }
 

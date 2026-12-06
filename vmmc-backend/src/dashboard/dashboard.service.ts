@@ -1,8 +1,10 @@
-import { Injectable } from '@nestjs/common';
+import { Injectable, Logger } from '@nestjs/common';
 import { EmployeeContext } from '../auth/types/role';
 import { SlaSettingsService } from '../compliance/sla-settings.service';
+import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { SupabaseService } from '../supabase/supabase.service';
-import { AdminOverview, ClearanceBucket, DepartmentClearance, FollowUpEntry, MonthlyPoint, ScreeningChecklistItem, ScreeningProgress, StaffOverview } from './types';
+import { AcknowledgmentStats, AdminOverview, ClearanceBucket, DepartmentClearance, FollowUpEntry, MonthlyPoint, ScreeningChecklistItem, ScreeningProgress, StaffOverview } from './types';
+import { ACTIVE_STATUS } from '../common/employment-status';
 
 const MONTH_LABELS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
@@ -76,21 +78,112 @@ export function buildAdminBreakdown(
   return { clearanceCounts: counts, departmentClearance, followUps: overdue.slice(0, FOLLOW_UP_LIMIT), followUpTotal: overdue.length };
 }
 
+export interface EscalationAckRow {
+  status: string;
+  acknowledged_at: string | null;
+  created_at: string;
+}
+
+/** The time-to-acknowledge figure, from already-fetched rows. Pure (no DB access), like buildAdminBreakdown.
+ * `thisCycle` are the escalations raised this cycle (their acknowledged ones make the average); `olderOpen` is how many
+ * still-OPEN escalations were raised before this cycle, so a long-ignored one is not forgotten at New Year.
+ * An escalation resolved without ever being acknowledged is neither acknowledged nor waiting: it was dealt with, and
+ * has no acknowledgment time to average. A timestamp that is missing or unreadable is skipped, and a clock that ran
+ * backwards counts as 0 minutes, so one bad row cannot turn the average into a negative number or NaN. */
+export function summariseAcknowledgments(thisCycle: EscalationAckRow[], olderOpen: number = 0): AcknowledgmentStats {
+  const minutes: number[] = [];
+  for (const row of thisCycle) {
+    if (!row.acknowledged_at) continue;
+    const elapsed = Date.parse(row.acknowledged_at) - Date.parse(row.created_at);
+    if (Number.isNaN(elapsed)) continue;
+    minutes.push(Math.max(0, elapsed) / 60_000);
+  }
+  return {
+    averageMinutes: minutes.length > 0 ? Math.round(minutes.reduce((sum, m) => sum + m, 0) / minutes.length) : null,
+    acknowledged: minutes.length,
+    waiting: thisCycle.filter((row) => row.status === 'OPEN').length + olderOpen,
+  };
+}
+
 function formatDate(iso: string): string {
   return new Date(iso).toLocaleDateString('en-US', { month: 'long', day: 'numeric', timeZone: 'UTC' });
 }
 
+export interface TiterRow {
+  review_status: string;
+  rejection_reason?: string | null;
+  /** What the reviewer recorded on an approved titer: REACTIVE, NON_REACTIVE or NOT_APPLICABLE. Optional so older callers and tests still fit. */
+  titer_result?: string | null;
+}
+
+/** What the Hep B row says when the approved titer was read non-reactive. The same wording as the notice the person gets
+ * (it does not say "non-reactive" or "not immune"), so the dashboard and the notice agree. */
+export const HEPB_FOLLOW_UP_DETAIL = 'Follow-up needed';
+
+/** Which of a person's Hep B titer uploads decides the dashboard row: an approved one first, then one still waiting
+ * for review, then (only if every upload was rejected) the newest rejection. `rows` must be newest first.
+ * It used to read just the newest upload whatever its status, so a rejected titer showed "Pending review", and
+ * uploading a second copy after an approval flipped a Verified row back to Due. */
+export function pickTiter(rows: TiterRow[]): TiterRow | null {
+  return (
+    rows.find((r) => r.review_status === 'APPROVED') ??
+    rows.find((r) => r.review_status === 'PENDING') ??
+    rows.find((r) => r.review_status === 'REJECTED') ??
+    null
+  );
+}
+
+/** Which of a person's immunization certificate uploads speaks for the Immunization row when the doses on file do not settle it:
+ * one still waiting for review first, then (only if none is waiting) the newest rejection. `rows` must be newest first. An
+ * approved certificate is deliberately not looked at: approving records the dose, and the dose decides. Unlike the Hep B
+ * titer (`pickTiter`, where an approved one ends the matter) an immunization recurs, so an old approved certificate must
+ * not hide a new one that is waiting. */
+export function pickImmunizationUpload(rows: TiterRow[]): TiterRow | null {
+  return rows.find((r) => r.review_status === 'PENDING') ?? rows.find((r) => r.review_status === 'REJECTED') ?? null;
+}
+
+export interface DoseRow {
+  vaccine_type: string;
+  dose?: number | null;
+  administered_date?: string | null;
+  quarter: string | null;
+  next_due_date: string | null;
+}
+
+/** Which dose decides the dashboard's Immunization row. Judged per vaccine, the way the nightly job and the registry
+ * already do: only the latest dose of each vaccine counts (a newer dose supersedes an old overdue one), and if any
+ * vaccine's latest dose is past its next-due date the most overdue one decides the row. Otherwise the newest dose
+ * overall labels it. Before, the single newest dose of ANY vaccine was used, so a flu shot last week hid an overdue
+ * Hep B booster. A dose with no next-due date is a finished series and never overdue (same rule as the nightly job). */
+export function pickImmunization(rows: DoseRow[], today: string = new Date().toISOString().slice(0, 10)): DoseRow | null {
+  if (rows.length === 0) return null;
+  const newestFirst = [...rows].sort(
+    (a, b) => (b.administered_date ?? '').localeCompare(a.administered_date ?? '') || (b.dose ?? 0) - (a.dose ?? 0),
+  );
+  const latestPerVaccine = new Map<string, DoseRow>();
+  for (const row of newestFirst) {
+    const key = row.vaccine_type.trim().toLowerCase();
+    if (!latestPerVaccine.has(key)) latestPerVaccine.set(key, row);
+  }
+  const overdue = [...latestPerVaccine.values()]
+    .filter((d) => d.next_due_date && d.next_due_date < today)
+    .sort((a, b) => a.next_due_date!.localeCompare(b.next_due_date!));
+  return overdue[0] ?? newestFirst[0];
+}
+
 /** The 3 screening categories this system actually tracks for an individual STAFF member —
- * deliberately fixed at 3, never padded to match a design mockup's literal count. Immunizations
- * stays admin-entered-only here (no self-submit flow yet): this just reads whatever's already
- * on file, the same way the rest of this dashboard reads compliance_records/documents.
+ * deliberately fixed at 3, never padded to match a design mockup's literal count. The Immunization row is decided by the doses
+ * on file (an administrator enters them, or records them when approving a staff member's uploaded certificate); an uploaded
+ * certificate that is still waiting for review, or was rejected, only changes what the row says while the doses do not settle it.
  * A pure function (no DB access) so it's directly unit-testable, same pattern as
- * `sla-evaluator.ts`'s `computeCycleDates` — exhaustively tested without mocking Supabase at all. */
+ * `sla-evaluator.ts`'s `computeCycleDates` — exhaustively tested without mocking Supabase at all.
+ * It takes ONE titer and ONE dose; `pickTiter` / `pickImmunization` choose which, from everything on file. */
 export function buildScreeningProgress(
   own: Pick<RecordRow, 'status' | 'due_date'> | null,
-  latestTiter: { review_status: string } | null,
-  latestImmunization: { vaccine_type: string; quarter: string | null; next_due_date: string | null } | null,
+  latestTiter: TiterRow | null,
+  latestImmunization: DoseRow | null,
   today: string = new Date().toISOString().slice(0, 10),
+  immunizationUpload: TiterRow | null = null,
 ): ScreeningProgress {
   const apeItem: ScreeningChecklistItem = own
     ? own.status === 'COMPLIANT'
@@ -101,17 +194,32 @@ export function buildScreeningProgress(
   const titerItem: ScreeningChecklistItem = !latestTiter
     ? { key: 'HEPB_TITER', label: 'Hep B Titers', status: 'MISSING', detail: 'Not yet submitted' }
     : latestTiter.review_status === 'APPROVED'
-      ? { key: 'HEPB_TITER', label: 'Hep B Titers', status: 'VERIFIED', detail: null }
-      : { key: 'HEPB_TITER', label: 'Hep B Titers', status: 'DUE', detail: 'Pending review' };
+      ? latestTiter.titer_result === 'NON_REACTIVE'
+        ? // Still VERIFIED, so the progress count is unchanged: the person did submit it and it was reviewed. `followUp` only
+          // tells the screen to say "Follow-up needed" instead of a plain green "Verified", which would contradict the notice.
+          { key: 'HEPB_TITER', label: 'Hep B Titers', status: 'VERIFIED', detail: HEPB_FOLLOW_UP_DETAIL, followUp: true }
+        : { key: 'HEPB_TITER', label: 'Hep B Titers', status: 'VERIFIED', detail: null }
+      : latestTiter.review_status === 'REJECTED'
+        ? { key: 'HEPB_TITER', label: 'Hep B Titers', status: 'DUE', detail: 'Rejected, resubmit', reason: latestTiter.rejection_reason?.trim() || null }
+        : { key: 'HEPB_TITER', label: 'Hep B Titers', status: 'DUE', detail: 'Pending review' };
 
   const immunizationLabel = latestImmunization
     ? `${latestImmunization.quarter ?? ''} ${latestImmunization.vaccine_type} Immunization`.trim()
     : 'Immunization';
-  const immunizationItem: ScreeningChecklistItem = !latestImmunization
-    ? { key: 'IMMUNIZATION', label: immunizationLabel, status: 'MISSING', detail: 'None on file' }
-    : latestImmunization.next_due_date && latestImmunization.next_due_date < today
-      ? { key: 'IMMUNIZATION', label: immunizationLabel, status: 'DUE', detail: `Due ${formatDate(latestImmunization.next_due_date)}` }
-      : { key: 'IMMUNIZATION', label: immunizationLabel, status: 'VERIFIED', detail: null };
+  const overdue = Boolean(latestImmunization?.next_due_date && latestImmunization.next_due_date < today);
+  // The name of a vaccine is not shown beside a certificate that has not been read yet: the row would claim a vaccine nobody has confirmed.
+  const waiting = { key: 'IMMUNIZATION' as const, label: 'Immunization', status: 'DUE' as const };
+  const immunizationItem: ScreeningChecklistItem =
+    latestImmunization && !overdue
+      ? { key: 'IMMUNIZATION', label: immunizationLabel, status: 'VERIFIED', detail: null }
+      : // Nothing on file, or the latest dose is overdue: a certificate already handed in is what the person needs to see.
+        immunizationUpload?.review_status === 'PENDING'
+        ? { ...waiting, detail: 'Pending review' }
+        : latestImmunization
+          ? { key: 'IMMUNIZATION', label: immunizationLabel, status: 'DUE', detail: `Due ${formatDate(latestImmunization.next_due_date!)}` }
+          : immunizationUpload?.review_status === 'REJECTED'
+            ? { ...waiting, detail: 'Rejected, resubmit', reason: immunizationUpload.rejection_reason?.trim() || null }
+            : { key: 'IMMUNIZATION', label: immunizationLabel, status: 'MISSING', detail: 'None on file' };
 
   const items = [apeItem, titerItem, immunizationItem];
   const verifiedCount = items.filter((i) => i.status === 'VERIFIED').length;
@@ -122,6 +230,8 @@ export function buildScreeningProgress(
 
 @Injectable()
 export class DashboardService {
+  private readonly logger = new Logger(DashboardService.name);
+
   constructor(
     private readonly supabaseService: SupabaseService,
     private readonly slaSettingsService: SlaSettingsService,
@@ -146,28 +256,34 @@ export class DashboardService {
       { data: department },
       deptRecords,
       { count: totalPersonnel },
-      { data: latestTiter },
-      { data: latestImmunization },
+      { data: titers },
+      { data: doses },
+      { data: immunizationUploads },
       { data: lastAudited },
     ] = await Promise.all([
       client.from('departments').select('name, code').eq('id', currentUser.departmentId).maybeSingle(),
       this.fetchRecords(cycleYear, currentUser.departmentId),
-      client.from('employees').select('id', { count: 'exact', head: true }).eq('employment_status', 'ACTIVE'),
+      client.from('employees').select('id', { count: 'exact', head: true }).eq('employment_status', ACTIVE_STATUS).neq('role', SCREENING_EXEMPT_ROLE),
+      // Everything this person has on file for these two categories (a handful of rows each), newest first:
+      // `pickTiter` / `pickImmunization` decide which row speaks for the category.
       client
         .from('documents')
-        .select('review_status')
+        .select('review_status, rejection_reason, titer_result')
         .eq('employee_id', currentUser.id)
         .eq('doc_type', 'HEPB_TITER')
-        .order('uploaded_at', { ascending: false })
-        .limit(1)
-        .maybeSingle(),
+        .order('uploaded_at', { ascending: false }),
       client
         .from('immunizations')
-        .select('vaccine_type, quarter, next_due_date')
+        .select('vaccine_type, dose, administered_date, quarter, next_due_date')
         .eq('employee_id', currentUser.id)
-        .order('administered_date', { ascending: false })
-        .limit(1)
-        .maybeSingle(),
+        .order('administered_date', { ascending: false }),
+      // The certificates this person has uploaded: only an unreviewed or rejected one changes what the Immunization row says.
+      client
+        .from('documents')
+        .select('review_status, rejection_reason')
+        .eq('employee_id', currentUser.id)
+        .eq('doc_type', 'IMMUNIZATION')
+        .order('uploaded_at', { ascending: false }),
       client
         .from('documents')
         .select('reviewed_at')
@@ -212,7 +328,13 @@ export class DashboardService {
         : 'Complete Chest X-Ray screening';
 
     const monthlyTrend = this.buildMonthlyTrend(cycleYear, deptRecords);
-    const screeningProgress = buildScreeningProgress(own, latestTiter, latestImmunization);
+    const screeningProgress = buildScreeningProgress(
+      own,
+      pickTiter(titers ?? []),
+      pickImmunization(doses ?? []),
+      undefined,
+      pickImmunizationUpload(immunizationUploads ?? []),
+    );
 
     return {
       role: 'staff',
@@ -239,11 +361,12 @@ export class DashboardService {
     const cycleYear = new Date().getUTCFullYear();
     const client = this.supabaseService.getClient();
 
-    const [{ data: employeeRows }, { data: recordRows, error }, { data: previousRows }] = await Promise.all([
+    const [{ data: employeeRows }, { data: recordRows, error }, { data: previousRows }, acknowledgment] = await Promise.all([
       client
         .from('employees')
         .select('id, employee_id, full_name, departments!employees_department_id_fkey ( name, code )')
-        .eq('employment_status', 'ACTIVE')
+        .eq('employment_status', ACTIVE_STATUS)
+        .neq('role', SCREENING_EXEMPT_ROLE)
         .returns<AdminEmployeeRow[]>(),
       client
         .from('compliance_records')
@@ -251,6 +374,7 @@ export class DashboardService {
         .eq('cycle_year', cycleYear)
         .returns<(RecordRow & { id: string })[]>(),
       client.from('compliance_records').select('status, employee_id').eq('cycle_year', cycleYear - 1).returns<{ status: string; employee_id: string }[]>(),
+      this.getAcknowledgmentStats(cycleYear),
     ]);
     if (error) throw error;
     const sla = await this.slaSettingsService.getApe();
@@ -302,7 +426,27 @@ export class DashboardService {
       departmentClearance: breakdown.departmentClearance,
       followUps: breakdown.followUps.map((f) => ({ ...f, lastReminderAt: lastReminder.get(f.recordId) ?? null })),
       followUpTotal: breakdown.followUpTotal,
+      acknowledgment,
     };
+  }
+
+  /** The escalation time-to-acknowledge figure for the admin page. It is a secondary figure, so a failure to read it is
+   * logged and reported as null (the tile then says it is unavailable) instead of taking the whole page down. */
+  private async getAcknowledgmentStats(cycleYear: number): Promise<AcknowledgmentStats | null> {
+    const client = this.supabaseService.getClient();
+    const cycleStart = `${cycleYear}-01-01T00:00:00.000Z`;
+    try {
+      const [thisCycle, olderOpen] = await Promise.all([
+        client.from('escalations').select('status, acknowledged_at, created_at').gte('created_at', cycleStart).returns<EscalationAckRow[]>(),
+        client.from('escalations').select('id').eq('status', 'OPEN').lt('created_at', cycleStart).returns<{ id: string }[]>(),
+      ]);
+      if (thisCycle.error) throw thisCycle.error;
+      if (olderOpen.error) throw olderOpen.error;
+      return summariseAcknowledgments(thisCycle.data ?? [], (olderOpen.data ?? []).length);
+    } catch (err) {
+      this.logger.warn(`Could not read escalation acknowledgment times: ${err instanceof Error ? err.message : JSON.stringify(err)}`);
+      return null;
+    }
   }
 
   /** Used only by the standalone GET /dashboard/trend endpoint, which has no already-fetched
@@ -335,7 +479,7 @@ export class DashboardService {
   private async fetchRecords(cycleYear: number, departmentId?: string): Promise<RecordRow[]> {
     const client = this.supabaseService.getClient();
 
-    let employeeQuery = client.from('employees').select('id').eq('employment_status', 'ACTIVE');
+    let employeeQuery = client.from('employees').select('id').eq('employment_status', ACTIVE_STATUS).neq('role', SCREENING_EXEMPT_ROLE);
     if (departmentId) {
       employeeQuery = employeeQuery.eq('department_id', departmentId);
     }

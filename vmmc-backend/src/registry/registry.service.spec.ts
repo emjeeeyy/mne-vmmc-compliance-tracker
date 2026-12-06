@@ -19,7 +19,7 @@ function build(chainResults: { data: unknown; error: unknown }[], signedUrl: { d
   (client as unknown as { storage: unknown }).storage = { from: jest.fn(() => ({ createSignedUrl })) };
   const supabaseService = { getClient: jest.fn(() => client) } as unknown as SupabaseService;
   const complianceRecordService = { ensureCurrentCycleRecords: jest.fn().mockResolvedValue(undefined) } as unknown as ComplianceRecordService;
-  return { service: new RegistryService(supabaseService, complianceRecordService), calls, createSignedUrl };
+  return { service: new RegistryService(supabaseService, complianceRecordService), calls, createSignedUrl, client };
 }
 
 /** Queue order follows getClearanceCertificate top to bottom: employee, record, document, reviewer, signature row. */
@@ -47,6 +47,13 @@ describe('RegistryService.getClearanceCertificate — only ever issued to someon
     expect(createSignedUrl).toHaveBeenCalledWith('admin-1/sig.png', 900);
   });
 
+  it('falls back to the program name, not an office, when the approving reviewer can no longer be read', async () => {
+    const chain: { data: unknown; error: unknown }[] = clearedChain();
+    chain[3] = { data: null, error: null }; // the reviewer's row
+    const cert = await build(chain).service.getClearanceCertificate('emp-1');
+    expect(cert.signatory).toMatchObject({ fullName: 'TB DOTS', jobTitle: null });
+  });
+
   it('404s for an unknown employee', async () => {
     await expect(build([{ data: null, error: null }]).service.getClearanceCertificate('nope')).rejects.toMatchObject({ status: 404 });
   });
@@ -61,6 +68,16 @@ describe('RegistryService.getClearanceCertificate — only ever issued to someon
 
   it('409s while a clinical alert is open, even though the paperwork is approved', async () => {
     const { service } = build(clearedChain({ record: { clinical_status: 'CRITICAL' } }));
+    await expect(service.getClearanceCertificate('emp-1')).rejects.toMatchObject({ status: 409 });
+  });
+
+  it.each([
+    ['a chest X-ray infiltrate', { cxr_result: 'INFILTRATE' }],
+    ['a detected GeneXpert', { genexpert_result: 'DETECTED' }],
+  ])('409s when the approved exam is positive (%s), even though the physician has cleared the person', async (_label, document) => {
+    // After a Critical case is closed the record reads cleared and not critical, but the certificate would print the finding
+    // beside "fit for duty". The physician's clearance is on record instead.
+    const { service } = build(clearedChain({ document }));
     await expect(service.getClearanceCertificate('emp-1')).rejects.toMatchObject({ status: 409 });
   });
 
@@ -80,5 +97,34 @@ describe('RegistryService.getClearanceCertificate — only ever issued to someon
     const cert = await service.getClearanceCertificate('emp-1');
     expect(cert.signatory.signatureUrl).toBeNull();
     expect(createSignedUrl).not.toHaveBeenCalled();
+  });
+});
+
+describe('RegistryService - administrators are not monitored for the exam or pre-employment', () => {
+  // Administrators are HR: they review and sign everyone's exam, and pre-employment is a baseline for people assigned to
+  // high-risk areas (common/screened.ts). Exposures are incidents that can happen to anyone, and vaccines are usually required of
+  // everyone who works in the building, so those two tabs still list administrators.
+  const neqOnPeopleQuery = (client: unknown) => ((client as { from: jest.Mock }).from.mock.results[0].value as { neq: jest.Mock }).neq;
+
+  it.each([
+    ['annual exam', (s: RegistryService) => s.getApe(), 4],
+    ['pre-employment', (s: RegistryService) => s.getPreEmployment(), 2],
+  ])('the %s tab asks for everyone except administrators', async (_name, call, answers) => {
+    const { service, client } = build(Array.from({ length: answers }, () => ({ data: [], error: null })));
+
+    await call(service);
+
+    expect(neqOnPeopleQuery(client)).toHaveBeenCalledWith('role', 'ADMIN');
+  });
+
+  it.each([
+    ['exposure (PEP)', (s: RegistryService) => s.getPep()],
+    ['immunization', (s: RegistryService) => s.getImmunizations()],
+  ])('the %s tab still includes administrators', async (_name, call) => {
+    const { service, client } = build([{ data: [], error: null }, { data: [], error: null }]);
+
+    await call(service);
+
+    expect(neqOnPeopleQuery(client)).not.toHaveBeenCalled();
   });
 });

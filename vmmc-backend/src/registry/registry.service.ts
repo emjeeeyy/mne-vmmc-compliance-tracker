@@ -1,5 +1,7 @@
 import { ConflictException, Injectable, NotFoundException } from '@nestjs/common';
+import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { ComplianceRecordService } from '../compliance/compliance-record.service';
+import { isPositiveResult } from '../monitoring/clinical-alerts';
 import { SupabaseService } from '../supabase/supabase.service';
 import {
   ApprovedApeRow,
@@ -7,6 +9,7 @@ import {
   buildImmunizationRows,
   buildPepRows,
   buildPreEmploymentRows,
+  ClinicalClosureRow,
   CycleRecordRow,
   ImmunizationRow,
   nextCycleDueDate,
@@ -15,6 +18,7 @@ import {
   PreEmploymentRow,
 } from './registry-builders';
 import type { ApeRegistryRow, ClearanceCertificate, ImmunizationRegistryRow, PepRegistryRow, PreEmploymentRegistryRow } from './types';
+import { ACTIVE_STATUS } from '../common/employment-status';
 
 const SIGNATURE_BUCKET = 'signatures';
 /** Long enough to open the certificate, review it and print it; the page re-fetches on every open. */
@@ -32,14 +36,14 @@ export class RegistryService {
     private readonly complianceRecordService: ComplianceRecordService,
   ) {}
 
-  private async activePeople(): Promise<PersonRow[]> {
-    const { data, error } = await this.supabaseService
-      .getClient()
-      .from('employees')
-      .select(PERSON_SELECT)
-      .eq('employment_status', 'ACTIVE')
-      .order('full_name')
-      .returns<PersonRow[]>();
+  /** `excludeAdmins` leaves administrators (HR) out (common/screened.ts): true for the exam and pre-employment tabs, which are
+   * duties of the people being screened. False for the exposure and immunization tabs: an exposure is an incident that can
+   * happen to anyone in the building, and vaccines are usually required of everyone who works there. The "Add Health Record"
+   * person picker is built from these lists, so it follows the same rule. */
+  private async activePeople(excludeAdmins = false): Promise<PersonRow[]> {
+    let query = this.supabaseService.getClient().from('employees').select(PERSON_SELECT).eq('employment_status', ACTIVE_STATUS);
+    if (excludeAdmins) query = query.neq('role', SCREENING_EXEMPT_ROLE);
+    const { data, error } = await query.order('full_name').returns<PersonRow[]>();
     if (error) throw error;
     return data ?? [];
   }
@@ -49,8 +53,8 @@ export class RegistryService {
     const client = this.supabaseService.getClient();
     const cycleYear = new Date().getUTCFullYear();
 
-    const [people, records, approved] = await Promise.all([
-      this.activePeople(),
+    const [people, records, approved, closures] = await Promise.all([
+      this.activePeople(true),
       client
         .from('compliance_records')
         .select('employee_id, status, clinical_status, due_date, approved_document_id')
@@ -58,19 +62,27 @@ export class RegistryService {
         .returns<CycleRecordRow[]>(),
       client
         .from('documents')
-        .select('employee_id, exam_date, cxr_result, genexpert_result')
+        .select('id, employee_id, exam_date, cxr_result, genexpert_result')
         .eq('doc_type', 'APE')
         .eq('review_status', 'APPROVED')
         .returns<ApprovedApeRow[]>(),
+      // Who cleared the people whose Critical case was closed this year (the physician's name and day are in the event).
+      client
+        .from('events')
+        .select('employee_id, detected_at, payload')
+        .eq('event_subtype', 'CRITICAL_CASE_CLOSED')
+        .gte('detected_at', `${cycleYear}-01-01T00:00:00.000Z`)
+        .returns<ClinicalClosureRow[]>(),
     ]);
     if (records.error) throw records.error;
     if (approved.error) throw approved.error;
-    return buildApeRows(people, records.data ?? [], approved.data ?? []);
+    if (closures.error) throw closures.error;
+    return buildApeRows(people, records.data ?? [], approved.data ?? [], undefined, closures.data ?? []);
   }
 
   async getPreEmployment(): Promise<PreEmploymentRegistryRow[]> {
     const [people, records] = await Promise.all([
-      this.activePeople(),
+      this.activePeople(true),
       this.supabaseService
         .getClient()
         .from('pre_employment')
@@ -149,6 +161,11 @@ export class RegistryService {
     if (!document?.reviewed_at || !document.reviewed_by) {
       throw new ConflictException('The approved exam has no reviewer on record, so a certificate cannot be issued.');
     }
+    // A person cleared after a positive result is cleared by the physician, not by this exam. The certificate prints the exam's
+    // findings beside "fit for duty", so for a positive exam it would contradict itself, and HR cannot declare fitness.
+    if (isPositiveResult({ cxr_result: document.cxr_result, genexpert_result: document.genexpert_result })) {
+      throw new ConflictException("A clearance certificate is not issued for a positive result, even after the physician's clearance has been recorded.");
+    }
 
     const { data: reviewer } = await client
       .from('employees')
@@ -166,7 +183,7 @@ export class RegistryService {
       examDate: document.exam_date,
       issuedAt: document.reviewed_at,
       validUntil: nextCycleDueDate(record.due_date),
-      signatory: { fullName: reviewer?.full_name ?? 'TB DOTS Unit', jobTitle: reviewer?.job_title ?? null, signatureUrl },
+      signatory: { fullName: reviewer?.full_name ?? 'TB DOTS', jobTitle: reviewer?.job_title ?? null, signatureUrl },
     };
   }
 

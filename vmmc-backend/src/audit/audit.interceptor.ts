@@ -16,6 +16,8 @@ export function deriveEntityType(path: string): string {
   const segments = path.split('/').filter(Boolean);
   const module = segments[1] ?? 'unknown'; // segments[0] is 'api'
   if (module === 'me' && segments[2]) return `me-${segments[2]}`;
+  // A check of an import file saves nothing and the import itself saves a lot, so the feed must be able to tell them apart.
+  if (module === 'imports' && (segments[2] === 'check' || segments[2] === 'commit')) return `imports-${segments[2]}`;
   return module;
 }
 

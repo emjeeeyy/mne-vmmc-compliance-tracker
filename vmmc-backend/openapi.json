@@ -827,7 +827,8 @@
                     "type": "string",
                     "enum": [
                       "APE",
-                      "HEPB_TITER"
+                      "HEPB_TITER",
+                      "IMMUNIZATION"
                     ]
                   },
                   "examDate": {
@@ -1019,24 +1020,31 @@
         ]
       }
     },
-    "/api/notifications/log": {
-      "get": {
-        "operationId": "NotificationLogController_getLog",
+    "/api/clinical-cases/{employeeId}/close": {
+      "post": {
+        "operationId": "ClinicalCasesController_close",
         "parameters": [
           {
-            "name": "limit",
-            "required": false,
-            "in": "query",
-            "description": "How many of the most recent events to return.",
+            "name": "employeeId",
+            "required": true,
+            "in": "path",
             "schema": {
-              "maximum": 100,
-              "default": 30,
-              "type": "number"
+              "type": "string"
             }
           }
         ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CloseCriticalCaseDto"
+              }
+            }
+          }
+        },
         "responses": {
-          "200": {
+          "201": {
             "description": ""
           }
         },
@@ -1046,7 +1054,7 @@
           }
         ],
         "tags": [
-          "notifications"
+          "clinical-cases"
         ]
       }
     },
@@ -1122,6 +1130,37 @@
         ],
         "tags": [
           "escalations"
+        ]
+      }
+    },
+    "/api/notifications/log": {
+      "get": {
+        "operationId": "NotificationLogController_getLog",
+        "parameters": [
+          {
+            "name": "limit",
+            "required": false,
+            "in": "query",
+            "description": "How many of the most recent events to return.",
+            "schema": {
+              "maximum": 100,
+              "default": 30,
+              "type": "number"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "notifications"
         ]
       }
     },
@@ -1655,6 +1694,123 @@
         ]
       }
     },
+    "/api/imports/kinds": {
+      "get": {
+        "operationId": "ImportsController_kinds",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "imports"
+        ]
+      }
+    },
+    "/api/imports/check/{kind}": {
+      "post": {
+        "operationId": "ImportsController_check",
+        "parameters": [
+          {
+            "name": "kind",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "enum": [
+                "IMMUNIZATION",
+                "PEP",
+                "PRE_EMPLOYMENT"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "imports"
+        ]
+      }
+    },
+    "/api/imports/commit/{kind}": {
+      "post": {
+        "operationId": "ImportsController_commit",
+        "parameters": [
+          {
+            "name": "kind",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "enum": [
+                "IMMUNIZATION",
+                "PEP",
+                "PRE_EMPLOYMENT"
+              ],
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "multipart/form-data": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "file": {
+                    "type": "string",
+                    "format": "binary"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "imports"
+        ]
+      }
+    },
     "/api/audit-trail": {
       "get": {
         "operationId": "AuditTrailController_list",
@@ -2003,7 +2159,8 @@
         "type": "object",
         "properties": {
           "fullName": {
-            "type": "string"
+            "type": "string",
+            "maxLength": 100
           },
           "email": {
             "type": "string"
@@ -2141,10 +2298,63 @@
               "NON_REACTIVE"
             ],
             "description": "The reviewer's reading of the Hep B titer. Required to approve a Hep B titer."
+          },
+          "vaccineType": {
+            "type": "string",
+            "example": "Influenza",
+            "description": "The vaccine on the certificate. Required to approve an immunization certificate."
+          },
+          "dose": {
+            "type": "number",
+            "example": 1,
+            "description": "The dose number on the certificate (1 to 20). Required to approve an immunization certificate."
+          },
+          "administeredDate": {
+            "type": "string",
+            "example": "2026-07-01",
+            "description": "The day the dose was given. Required to approve an immunization certificate; not in the future."
+          },
+          "nextDueDate": {
+            "type": "string",
+            "description": "When the next dose in this series is due, if the certificate says."
+          },
+          "quarter": {
+            "type": "string",
+            "enum": [
+              "Q1",
+              "Q2",
+              "Q3",
+              "Q4"
+            ],
+            "description": "The quarterly tracker slot this dose belongs to, if any."
           }
         },
         "required": [
           "action"
+        ]
+      },
+      "CloseCriticalCaseDto": {
+        "type": "object",
+        "properties": {
+          "physicianName": {
+            "type": "string",
+            "maxLength": 100,
+            "description": "The physician who cleared the person."
+          },
+          "clearanceDate": {
+            "type": "string",
+            "example": "2026-12-05",
+            "description": "The day the physician cleared the person, as YYYY-MM-DD."
+          },
+          "note": {
+            "type": "string",
+            "maxLength": 500,
+            "description": "A short note about the clearance (for example a reference number). Optional."
+          }
+        },
+        "required": [
+          "physicianName",
+          "clearanceDate"
         ]
       },
       "UpsertPreEmploymentDto": {

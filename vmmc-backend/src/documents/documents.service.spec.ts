@@ -1,9 +1,10 @@
-import { BadRequestException, ForbiddenException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Logger } from '@nestjs/common';
 import { ComplianceRecordService } from '../compliance/compliance-record.service';
 import { EmployeeContext } from '../auth/types/role';
 import { EventClassifierService } from '../monitoring/event-classifier.service';
 import { SignaturesService } from '../signatures/signatures.service';
 import { SupabaseService } from '../supabase/supabase.service';
+import { ImmunizationsService } from '../tracking/immunizations.service';
 import { createSupabaseClientMock } from '../test-utils/supabase-chain-mock';
 import { DocumentsService } from './documents.service';
 
@@ -52,10 +53,16 @@ function buildService(chainResults: { data: unknown; error: unknown }[], storage
   const eventClassifierService = {
     classify: jest.fn().mockResolvedValue(undefined),
     classifyDocumentRejected: jest.fn().mockResolvedValue(undefined),
+    classifyHepBTiterApproved: jest.fn().mockResolvedValue(true),
+    classifyImmunizationApproved: jest.fn().mockResolvedValue(true),
   } as unknown as EventClassifierService;
+  const immunizationsService = {
+    createFromDocument: jest.fn().mockResolvedValue({ id: 'dose-1', created: true }),
+    removeFromDocument: jest.fn().mockResolvedValue(undefined),
+  } as unknown as ImmunizationsService;
 
-  const service = new DocumentsService(supabaseService, complianceRecordService, signaturesService, eventClassifierService);
-  return { service, calls, client, complianceRecordService, signaturesService, eventClassifierService };
+  const service = new DocumentsService(supabaseService, complianceRecordService, signaturesService, eventClassifierService, immunizationsService);
+  return { service, calls, client, complianceRecordService, signaturesService, eventClassifierService, immunizationsService };
 }
 
 describe('DocumentsService.upload — idempotency (double-submit never duplicates a row)', () => {
@@ -123,6 +130,17 @@ describe('DocumentsService.upload — upload gateway validation', () => {
       service.upload(EMPLOYEE, notARealDocument, { category: 'APE', examDate: '2026-06-15', cxrResult: 'CLEARED' }),
     ).rejects.toThrow(BadRequestException);
     expect(calls).toEqual([]);
+  });
+
+  it('rejects an exam date that has not happened yet, before touching the database or storage', async () => {
+    const { service, calls, complianceRecordService } = buildService([]);
+    const file = { buffer: PDF_BUFFER, size: PDF_BUFFER.length } as Express.Multer.File;
+
+    await expect(service.upload(EMPLOYEE, file, { category: 'APE', examDate: '2999-01-01' })).rejects.toThrow(/cannot be in the future/);
+    await expect(service.upload(EMPLOYEE, file, { category: 'HEPB_TITER', examDate: '2999-01-01' })).rejects.toThrow(BadRequestException);
+
+    expect(calls).toEqual([]);
+    expect(complianceRecordService.getCurrentCycleRecordId).not.toHaveBeenCalled();
   });
 
   it('rejects an upload with no file at all', async () => {
@@ -284,7 +302,6 @@ describe('DocumentsService.getReviewQueue — carries the new metadata fields th
       },
     };
     const { service } = buildService([
-      { data: { code: 'ADMIN' }, error: null }, // current admin's own department code lookup
       { data: [queueRow], error: null }, // the pending documents query
     ]);
 
@@ -348,6 +365,13 @@ describe('DocumentsService.listMine — review fields for the "My Clearance & Lo
   });
 });
 
+/** What an approved exam (APE) with no compliance_record_id asks the database for after the approving update. */
+const APE_LINK_RESULTS = [
+  { data: null, error: null }, // update documents.compliance_record_id (the link)
+  { data: null, error: null }, // update compliance_records.approved_document_id
+  { data: null, error: null }, // re-select the record
+];
+
 /** A pending document row as review() reads it: category plus whatever result values it carries (the pre-fill). */
 const pendingDoc = (over: Record<string, unknown> = {}) => ({
   id: 'doc-1', employee_id: EMPLOYEE.id, compliance_record_id: null, review_status: 'PENDING',
@@ -370,13 +394,94 @@ describe('DocumentsService.review — compliance_records is only ever touched fo
     expect(calls).toEqual(['documents', 'documents']);
     expect(eventClassifierService.classify).not.toHaveBeenCalled();
   });
+
+  // Found in the 3 Dec 2026 review: an exam uploaded before its person had a record for the year was approved with nothing
+  // linked, so the approval changed nothing and the person stayed "Pending" with no sign of why.
+  it('approving an exam that was never linked to a record links it to the current one (created if missing) and runs the checks', async () => {
+    const record = { id: 'record-1', employee_id: EMPLOYEE.id, cycle_year: 2026 };
+    const { service, client, calls, complianceRecordService, eventClassifierService } = buildService([
+      { data: pendingDoc(), error: null }, // find document
+      { data: null, error: null }, // update review_status -> APPROVED
+      { data: null, error: null }, // link: documents.compliance_record_id
+      { data: null, error: null }, // compliance_records.approved_document_id
+      { data: record, error: null }, // re-select the record
+    ]);
+
+    await service.review(ADMIN, 'doc-1', { action: 'approve', signatureId: 'sig-1', cxrResult: 'CLEARED' });
+
+    expect(complianceRecordService.getCurrentCycleRecordId).toHaveBeenCalledWith(EMPLOYEE.id);
+    expect(calls).toEqual(['documents', 'documents', 'documents', 'compliance_records', 'compliance_records']);
+    const linkUpdate = ((client.from as jest.Mock).mock.results[2].value as { update: jest.Mock }).update;
+    expect(linkUpdate).toHaveBeenCalledWith({ compliance_record_id: 'record-1' });
+    expect(eventClassifierService.classify).toHaveBeenCalledWith(record, expect.any(Date));
+  });
+
+  it('an exam already linked to a record is not looked up again', async () => {
+    const { service, calls, complianceRecordService } = buildService([
+      { data: pendingDoc({ compliance_record_id: 'record-9' }), error: null },
+      { data: null, error: null },
+      { data: null, error: null },
+      { data: null, error: null },
+    ]);
+
+    await service.review(ADMIN, 'doc-1', { action: 'approve', signatureId: 'sig-1', cxrResult: 'CLEARED' });
+
+    expect(complianceRecordService.getCurrentCycleRecordId).not.toHaveBeenCalled();
+    expect(calls).toEqual(['documents', 'documents', 'compliance_records', 'compliance_records']);
+  });
+
+  it('when no record can be made for the person, the approval still succeeds and nothing else is touched', async () => {
+    const { service, calls, complianceRecordService, eventClassifierService } = buildService([
+      { data: pendingDoc(), error: null },
+      { data: null, error: null },
+    ]);
+    (complianceRecordService.getCurrentCycleRecordId as jest.Mock).mockResolvedValueOnce(null);
+
+    await expect(service.review(ADMIN, 'doc-1', { action: 'approve', signatureId: 'sig-1', cxrResult: 'CLEARED' })).resolves.toMatchObject({ message: 'Document approved.' });
+
+    expect(calls).toEqual(['documents', 'documents']);
+    expect(eventClassifierService.classify).not.toHaveBeenCalled();
+  });
+});
+
+describe('DocumentsService.review - nobody reviews their own document', () => {
+  // Administrators are not screened, so this is a guard for the API rather than something the screens can reach.
+  const ADMIN: EmployeeContext = { ...EMPLOYEE, id: 'admin-1', role: 'ADMIN' };
+
+  it('refuses an approval of a document the reviewer uploaded, and writes nothing', async () => {
+    const { service, calls, eventClassifierService } = buildService([{ data: pendingDoc({ employee_id: 'admin-1' }), error: null }]);
+
+    await expect(service.review(ADMIN, 'doc-1', { action: 'approve', signatureId: 'sig-1', cxrResult: 'CLEARED', genexpertResult: 'NOT_DETECTED' })).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(calls).toEqual(['documents']); // only the lookup
+    expect(eventClassifierService.classify).not.toHaveBeenCalled();
+  });
+
+  it("refuses a rejection of the reviewer's own document too", async () => {
+    const { service, calls } = buildService([{ data: pendingDoc({ employee_id: 'admin-1' }), error: null }]);
+
+    await expect(service.review(ADMIN, 'doc-1', { action: 'reject', reason: 'blurry' })).rejects.toBeInstanceOf(ForbiddenException);
+
+    expect(calls).toEqual(['documents']);
+  });
+
+  it("still lets an administrator review somebody else's document", async () => {
+    const { service } = buildService([
+      { data: pendingDoc({ doc_type: 'HEPB_TITER' }), error: null },
+      { data: null, error: null },
+    ]);
+
+    await expect(service.review(ADMIN, 'doc-1', { action: 'approve', signatureId: 'sig-1', titerResult: 'REACTIVE' })).resolves.toMatchObject({ message: 'Document approved.' });
+  });
 });
 
 describe('DocumentsService.review — the reviewer\'s findings are recorded with an approval', () => {
   const ADMIN: EmployeeContext = { ...EMPLOYEE, id: 'admin-1', role: 'ADMIN' };
+  // An exam with no record link also links itself to the on-demand record: the link update, the record update and the re-select.
   const pendingChain = () => [
     { data: pendingDoc(), error: null },
     { data: null, error: null },
+    ...APE_LINK_RESULTS,
   ];
 
   function updatePayload(client: { from: jest.Mock }) {
@@ -435,6 +540,7 @@ describe('DocumentsService.review — the reviewer records the result, not the s
   const chainFor = (doc: Record<string, unknown>) => [
     { data: doc, error: null }, // find document
     { data: null, error: null }, // update documents
+    ...APE_LINK_RESULTS, // only used by an exam that has no record link yet
   ];
   const updatePayload = (client: { from: jest.Mock }) =>
     ((client.from as jest.Mock).mock.results[1].value as { update: jest.Mock }).update.mock.calls[0][0] as Record<string, unknown>;
@@ -520,7 +626,6 @@ describe('DocumentsService.getReviewQueue — carries the due date through', () 
 
   it('maps the compliance record\'s due date (object or array form), and null for a Hep B Titer with no record', async () => {
     const { service } = buildService([
-      { data: { code: 'ADMIN' }, error: null },
       { data: [
         { ...base, id: 'a', compliance_records: { due_date: '2026-09-03' } },
         { ...base, id: 'b', compliance_records: [{ due_date: '2026-09-02' }] },
@@ -539,7 +644,6 @@ describe('DocumentsService.getFileUrl — a short-lived link to view an uploaded
     const built = buildService([
       { data: doc, error: null }, // the document
       { data: { department_id: ownerDept }, error: null }, // its owner's department
-      { data: { code: currentDeptCode }, error: null }, // the caller's own department code
     ]);
     const createSignedUrl = jest.fn().mockResolvedValue(signed);
     (built.client as unknown as { storage: unknown }).storage = { from: jest.fn(() => ({ createSignedUrl })) };
@@ -574,5 +678,273 @@ describe('DocumentsService.getFileUrl — a short-lived link to view an uploaded
     await expect(build(null, 'dept-1', 'ADMIN').service.getFileUrl({ ...EMPLOYEE, id: 'admin-1', role: 'ADMIN' }, 'nope')).rejects.toMatchObject({ status: 404 });
     const missing = build(OWNER_DOC, 'dept-1', 'ADMIN', { data: null, error: { message: 'Object not found' } });
     await expect(missing.service.getFileUrl({ ...EMPLOYEE, id: 'admin-1', role: 'ADMIN' }, 'doc-1')).rejects.toMatchObject({ status: 404 });
+  });
+});
+
+describe('DocumentsService.review — the person is told when their Hep B titer is approved', () => {
+  const ADMIN: EmployeeContext = { ...EMPLOYEE, id: 'admin-1', role: 'ADMIN' };
+  const titerChain = () => [
+    { data: pendingDoc({ doc_type: 'HEPB_TITER' }), error: null }, // find document
+    { data: null, error: null }, // update review_status -> APPROVED
+  ];
+
+  it.each(['REACTIVE', 'NON_REACTIVE'] as const)('approving a titer read as %s asks the engine to tell the person, with the reviewer\'s reading', async (titerResult) => {
+    const { service, eventClassifierService } = buildService(titerChain());
+
+    await service.review(ADMIN, 'doc-1', { action: 'approve', signatureId: 'sig-1', titerResult });
+
+    expect(eventClassifierService.classifyHepBTiterApproved).toHaveBeenCalledTimes(1);
+    expect(eventClassifierService.classifyHepBTiterApproved).toHaveBeenCalledWith('doc-1', EMPLOYEE.id, titerResult);
+  });
+
+  it('uses the reading the reviewer recorded, not the one the staff member pre-filled at upload', async () => {
+    const { service, eventClassifierService } = buildService([
+      { data: pendingDoc({ doc_type: 'HEPB_TITER', titer_result: 'REACTIVE' }), error: null },
+      { data: null, error: null },
+    ]);
+
+    await service.review(ADMIN, 'doc-1', { action: 'approve', signatureId: 'sig-1', titerResult: 'NON_REACTIVE' });
+
+    expect(eventClassifierService.classifyHepBTiterApproved).toHaveBeenCalledWith('doc-1', EMPLOYEE.id, 'NON_REACTIVE');
+  });
+
+  it('an exam approval sends no titer notice', async () => {
+    const { service, eventClassifierService } = buildService([
+      { data: pendingDoc({ compliance_record_id: 'record-9' }), error: null },
+      { data: null, error: null },
+      { data: null, error: null },
+      { data: null, error: null },
+    ]);
+
+    await service.review(ADMIN, 'doc-1', { action: 'approve', signatureId: 'sig-1', cxrResult: 'CLEARED' });
+
+    expect(eventClassifierService.classifyHepBTiterApproved).not.toHaveBeenCalled();
+  });
+
+  it('a rejected titer sends no approval notice (it gets the rejection notice instead)', async () => {
+    const { service, eventClassifierService } = buildService([
+      { data: pendingDoc({ doc_type: 'HEPB_TITER' }), error: null },
+      { data: null, error: null },
+    ]);
+
+    await service.review(ADMIN, 'doc-1', { action: 'reject', reason: 'Blurry scan.' });
+
+    expect(eventClassifierService.classifyHepBTiterApproved).not.toHaveBeenCalled();
+    expect(eventClassifierService.classifyDocumentRejected).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells nobody when the approval itself could not be saved', async () => {
+    const { service, eventClassifierService } = buildService([
+      { data: pendingDoc({ doc_type: 'HEPB_TITER' }), error: null },
+      { data: null, error: { message: 'database is down' } },
+    ]);
+
+    await expect(service.review(ADMIN, 'doc-1', { action: 'approve', signatureId: 'sig-1', titerResult: 'REACTIVE' })).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(eventClassifierService.classifyHepBTiterApproved).not.toHaveBeenCalled();
+  });
+
+  it('a failure while telling the person is logged and does not undo or fail the approval', async () => {
+    const logError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { service, eventClassifierService } = buildService(titerChain());
+    (eventClassifierService.classifyHepBTiterApproved as jest.Mock).mockRejectedValueOnce(new Error('email provider down'));
+
+    await expect(service.review(ADMIN, 'doc-1', { action: 'approve', signatureId: 'sig-1', titerResult: 'NON_REACTIVE' })).resolves.toMatchObject({ message: 'Document approved.' });
+
+    expect(logError).toHaveBeenCalledTimes(1);
+    expect(logError.mock.calls[0][0]).toContain('doc-1');
+    logError.mockRestore();
+  });
+});
+
+describe('DocumentsService.upload: immunization certificates', () => {
+  const file = { buffer: PDF_BUFFER, size: PDF_BUFFER.length } as Express.Multer.File;
+
+  it('stores the category, no result and no compliance record, and never looks up the exam cycle', async () => {
+    const row = { ...EXISTING_ROW, id: 'doc-imm-1', doc_type: 'IMMUNIZATION' };
+    const { service, calls, client, complianceRecordService } = buildService([{ data: row, error: null }]);
+
+    // A result sent by an older client is not kept for a certificate: it has none.
+    const result = await service.upload(EMPLOYEE, file, { category: 'IMMUNIZATION', examDate: '2026-06-15', cxrResult: 'INFILTRATE', titerResult: 'REACTIVE' });
+
+    expect(result).toMatchObject({ id: 'doc-imm-1', docType: 'IMMUNIZATION' });
+    expect(calls).toEqual(['documents']);
+    expect(complianceRecordService.getCurrentCycleRecordId).not.toHaveBeenCalled();
+    const insertArg = client.from.mock.results[0].value.insert.mock.calls[0][0];
+    expect(insertArg).toMatchObject({
+      doc_type: 'IMMUNIZATION',
+      compliance_record_id: null,
+      cxr_result: 'NOT_APPLICABLE',
+      genexpert_result: 'NOT_APPLICABLE',
+      titer_result: 'NOT_APPLICABLE',
+      exam_date: '2026-06-15',
+      review_status: 'PENDING',
+    });
+  });
+
+  it('refuses a date the dose could not have been given on, in words about the dose, before touching the database', async () => {
+    const { service, calls } = buildService([]);
+
+    await expect(service.upload(EMPLOYEE, file, { category: 'IMMUNIZATION', examDate: '2999-01-01' })).rejects.toThrow(/date the dose was given cannot be in the future/);
+    expect(calls).toEqual([]);
+  });
+});
+
+describe('DocumentsService.review: approving an immunization certificate records the dose', () => {
+  const ADMIN: EmployeeContext = { ...EMPLOYEE, id: 'admin-1', role: 'ADMIN' };
+  const certificate = (over: Record<string, unknown> = {}) => pendingDoc({ doc_type: 'IMMUNIZATION', ...over });
+  const chain = () => [
+    { data: certificate(), error: null }, // find document
+    { data: null, error: null }, // update review_status -> APPROVED
+  ];
+  const approve = { action: 'approve' as const, signatureId: 'sig-1', vaccineType: '  Influenza ', dose: 1, administeredDate: '2026-11-20', nextDueDate: '2027-11-20', quarter: 'Q4' as const };
+
+  it('writes the dose for the right person and document, trimmed, and approves the document with no test result', async () => {
+    const { service, client, immunizationsService } = buildService(chain());
+
+    await expect(service.review(ADMIN, 'doc-1', approve)).resolves.toMatchObject({ message: 'Document approved.' });
+
+    expect(immunizationsService.createFromDocument).toHaveBeenCalledTimes(1);
+    expect(immunizationsService.createFromDocument).toHaveBeenCalledWith(EMPLOYEE.id, 'doc-1', {
+      vaccine_type: 'Influenza',
+      dose: 1,
+      administered_date: '2026-11-20',
+      next_due_date: '2027-11-20',
+      quarter: 'Q4',
+    });
+    const payload = ((client.from as jest.Mock).mock.results[1].value as { update: jest.Mock }).update.mock.calls[0][0] as Record<string, unknown>;
+    expect(payload).toMatchObject({ review_status: 'APPROVED', cxr_result: 'NOT_APPLICABLE', genexpert_result: 'NOT_APPLICABLE', titer_result: 'NOT_APPLICABLE' });
+  });
+
+  it('records the dose BEFORE the document is marked approved, so a failure never leaves an approved certificate with no dose', async () => {
+    const order: string[] = [];
+    const built = buildService(chain());
+    const origFrom = built.client.from as jest.Mock;
+    (built.client as unknown as { from: unknown }).from = jest.fn((table: string) => {
+      const query = origFrom(table) as { update: jest.Mock };
+      const origUpdate = query.update;
+      query.update = jest.fn((payload: Record<string, unknown>) => {
+        order.push(`update:${table}:${String(payload.review_status)}`);
+        return origUpdate(payload);
+      });
+      return query;
+    });
+    (built.immunizationsService.createFromDocument as jest.Mock).mockImplementation(async () => {
+      order.push('dose');
+      return { id: 'dose-1', created: true };
+    });
+
+    await built.service.review(ADMIN, 'doc-1', approve);
+
+    expect(order).toEqual(['dose', 'update:documents:APPROVED']);
+  });
+
+  it('tells the person, with the vaccine and dose the reviewer recorded, and does not run the exam checks', async () => {
+    const { service, eventClassifierService, calls } = buildService(chain());
+
+    // A dose that is not 1: a break that always told the person "dose 1" passed when every approval in this file was dose 1.
+    await service.review(ADMIN, 'doc-1', { ...approve, dose: 3 });
+
+    expect(eventClassifierService.classifyImmunizationApproved).toHaveBeenCalledTimes(1);
+    expect(eventClassifierService.classifyImmunizationApproved).toHaveBeenCalledWith('doc-1', EMPLOYEE.id, 'Influenza', 3);
+    expect(eventClassifierService.classify).not.toHaveBeenCalled();
+    expect(eventClassifierService.classifyHepBTiterApproved).not.toHaveBeenCalled();
+    expect(calls).toEqual(['documents', 'documents']); // never compliance_records
+  });
+
+  it.each([
+    ['no vaccine', { vaccineType: undefined }, /Record the vaccine/],
+    ['no dose number', { dose: undefined }, /dose number/],
+    ['no date', { administeredDate: undefined }, /date the dose was given/],
+    ['a date in the future', { administeredDate: '2999-01-01' }, /cannot be in the future/],
+    ['a test result', { cxrResult: 'CLEARED' as const }, /does not apply to an immunization certificate/],
+  ])('refuses to approve with %s, and changes nothing', async (_name, over, message) => {
+    const { service, calls, immunizationsService, eventClassifierService } = buildService(chain());
+
+    await expect(service.review(ADMIN, 'doc-1', { ...approve, ...over })).rejects.toThrow(message);
+
+    expect(calls).toEqual(['documents']); // only the lookup: the document is still pending
+    expect(immunizationsService.createFromDocument).not.toHaveBeenCalled();
+    expect(eventClassifierService.classifyImmunizationApproved).not.toHaveBeenCalled();
+  });
+
+  it.each(['APE', 'HEPB_TITER'])('refuses a vaccine and dose on a %s document instead of ignoring them', async (docType) => {
+    const { service, calls, immunizationsService } = buildService([{ data: pendingDoc({ doc_type: docType }), error: null }]);
+
+    await expect(service.review(ADMIN, 'doc-1', { ...approve, cxrResult: 'CLEARED', titerResult: undefined })).rejects.toBeInstanceOf(BadRequestException);
+
+    expect(calls).toEqual(['documents']);
+    expect(immunizationsService.createFromDocument).not.toHaveBeenCalled();
+  });
+
+  it('a dose that cannot be saved leaves the document pending and tells nobody', async () => {
+    const { service, calls, immunizationsService, eventClassifierService } = buildService(chain());
+    (immunizationsService.createFromDocument as jest.Mock).mockRejectedValueOnce(new BadRequestException('database is down'));
+
+    await expect(service.review(ADMIN, 'doc-1', approve)).rejects.toThrow('database is down');
+
+    expect(calls).toEqual(['documents']); // never reached the approving update
+    expect(eventClassifierService.classifyImmunizationApproved).not.toHaveBeenCalled();
+  });
+
+  it('an approval that cannot be saved takes the dose it just wrote back out, and tells nobody', async () => {
+    const { service, immunizationsService, eventClassifierService } = buildService([
+      { data: certificate(), error: null },
+      { data: null, error: { message: 'database is down' } },
+    ]);
+
+    await expect(service.review(ADMIN, 'doc-1', approve)).rejects.toThrow('database is down');
+
+    expect(immunizationsService.removeFromDocument).toHaveBeenCalledWith('doc-1');
+    expect(eventClassifierService.classifyImmunizationApproved).not.toHaveBeenCalled();
+  });
+
+  it('does not take back a dose that an earlier attempt wrote (a retry only takes back what it added itself)', async () => {
+    const { service, immunizationsService } = buildService([
+      { data: certificate(), error: null },
+      { data: null, error: { message: 'database is down' } },
+    ]);
+    (immunizationsService.createFromDocument as jest.Mock).mockResolvedValueOnce({ id: 'dose-0', created: false });
+
+    await expect(service.review(ADMIN, 'doc-1', approve)).rejects.toThrow('database is down');
+
+    expect(immunizationsService.removeFromDocument).not.toHaveBeenCalled();
+  });
+
+  it('if even the take-back fails it is logged and the original error is still the one raised', async () => {
+    const logError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { service, immunizationsService } = buildService([
+      { data: certificate(), error: null },
+      { data: null, error: { message: 'database is down' } },
+    ]);
+    (immunizationsService.removeFromDocument as jest.Mock).mockRejectedValueOnce(new Error('still down'));
+
+    await expect(service.review(ADMIN, 'doc-1', approve)).rejects.toThrow('database is down');
+
+    expect(logError).toHaveBeenCalledTimes(1);
+    expect(logError.mock.calls[0][0]).toContain('doc-1');
+    logError.mockRestore();
+  });
+
+  it('a failure while telling the person is logged and does not undo or fail the approval', async () => {
+    const logError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { service, eventClassifierService, immunizationsService } = buildService(chain());
+    (eventClassifierService.classifyImmunizationApproved as jest.Mock).mockRejectedValueOnce(new Error('notification table down'));
+
+    await expect(service.review(ADMIN, 'doc-1', approve)).resolves.toMatchObject({ message: 'Document approved.' });
+
+    expect(logError).toHaveBeenCalledTimes(1);
+    expect(immunizationsService.removeFromDocument).not.toHaveBeenCalled();
+    logError.mockRestore();
+  });
+
+  it('rejecting a certificate records no dose and sends the rejection notice, not the approval notice', async () => {
+    const { service, immunizationsService, eventClassifierService } = buildService(chain());
+
+    await service.review(ADMIN, 'doc-1', { action: 'reject', reason: 'The card is cut off.', vaccineType: 'Influenza', dose: 1, administeredDate: '2026-11-20' });
+
+    expect(immunizationsService.createFromDocument).not.toHaveBeenCalled();
+    expect(eventClassifierService.classifyDocumentRejected).toHaveBeenCalledWith('doc-1', EMPLOYEE.id, 'The card is cut off.');
+    expect(eventClassifierService.classifyImmunizationApproved).not.toHaveBeenCalled();
   });
 });

@@ -2,7 +2,9 @@ import { ForbiddenException, Injectable } from '@nestjs/common';
 import { parseEmploymentTypeFromEmployeeId } from '../common/assert-access';
 import { EmployeeContext } from '../auth/types/role';
 import { SupabaseService } from '../supabase/supabase.service';
+import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { BiologicalMatrixRow, ClearanceSummaryRow, DelinquencyRow, PiiIndexRow } from './types';
+import { ACTIVE_STATUS } from '../common/employment-status';
 
 function daysBetween(a: Date, b: Date) {
   return Math.floor((a.getTime() - b.getTime()) / 86_400_000);
@@ -20,7 +22,8 @@ export class ReportsService {
     let employeeQuery = client
       .from('employees')
       .select('id, employee_id, full_name, departments!employees_department_id_fkey(name)')
-      .eq('employment_status', 'ACTIVE');
+      .eq('employment_status', ACTIVE_STATUS)
+      .neq('role', SCREENING_EXEMPT_ROLE);
     if (departmentId) employeeQuery = employeeQuery.eq('department_id', departmentId);
     const { data: employees } = await employeeQuery;
     if (!employees || employees.length === 0) return [];
@@ -67,7 +70,8 @@ export class ReportsService {
         .from('employees')
         .select('id')
         .eq('department_id', dept.id)
-        .eq('employment_status', 'ACTIVE');
+        .eq('employment_status', ACTIVE_STATUS)
+        .neq('role', SCREENING_EXEMPT_ROLE);
       const employeeIds = (employees ?? []).map((e) => e.id);
       if (employeeIds.length === 0) {
         rows.push({
@@ -116,7 +120,7 @@ export class ReportsService {
     let employeeQuery = client
       .from('employees')
       .select('id, employee_id, full_name, departments!employees_department_id_fkey(name)')
-      .eq('employment_status', 'ACTIVE');
+      .eq('employment_status', ACTIVE_STATUS);
     if (departmentId) employeeQuery = employeeQuery.eq('department_id', departmentId);
     const { data: employees } = await employeeQuery;
     if (!employees || employees.length === 0) return [];
@@ -158,7 +162,7 @@ export class ReportsService {
       .getClient()
       .from('employees')
       .select('employee_id, full_name, job_title, email, phone, birth_date, role, departments!employees_department_id_fkey(name)')
-      .eq('employment_status', 'ACTIVE')
+      .eq('employment_status', ACTIVE_STATUS)
       .order('full_name', { ascending: true });
     if (error) throw error;
 

@@ -1,31 +1,44 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
-import { EscalationsService } from '../escalations/escalations.service';
+import {
+  EscalationRecipient,
+  EscalationsService,
+  OpenedEscalation,
+} from '../escalations/escalations.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { EmailChannel } from './channels/email.channel';
 import { ChannelResult } from './channels/sms.channel';
 import { SmsChannel } from './channels/sms.channel';
-import { buildEventEmail } from './email-templates/event.template';
+import {
+  buildEventEmail,
+  EventEmailParams,
+} from './email-templates/event.template';
+import { escalationNoticeMessage, escalationReason } from './escalation-notice';
 import { DispatchedEvent } from './types';
 
 interface EmployeeRecipient {
   id: string;
   employee_id: string;
   full_name: string;
-  email: string;
+  email: string | null;
   phone: string | null;
 }
 
 const SUBTYPE_LABELS: Record<string, string> = {
   WINDOW_OPENED: 'Your annual clearance window is now open.',
   CLEARANCE_RECORDED: 'Your medical clearance has been approved.',
-  FIRST_REMINDER: 'Reminder: your annual clearance window is open — please submit your results.',
-  BIRTHDAY_DUE: 'Your clearance is due today — please submit your results as soon as possible.',
+  FIRST_REMINDER:
+    'Reminder: your annual clearance window is open — please submit your results.',
+  BIRTHDAY_DUE:
+    'Your clearance is due today — please submit your results as soon as possible.',
   WEEKLY_REMINDER: 'Reminder: your annual clearance is still pending.',
-  THREE_MONTH_HR_NOTICE: "You've been non-compliant for 3 months past your deadline. HR has been notified for follow-up — please submit your results immediately to resolve this.",
-  SLA_BREACH: 'Your clearance deadline has passed without an approved submission.',
+  THREE_MONTH_HR_NOTICE:
+    "You've been non-compliant for 3 months past your deadline. Your record has been flagged for follow-up — please submit your results immediately to resolve this.",
+  SLA_BREACH:
+    'Your clearance deadline has passed without an approved submission.',
   CLINICAL_ALERT: 'Your submitted result requires immediate clinical review.',
-  MANUAL_REMINDER: 'Reminder from the TB DOTS Unit: your annual clearance is overdue. Please submit your results as soon as possible.',
+  MANUAL_REMINDER:
+    'Reminder from TB DOTS: your annual clearance is overdue. Please submit your results as soon as possible.',
 };
 
 /** The one place that fans an event out to notifications/escalations — the classifier
@@ -56,7 +69,9 @@ export class NotificationDispatcherService {
     // these require no action, so emailing/texting every staff member for them would just
     // be noise. Only WARNING/EXCEPTION (anything that needs a response) goes out further.
     const channels: ('IN_APP' | 'SMS' | 'EMAIL')[] =
-      event.event_type === 'INFORMATIONAL' ? ['IN_APP'] : ['IN_APP', 'SMS', 'EMAIL'];
+      event.event_type === 'INFORMATIONAL'
+        ? ['IN_APP']
+        : ['IN_APP', 'SMS', 'EMAIL'];
 
     // Only the email template's detail table needs this — fetched once here rather
     // than per-channel, and only when there's actually a compliance record to read from
@@ -77,7 +92,88 @@ export class NotificationDispatcherService {
     }
 
     if (event.event_type === 'EXCEPTION') {
-      await this.escalationsService.createForEvent(event);
+      const opened = await this.escalationsService.createForEvent(event);
+      // The person's own alert went out above. The people who have to act on it, the unit head and every administrator,
+      // are told now, and only when this call really opened the escalation (a repeat finds it already open and tells no one).
+      if (opened) await this.notifyEscalation(event, opened);
+    }
+  }
+
+  /** Tells each person on an opened escalation, in the app and by email (no text message: the head's and administrators'
+   * phone numbers are not kept for this, and the email already carries the link). One notice event per person, so each one's
+   * bell, email and delivery record are their own. These notices are dispatched here, not through handleEvent, on purpose:
+   * handleEvent opens an escalation for every EXCEPTION, and an escalation notice must never open another one. A failure
+   * for one person is logged and does not stop the others, and never breaks the scan that raised the event. */
+  private async notifyEscalation(
+    event: DispatchedEvent,
+    opened: OpenedEscalation,
+  ) {
+    for (const recipient of opened.recipients) {
+      try {
+        await this.notifyRecipient(event, opened, recipient);
+      } catch (error) {
+        this.logger.error(
+          `Could not tell ${recipient.employeeId} about escalation ${opened.escalationId}: ${String(error)}`,
+        );
+      }
+    }
+  }
+
+  private async notifyRecipient(
+    event: DispatchedEvent,
+    opened: OpenedEscalation,
+    recipient: EscalationRecipient,
+  ) {
+    const message = escalationNoticeMessage({
+      subtype: event.event_subtype,
+      subject: opened.subject,
+      recipientRole: recipient.role,
+      dueDate: opened.dueDate,
+    });
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from('events')
+      .insert({
+        employee_id: recipient.id,
+        compliance_record_id: null,
+        event_type: 'EXCEPTION',
+        event_subtype: 'ESCALATION_NOTICE',
+        severity: 2,
+        message,
+        source: 'monitoring-engine',
+        payload: {
+          sourceId: opened.escalationId,
+          subjectId: opened.subject.id,
+          escalationEventId: event.id,
+        },
+      })
+      .select(
+        'id, employee_id, compliance_record_id, event_type, event_subtype, severity, message, detected_at',
+      )
+      .single();
+    if (error) {
+      this.logger.error(
+        `Failed to record the escalation notice for ${recipient.employeeId}: ${error.message}`,
+      );
+      return;
+    }
+
+    const person: EmployeeRecipient = {
+      id: recipient.id,
+      employee_id: recipient.employeeId,
+      full_name: recipient.fullName,
+      email: recipient.email,
+      phone: null,
+    };
+    const escalation: EventEmailParams['escalation'] = {
+      subjectName: opened.subject.fullName,
+      subjectEmployeeId: opened.subject.employeeId,
+      departmentName: opened.subject.departmentName,
+      reason: escalationReason(event.event_subtype),
+      recipientRole: recipient.role,
+    };
+    for (const channel of ['IN_APP', 'EMAIL'] as const) {
+      await this.dispatchOne(channel, data, person, message, null, escalation);
     }
   }
 
@@ -86,7 +182,9 @@ export class NotificationDispatcherService {
     const { data, error } = await this.supabaseService
       .getClient()
       .from('notifications')
-      .select('id, channel, status, sent_at, created_at, read_at, events!inner ( event_type, event_subtype, severity, message )')
+      .select(
+        'id, channel, status, sent_at, created_at, read_at, events!inner ( event_type, event_subtype, severity, message )',
+      )
       .eq('employee_id', employeeId)
       .eq('channel', 'IN_APP')
       .order('created_at', { ascending: false })
@@ -131,6 +229,7 @@ export class NotificationDispatcherService {
     employee: EmployeeRecipient,
     body: string,
     dueDate: string | null,
+    escalation?: EventEmailParams['escalation'],
   ) {
     let recipient: string | null;
     let result: ChannelResult;
@@ -153,24 +252,41 @@ export class NotificationDispatcherService {
           message: body,
           detectedAt: new Date(event.detected_at),
           dueDate,
-          appBaseUrl: this.configService.get<string>('CORS_ORIGIN') ?? 'http://localhost:3000',
+          appBaseUrl:
+            this.configService.get<string>('CORS_ORIGIN') ??
+            'http://localhost:3000',
+          escalation,
         });
-        result = await this.emailChannel.send(recipient, email.subject, email.text, email.html);
+        result = await this.emailChannel.send(
+          recipient,
+          email.subject,
+          email.text,
+          email.html,
+        );
       } else {
         result = { status: 'FAILED', providerRef: null, retryCount: 0 };
       }
     }
 
-    const { error } = await this.supabaseService.getClient().from('notifications').insert({
-      event_id: event.id,
-      employee_id: employee.id,
-      channel,
-      recipient: recipient ?? 'unknown',
-      status: result.status,
-      provider_ref: result.providerRef,
-      retry_count: result.retryCount,
-      sent_at: result.status === 'SENT' || result.status === 'LOGGED' ? new Date().toISOString() : null,
-    });
-    if (error) this.logger.error(`Failed to log ${channel} notification for event ${event.id}: ${error.message}`);
+    const { error } = await this.supabaseService
+      .getClient()
+      .from('notifications')
+      .insert({
+        event_id: event.id,
+        employee_id: employee.id,
+        channel,
+        recipient: recipient ?? 'unknown',
+        status: result.status,
+        provider_ref: result.providerRef,
+        retry_count: result.retryCount,
+        sent_at:
+          result.status === 'SENT' || result.status === 'LOGGED'
+            ? new Date().toISOString()
+            : null,
+      });
+    if (error)
+      this.logger.error(
+        `Failed to log ${channel} notification for event ${event.id}: ${error.message}`,
+      );
   }
 }

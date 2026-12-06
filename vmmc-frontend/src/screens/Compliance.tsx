@@ -5,10 +5,12 @@ import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Search, X, Download, HelpCircle, FileText, FileCheck, Folder, CalendarDays, UserCheck, ShieldCheck } from 'lucide-react'
 import { fadeRise } from '@/lib/motion'
-import { getPreciseRole, type PreciseRole } from '@/lib/auth'
+import { getPreciseRole, getUser, type PreciseRole } from '@/lib/auth'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
-import { SkeletonListRow, SkeletonStaffCard } from '@/components/Skeleton'
+import { registryTitle } from '@/lib/registry'
+import { SkeletonBlock, SkeletonBorderedCard, SkeletonListRow, SkeletonMobileStaffCard, SkeletonRegion, SkeletonStaffCard, SkeletonTableRows, type SkeletonColumn } from '@/components/Skeleton'
 import ModulesRegistry from './ModulesRegistry'
+import { StaffRecordPrintModal } from './RegistryModals'
 
 type Status = 'Cleared' | 'Infiltrate (L)' | 'Not Detected' | 'Detected' | '—'
 
@@ -16,6 +18,8 @@ interface StaffMember {
   name: string; dept: string; id: string; role: string
   xray: Status; genexpert: Status; exam: string; strip: 'red' | 'green'
   slaStatus: 'COMPLIANT' | 'PENDING' | 'NON_COMPLIANT' | 'OVERDUE'
+  /** The tracker row this card was made from, kept whole for the printable record. */
+  entry: TrackerEntry
 }
 
 /** Backend shape from GET /compliance/tracker, /compliance/employees/:id/dossier, /me/compliance-summary. */
@@ -61,6 +65,7 @@ function toStaffMember(entry: TrackerEntry): StaffMember {
     exam: formatExamDate(entry.examDate),
     strip: entry.clinicalStatus === 'CRITICAL' ? 'red' : 'green',
     slaStatus: entry.status,
+    entry,
   }
 }
 
@@ -252,6 +257,7 @@ interface MyDocument {
 function documentTitle(doc: MyDocument) {
   if (doc.title?.trim()) return doc.title.trim()
   if (doc.docType === 'HEPB_TITER') return 'Hepatitis B Titer'
+  if (doc.docType === 'IMMUNIZATION') return 'Immunization Certificate'
   const hasCxr = doc.cxrResult !== 'NOT_APPLICABLE'
   const hasGenexpert = doc.genexpertResult !== 'NOT_APPLICABLE'
   if (hasCxr && hasGenexpert) return 'Chest X-Ray & GeneXpert Result'
@@ -261,9 +267,9 @@ function documentTitle(doc: MyDocument) {
 }
 
 /** Documents have UUIDs, not a sequential number — a short, stable reference derived from the id
- * gives staff something to quote to the TB DOTS Unit, like the mockup's "DOC-904". */
+ * gives staff something to quote to TB DOTS, like the mockup's "DOC-904". */
 const documentRef = (id: string) => `DOC-${id.replace(/-/g, '').slice(0, 6).toUpperCase()}`
-const categoryLabel = (docType: string) => (docType === 'HEPB_TITER' ? 'Hep B Titer' : 'APE Exam')
+const categoryLabel = (docType: string) => (docType === 'HEPB_TITER' ? 'Hep B Titer' : docType === 'IMMUNIZATION' ? 'Immunization' : 'APE Exam')
 const submittedOn = (iso: string) => new Date(iso).toLocaleDateString('en-CA')
 // Pending rows name the reviewing unit (as the mockup does); so do older reviewed rows that predate reviewer tracking.
 const verifiedBy = (doc: MyDocument) => (doc.reviewStatus === 'PENDING' ? 'TB DOTS Reviewer' : doc.reviewedBy ?? 'TB DOTS Reviewer')
@@ -304,6 +310,15 @@ const HISTORY_COLUMNS: { label: string; width: string; icon: ReactNode }[] = [
   { label: 'Status', width: '22%', icon: <ShieldCheck size={15} color="#788ba5" fill="#dbe3ee" /> },
 ]
 
+/** One shape per history column, in the same order and at the same widths as HISTORY_COLUMNS, for the loading rows. */
+const HISTORY_SKELETON_COLUMNS: SkeletonColumn[] = [
+  { width: HISTORY_COLUMNS[0].width, kind: 'two-line' },
+  { width: HISTORY_COLUMNS[1].width, kind: 'pill' },
+  { width: HISTORY_COLUMNS[2].width, kind: 'line' },
+  { width: HISTORY_COLUMNS[3].width, kind: 'line' },
+  { width: HISTORY_COLUMNS[4].width, kind: 'pill' },
+]
+
 /** Staff's "My Clearance & Logs": every document they've submitted and where its verification stands.
  * Layout measured from the mockup at 1440 (4vw side margins, 54px header row, 75px rows). */
 function MySubmissionHistory({ documents, loading, onUpload }: { documents: MyDocument[]; loading: boolean; onUpload: () => void }) {
@@ -317,7 +332,7 @@ function MySubmissionHistory({ documents, loading, onUpload }: { documents: MyDo
           <FileCheck size={14} strokeWidth={2.4} aria-hidden="true" /> Submission History
         </span>
         <h1 style={{ fontSize: 22, fontWeight: 700, color: '#111827', lineHeight: 1.3, margin: '16px 0 0' }}>My Submitted Documents &amp; Verification Status</h1>
-        <p style={{ fontSize: 13, color: '#55667e', lineHeight: 1.5, margin: '4px 0 0' }}>Track the real-time status of health documents you have submitted to the TB DOTS Unit for verification.</p>
+        <p style={{ fontSize: 13, color: '#55667e', lineHeight: 1.5, margin: '4px 0 0' }}>Track the real-time status of health documents you have submitted to TB DOTS for verification.</p>
       </motion.div>
 
       {/* Laptop / desktop: the mockup's table. Below lg the Status column would be scrolled out of view,
@@ -339,11 +354,7 @@ function MySubmissionHistory({ documents, loading, onUpload }: { documents: MyDo
               </tr>
             </thead>
             <tbody>
-              {loading && [0, 1, 2].map(i => (
-                <tr key={i} style={{ height: 75, borderTop: '1px solid #eef1f5' }}>
-                  <td colSpan={5} style={{ padding: '0 27px' }}><div style={{ height: 14, width: `${60 - i * 12}%`, borderRadius: 6, background: '#eef1f5' }} /></td>
-                </tr>
-              ))}
+              {loading && <SkeletonTableRows columns={HISTORY_SKELETON_COLUMNS} rows={3} rowHeight={75} firstPadding="12px 12px 12px 27px" />}
               {!loading && documents.map(doc => (
                 <tr key={doc.id} style={{ height: 75, borderTop: '1px solid #eef1f5' }}>
                   <td style={{ padding: '12px 12px 12px 27px' }}>
@@ -374,7 +385,14 @@ function MySubmissionHistory({ documents, loading, onUpload }: { documents: MyDo
 
       {/* Phones and tablets: the same rows as cards (one column on phones, two on tablets). */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 mt-4 sm:mt-6 lg:hidden">
-        {loading && [0, 1].map(i => <div key={i} style={{ height: 96, borderRadius: 14, background: '#fff', border: '1px solid #e5e9f0' }} />)}
+        {loading && [0, 1].map(i => (
+          <SkeletonBorderedCard key={i} height={136}>
+            <SkeletonBlock width="62%" height={15} />
+            <SkeletonBlock width="48%" height={11} style={{ marginTop: 5 }} />
+            <SkeletonBlock width={92} height={26} radius={999} style={{ marginTop: 10 }} />
+            <SkeletonBlock width="70%" height={12} style={{ marginTop: 10 }} />
+          </SkeletonBorderedCard>
+        ))}
         {!loading && documents.map(doc => (
           <div key={doc.id} style={{ background: '#fff', borderRadius: 14, border: '1px solid #e5e9f0', padding: 16 }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', gap: 10, alignItems: 'flex-start' }}>
@@ -403,7 +421,7 @@ function EmptyHistory({ onUpload }: { onUpload: () => void }) {
   return (
     <div style={{ padding: '40px 20px', textAlign: 'center' }}>
       <div style={{ fontSize: 14, fontWeight: 600, color: '#111827' }}>No submissions yet</div>
-      <div style={{ fontSize: 13, color: '#5f6b7d', marginTop: 4 }}>Documents you submit to the TB DOTS Unit will appear here with their verification status.</div>
+      <div style={{ fontSize: 13, color: '#5f6b7d', marginTop: 4 }}>Documents you submit to TB DOTS will appear here with their verification status.</div>
       <button onClick={onUpload} style={{ marginTop: 16, height: 40, padding: '0 22px', background: '#006042', color: '#fff', border: 'none', borderRadius: 8, fontFamily: 'Poppins,sans-serif', fontSize: 14, fontWeight: 600, cursor: 'pointer' }}>
         Submit Health Documents
       </button>
@@ -414,12 +432,14 @@ interface Department { id: string; name: string; code: string }
 
 const ALL_DEPARTMENTS = 'All Departments'
 
-/** Mobile's filter chips fit a couple of shortened department names
- * ("OPD Nursing" -> "Nursing", "Administration" -> "Admin") to save space;
- * any department not in this list just uses its real name unshortened. */
+/** Mobile's filter chips fit a few shortened department names to save space
+ * ("Pulmonary Medicine" -> "Pulmonary", "Gastroenterology" -> "Gastro"); any department not in this list just uses its
+ * real name unshortened. These are the sections of the TB DOTS program (the client's list, December 2026). */
 const MOBILE_CHIP_LABEL_OVERRIDES: Record<string, string> = {
-  'OPD Nursing': 'Nursing',
-  Administration: 'Admin',
+  'Pulmonary Medicine': 'Pulmonary',
+  Gastroenterology: 'Gastro',
+  'Heart Institute': 'Heart',
+  'Human Resources': 'HR',
 }
 function toMobileChipLabel(name: string): string {
   return MOBILE_CHIP_LABEL_OVERRIDES[name] ?? name
@@ -455,10 +475,10 @@ const adminStatusStyles: Record<AdminStatus, { bg: string; color: string }> = {
 }
 
 const statusGuideRows: { label: string; bg: string; border: string; color: string; desc: string }[] = [
-  { label: 'COMPLIANT', bg: '#e6f9ee', border: '#9ae6b4', color: '#006b36', desc: 'The staff has successfully submitted a negative CXR or GeneXpert result, and it has been officially signed/stamped by the TB Head. Clearance is valid for the current annual cycle.' },
-  { label: 'CRITICAL', bg: '#fff5f5', border: '#feb2b2', color: '#c53030', desc: 'Requires immediate intervention. This means a positive GeneXpert result was uploaded or clinical symptoms were flagged. These personnel are restricted from hospital until further clinical review.' },
-  { label: 'PENDING', bg: '#fffbea', border: '#f6e05e', color: '#b7791f', desc: 'Documents have been uploaded by the staff and are currently sitting in your "Review Queue". They are neither cleared nor flagged until you apply your digital signature or reject them.' },
-  { label: 'NON-COMPLIANT', bg: '#f1f5f9', border: '#cbd5e0', color: '#4a5568', desc: 'Personnel who have not yet uploaded any documents, or whose submission were rejected by the TB Data Head due to errors (blurred images, expired results, etc.).' },
+  { label: 'COMPLIANT', bg: '#e6f9ee', border: '#9ae6b4', color: '#006b36', desc: 'An approved, clean result (a clear chest X-ray or a GeneXpert that was not detected) is on file, reviewed and signed, or a positive result whose critical case was closed after the physician cleared the person. The clearance counts for the current annual cycle.' },
+  { label: 'CRITICAL', bg: '#fff5f5', border: '#feb2b2', color: '#c53030', desc: 'An approved result was positive (an infiltrate on the chest X-ray or a detected GeneXpert), so it needs clinical review. The status stays until an administrator records the physician’s clearance and closes the case. No clearance certificate is issued for a positive result.' },
+  { label: 'PENDING', bg: '#fffbea', border: '#f6e05e', color: '#b7791f', desc: "This year's clearance window has not opened yet, so nothing is due. The status changes when the window opens." },
+  { label: 'NON-COMPLIANT', bg: '#f1f5f9', border: '#cbd5e0', color: '#4a5568', desc: 'The window is open (or the birthday or the end of the birth month has passed) and no result has been approved yet. A document that is still waiting for review, or was rejected, does not clear the person. Reminders continue until a result is approved.' },
 ]
 
 function apiErrorMessage(err: unknown, fallback: string) {
@@ -472,6 +492,8 @@ export default function Compliance() {
   const [search, setSearch] = useState('')
   const [dept, setDept] = useState(ALL_DEPARTMENTS)
   const [selectedStaff, setSelectedStaff] = useState<StaffMember | null>(null)
+  // The printable record opens on top of the staff record window, which stays open underneath until it is closed.
+  const [printStaff, setPrintStaff] = useState<StaffMember | null>(null)
   const [preciseRole, setPreciseRole] = useState<PreciseRole | null>(null)
   const [showStatusGuide, setShowStatusGuide] = useState(false)
   const [departments, setDepartments] = useState<Department[]>([])
@@ -540,6 +562,9 @@ export default function Compliance() {
   const adminFiltered = tracker.map(toAdminStaffEntry)
 
   if (!preciseRole) return null
+
+  // The unit head's own section, from the department list the page already loads (the session carries their department id).
+  const myDepartmentName = departments.find(d => d.id === getUser()?.departmentId)?.name
 
   return (
     <div>
@@ -611,7 +636,7 @@ export default function Compliance() {
                   })}
                 </motion.div>
 
-                {loading && [0, 1, 2, 3, 4].map(i => <SkeletonListRow key={i} />)}
+                {loading && <SkeletonRegion label="Loading staff directory">{[0, 1, 2, 3, 4].map(i => <SkeletonListRow key={i} />)}</SkeletonRegion>}
                 {!loading && adminFiltered.map((s, i) => {
                   const statusStyle = adminStatusStyles[s.status]
                   return (
@@ -638,8 +663,9 @@ export default function Compliance() {
             ) : (
               <>
                 <motion.div custom={0} variants={fadeRise} initial="hidden" animate="visible" style={{ marginBottom: 16 }}>
-                  <h1 style={{ fontFamily: 'Poppins,sans-serif', fontSize: 22, fontWeight: 800, color: '#1f3151', margin: 0 }}>Tracker</h1>
-                  <div style={{ fontSize: 12, color: '#5f6b7d', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', marginTop: 2 }}>Department Database</div>
+                  <h1 style={{ fontFamily: 'Poppins,sans-serif', fontSize: 22, fontWeight: 800, color: '#1f3151', margin: 0 }}>Staff Registry</h1>
+                  {/* Same title as the desktop, with the head's own section under it (the plain "Your department" until the list answers). */}
+                  <div style={{ fontSize: 12, color: '#5f6b7d', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', marginTop: 2 }}>{myDepartmentName || 'Your department'}</div>
                 </motion.div>
 
                 {/* Same search the desktop registry has (it was missing on the phone): the backend matches a name or an employee ID. */}
@@ -657,7 +683,7 @@ export default function Compliance() {
                   />
                 </motion.div>
 
-                {loading && [0, 1, 2, 3, 4].map(i => <SkeletonListRow key={i} />)}
+                {loading && <SkeletonRegion label="Loading your department">{[0, 1, 2, 3].map(i => <SkeletonMobileStaffCard key={i} />)}</SkeletonRegion>}
                 {!loading && filtered.map((staff, i) => (
                   <MobileStaffCard key={staff.id + staff.name} staff={staff} index={i + 2} onView={() => setSelectedStaff(staff)} />
                 ))}
@@ -675,7 +701,7 @@ export default function Compliance() {
             ) : (
               <>
                 <motion.div custom={0} variants={fadeRise} initial="hidden" animate="visible" style={{ marginBottom: 32 }}>
-                  <h1 style={{ fontFamily: 'Poppins,sans-serif', fontSize: 26, fontWeight: 800, color: '#1f3151', marginBottom: 4 }}>Staff Pulmonary Registry</h1>
+                  <h1 style={{ fontFamily: 'Poppins,sans-serif', fontSize: 26, fontWeight: 800, color: '#1f3151', marginBottom: 4 }}>{registryTitle(myDepartmentName)}</h1>
                   <p style={{ fontSize: 14, color: '#5f6b7d', marginBottom: 0 }}>Filter, inspect, and evaluate surveillance compliance status of personnel in your department.</p>
                 </motion.div>
 
@@ -692,9 +718,9 @@ export default function Compliance() {
                 </motion.div>
 
                 {loading && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
+                  <SkeletonRegion label="Loading your department" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
                     {[0, 1, 2, 3, 4, 5].map(i => <SkeletonStaffCard key={i} />)}
-                  </div>
+                  </SkeletonRegion>
                 )}
                 {!loading && (
                   <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -772,7 +798,8 @@ export default function Compliance() {
               </div>
 
               <button
-                style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 14, background: '#008d46', color: '#fff', border: 'none', borderRadius: 14, fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
+                onClick={() => setPrintStaff(selectedStaff)}
+                style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 14, minHeight: 44, background: '#008d46', color: '#fff', border: 'none', borderRadius: 14, fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
               >
                 Download Full PDF Report
               </button>
@@ -834,6 +861,7 @@ export default function Compliance() {
 
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
                   <motion.button
+                    onClick={() => setPrintStaff(selectedStaff)}
                     whileHover={{ filter: 'brightness(1.1)', scale: 1.01 }}
                     whileTap={{ scale: 0.98 }}
                     style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, width: '100%', padding: '14px', background: '#008d46', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', cursor: 'pointer' }}
@@ -854,6 +882,17 @@ export default function Compliance() {
           </motion.div>
         )}
       </AnimatePresence>
+
+      {/* A sibling of the staff record window, not a child: the print window is portaled to <body>, but React still bubbles its
+          clicks up the component tree, and a click on its backdrop would otherwise also close the window beneath it. */}
+      {printStaff && (
+        <StaffRecordPrintModal
+          record={printStaff.entry}
+          printedBy={getUser()?.fullName ?? ''}
+          printedByTitle={getUser()?.jobTitle ?? ''}
+          onClose={() => setPrintStaff(null)}
+        />
+      )}
 
       <AnimatePresence>
         {showStatusGuide && (

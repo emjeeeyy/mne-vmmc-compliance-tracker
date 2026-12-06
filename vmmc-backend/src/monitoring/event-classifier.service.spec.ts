@@ -1,8 +1,9 @@
+import { Logger } from '@nestjs/common';
 import { ApeSlaSettings, DEFAULT_APE_SLA_SETTINGS, SlaSettingsService } from '../compliance/sla-settings.service';
 import { NotificationDispatcherService } from '../notifications/notification-dispatcher.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { createSupabaseClientMock } from '../test-utils/supabase-chain-mock';
-import { EventClassifierService } from './event-classifier.service';
+import { EventClassifierService, HEPB_TITER_APPROVED_MESSAGE, immunizationApprovedMessage, HEPB_TITER_FOLLOW_UP_MESSAGE } from './event-classifier.service';
 import { ComplianceRecordRow } from './types';
 
 function makeRecord(overrides: Partial<ComplianceRecordRow> = {}): ComplianceRecordRow {
@@ -116,19 +117,93 @@ describe('EventClassifierService.classify', () => {
     expect(emitted).toEqual(['SLA_BREACH']);
   });
 
-  it('emits CLINICAL_ALERT (Exception) when the approved document is a positive result', async () => {
-    const { classifier } = buildClassifier([
+  it('emits CLINICAL_ALERT (Exception) for a positive approved result, and no "please submit" reminder alongside it', async () => {
+    // This test used to expect FIRST_REMINDER here too ("the clinical and timeline dimensions are independent"). That was
+    // the bug: the person HAS submitted and been approved, so a reminder to submit is false. Reminders run until an approval
+    // is recorded (the business rule), and a positive result is an approval.
+    const { classifier, calls } = buildClassifier([
       { data: [{ event_subtype: 'WINDOW_OPENED', detected_at: '2026-06-01T00:00:00Z' }], error: null },
       { data: [{ id: 'doc-1', cxr_result: 'INFILTRATE', genexpert_result: 'NOT_DETECTED', reviewed_at: '2026-06-09T00:00:00Z' }], error: null }, // one positive approved document
       { data: null, error: null }, // compliance_records update -> clinical_status CRITICAL
       { data: EVENT_ROW, error: null }, // emit(CLINICAL_ALERT)
-      // today is also within the window (before birthday) -> FIRST_REMINDER also fires,
-      // proving the clinical and timeline dimensions are independent (§ "on-time yet CRITICAL").
-      { data: null, error: null }, // compliance_records update -> NON_COMPLIANT
-      { data: EVENT_ROW, error: null }, // emit(FIRST_REMINDER)
     ]);
     const emitted = await classifier.classify(makeRecord(), new Date('2026-06-10'));
-    expect(emitted).toEqual(['CLINICAL_ALERT', 'FIRST_REMINDER']);
+    expect(emitted).toEqual(['CLINICAL_ALERT']);
+    expect(calls).toEqual(['events', 'documents', 'compliance_records', 'events']); // no NON_COMPLIANT update, no reminder
+  });
+
+  describe('after a positive result is approved, the deadline timeline stops (it used to keep nagging)', () => {
+    // Real bug (4 Dec 2026 data check): 4 people with an approved positive result were still sent weekly "your clearance is
+    // still pending" reminders, then an overdue breach and an escalation saying "no approved clearance" (12 messages).
+    const POSITIVE = { id: 'doc-1', cxr_result: 'NOT_APPLICABLE', genexpert_result: 'DETECTED', reviewed_at: '2026-06-09T00:00:00Z' };
+    const ALREADY_ALERTED = { event_subtype: 'CLINICAL_ALERT', detected_at: '2026-06-09T00:00:10Z', payload: { sourceId: 'doc-1', sourceIds: ['doc-1'] } };
+
+    it('after the deadline: no overdue breach, no status change to OVERDUE, no escalation', async () => {
+      const { classifier, calls, notificationDispatcherService } = buildClassifier([
+        { data: [ALREADY_ALERTED], error: null },
+        { data: [POSITIVE], error: null },
+      ]);
+      const emitted = await classifier.classify(makeRecord({ status: 'NON_COMPLIANT', clinical_status: 'CRITICAL' }), new Date('2026-07-05'));
+      expect(emitted).toEqual([]);
+      expect(calls).toEqual(['events', 'documents']); // read only
+      expect(notificationDispatcherService.handleEvent).not.toHaveBeenCalled();
+    });
+
+    it('three months after the birthday: no three-month notice', async () => {
+      const { classifier, calls } = buildClassifier([
+        { data: [ALREADY_ALERTED, { event_subtype: 'SLA_BREACH', detected_at: '2026-07-01T00:00:00Z' }], error: null },
+        { data: [POSITIVE], error: null },
+      ]);
+      const emitted = await classifier.classify(makeRecord({ status: 'OVERDUE', clinical_status: 'CRITICAL' }), new Date('2026-09-20'));
+      expect(emitted).toEqual([]);
+      expect(calls).toEqual(['events', 'documents']);
+    });
+
+    it('after the birthday, weeks later: no weekly reminder', async () => {
+      const { classifier, calls } = buildClassifier([
+        { data: [ALREADY_ALERTED, { event_subtype: 'BIRTHDAY_DUE', detected_at: '2026-06-15T00:00:00Z' }], error: null },
+        { data: [POSITIVE], error: null },
+      ]);
+      const emitted = await classifier.classify(makeRecord({ status: 'NON_COMPLIANT', clinical_status: 'CRITICAL' }), new Date('2026-06-29'));
+      expect(emitted).toEqual([]);
+      expect(calls).toEqual(['events', 'documents']);
+    });
+
+    it('a positive result approved only AFTER the birth month ended still records the missed deadline, once', async () => {
+      // The on-time rate (the 95% target) must count a late submission as late, even though reminders stop.
+      const LATE_POSITIVE = { ...POSITIVE, reviewed_at: '2026-07-03T00:00:00Z' }; // due 2026-06-30
+      const { classifier, calls } = buildClassifier([
+        { data: [{ ...ALREADY_ALERTED, detected_at: '2026-07-03T00:00:10Z' }], error: null },
+        { data: [LATE_POSITIVE], error: null },
+        { data: null, error: null }, // compliance_records update -> OVERDUE
+        { data: EVENT_ROW, error: null }, // emit(SLA_BREACH)
+      ]);
+      const emitted = await classifier.classify(makeRecord({ status: 'NON_COMPLIANT', clinical_status: 'CRITICAL' }), new Date('2026-07-03T12:00:00Z'));
+      expect(emitted).toEqual(['SLA_BREACH']);
+      expect(calls).toEqual(['events', 'documents', 'compliance_records', 'events']);
+    });
+
+    it('and does not record that breach a second time on the next scan', async () => {
+      const LATE_POSITIVE = { ...POSITIVE, reviewed_at: '2026-07-03T00:00:00Z' };
+      const { classifier, calls } = buildClassifier([
+        { data: [ALREADY_ALERTED, { event_subtype: 'SLA_BREACH', detected_at: '2026-07-03T12:00:00Z' }], error: null },
+        { data: [LATE_POSITIVE], error: null },
+      ]);
+      const emitted = await classifier.classify(makeRecord({ status: 'OVERDUE', clinical_status: 'CRITICAL' }), new Date('2026-10-01'));
+      expect(emitted).toEqual([]); // no repeat breach, and no three-month notice either
+      expect(calls).toEqual(['events', 'documents']);
+    });
+
+    it('a person with NO approved result still gets the full timeline, unchanged', async () => {
+      const { classifier } = buildClassifier([
+        { data: [{ event_subtype: 'BIRTHDAY_DUE', detected_at: '2026-06-15T00:00:00Z' }], error: null },
+        { data: [], error: null }, // nothing approved
+        { data: null, error: null }, // compliance_records update -> OVERDUE
+        { data: EVENT_ROW, error: null }, // emit(SLA_BREACH)
+      ]);
+      const emitted = await classifier.classify(makeRecord({ status: 'NON_COMPLIANT' }), new Date('2026-07-05'));
+      expect(emitted).toEqual(['SLA_BREACH']);
+    });
   });
 
   it('emits CLEARANCE_RECORDED for a negative result and stops — no timeline event fires even if overdue', async () => {
@@ -314,6 +389,7 @@ describe('EventClassifierService.sendManualReminder — admin "Send Reminder"', 
   it('records a MANUAL_REMINDER warning event and dispatches it (in-app + SMS + email via the dispatcher)', async () => {
     const { classifier, calls, notificationDispatcherService } = buildClassifier([
       { data: makeRecord({ status: 'OVERDUE' }), error: null }, // the compliance record
+      { data: [], error: null }, // no approved document this cycle
       { data: [], error: null }, // no reminder in the last 24h
       { data: { ...EVENT_ROW, event_type: 'WARNING', event_subtype: 'MANUAL_REMINDER' }, error: null }, // event insert
     ]);
@@ -321,13 +397,14 @@ describe('EventClassifierService.sendManualReminder — admin "Send Reminder"', 
     const result = await classifier.sendManualReminder('record-1');
 
     expect(result.sentAt).toBeTruthy();
-    expect(calls).toEqual(['compliance_records', 'events', 'events']);
+    expect(calls).toEqual(['compliance_records', 'documents', 'events', 'events']);
     expect(notificationDispatcherService.handleEvent).toHaveBeenCalledWith(expect.objectContaining({ event_subtype: 'MANUAL_REMINDER', event_type: 'WARNING' }));
   });
 
   it('refuses a second reminder within 24 hours (409), without sending anything', async () => {
     const { classifier, notificationDispatcherService } = buildClassifier([
       { data: makeRecord({ status: 'OVERDUE' }), error: null },
+      { data: [], error: null }, // no approved document this cycle
       { data: [{ id: 'event-earlier' }], error: null },
     ]);
 
@@ -342,6 +419,17 @@ describe('EventClassifierService.sendManualReminder — admin "Send Reminder"', 
     expect(notificationDispatcherService.handleEvent).not.toHaveBeenCalled();
   });
 
+  it('refuses to remind someone whose positive result was approved: they have submitted, they are awaiting clinical review', async () => {
+    const { classifier, calls, notificationDispatcherService } = buildClassifier([
+      { data: makeRecord({ status: 'OVERDUE', clinical_status: 'CRITICAL' }), error: null },
+      { data: [{ id: 'doc-1' }], error: null }, // an approved document this cycle
+    ]);
+
+    await expect(classifier.sendManualReminder('record-1')).rejects.toMatchObject({ status: 400 });
+    expect(calls).toEqual(['compliance_records', 'documents']); // nothing written
+    expect(notificationDispatcherService.handleEvent).not.toHaveBeenCalled();
+  });
+
   it('404s for an unknown record', async () => {
     const { classifier } = buildClassifier([{ data: null, error: null }]);
 
@@ -351,6 +439,7 @@ describe('EventClassifierService.sendManualReminder — admin "Send Reminder"', 
   it('reports a failure instead of claiming success when the event insert fails', async () => {
     const { classifier, notificationDispatcherService } = buildClassifier([
       { data: makeRecord({ status: 'OVERDUE' }), error: null },
+      { data: [], error: null }, // no approved document this cycle
       { data: [], error: null },
       { data: null, error: { message: 'insert failed' } },
     ]);
@@ -472,5 +561,190 @@ describe('EventClassifierService.classify — a clinical alert for every positiv
     ]);
     expect(await classifier.classify(cleared(), new Date('2026-06-21'))).toEqual([]);
     expect(calls).toEqual(['events', 'documents']);
+  });
+});
+
+describe('EventClassifierService.classify — two runners at the same moment', () => {
+  // Real bug this guards (found 3 Dec 2026): on 27 Nov at midnight Manila the hosted backend and a backend on a
+  // developer's PC (same database) both scanned. Each read "no FIRST_REMINDER yet" before the other inserted, so both
+  // inserted, and two staff members each got a duplicate event with its own email, text, in-app notice and escalation.
+  // The database now rejects the second insert (events_one_shot_per_record_idx); this is the classifier's half.
+  const quietLogger = (classifier: EventClassifierService) => {
+    const logger = (classifier as unknown as { logger: Logger }).logger;
+    return { log: jest.spyOn(logger, 'log').mockImplementation(), error: jest.spyOn(logger, 'error').mockImplementation() };
+  };
+  const reminderQueue = (insertError: unknown) => [
+    { data: [], error: null }, // existingEvents: none yet (the other runner has not inserted when this one looked)
+    { data: null, error: null }, // approvedDoc
+    { data: null, error: null }, // update -> NON_COMPLIANT
+    { data: null, error: insertError }, // emit(FIRST_REMINDER): the database says another run got there first
+  ];
+
+  it('skips an event the other run just recorded: nothing is sent a second time, and it is not logged as a failure', async () => {
+    const { classifier, notificationDispatcherService } = buildClassifier(
+      reminderQueue({ code: '23505', message: 'duplicate key value violates unique constraint "events_one_shot_per_record_idx"' }),
+    );
+    const logs = quietLogger(classifier);
+    await classifier.classify(makeRecord(), new Date('2026-06-02')); // window open, so FIRST_REMINDER is due
+    expect(notificationDispatcherService.handleEvent).not.toHaveBeenCalled(); // no second email, text, in-app notice or escalation
+    expect(logs.error).not.toHaveBeenCalled();
+    expect(logs.log).toHaveBeenCalledTimes(1);
+  });
+
+  it('still logs every other kind of insert failure as an error, and sends nothing', async () => {
+    const { classifier, notificationDispatcherService } = buildClassifier(
+      reminderQueue({ code: '42501', message: 'permission denied for table events' }),
+    );
+    const logs = quietLogger(classifier);
+    await classifier.classify(makeRecord(), new Date('2026-06-02'));
+    expect(notificationDispatcherService.handleEvent).not.toHaveBeenCalled();
+    expect(logs.error).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('EventClassifierService.classifyHepBTiterApproved: telling the person their Hep B titer was approved', () => {
+  // Found in the 3 December 2026 review: approving a titer changed nothing the person could see, and a non-reactive (not
+  // immune) result raised no follow-up. A titer has no compliance record, so the daily scan can never notice either.
+  function build(chain: { data: unknown; error: unknown }[]) {
+    const { client, calls } = createSupabaseClientMock(chain);
+    const supabaseService = { getClient: jest.fn(() => client) } as unknown as SupabaseService;
+    const notificationDispatcherService = { handleEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationDispatcherService;
+    const classifier = new EventClassifierService(supabaseService, notificationDispatcherService, slaSettings());
+    return { classifier, client, calls, notificationDispatcherService };
+  }
+  /** What was written to the events table (the second table call: the first is the look for an earlier notice). */
+  const inserted = (client: { from: jest.Mock }) => (client.from.mock.results[1].value as { insert: jest.Mock }).insert.mock.calls[0][0];
+
+  it('a reactive (immune) result: one notice for the app only, with no result in it', async () => {
+    const { classifier, client, calls, notificationDispatcherService } = build([
+      { data: null, error: null }, // no earlier notice for this document
+      { data: { ...EVENT_ROW, event_type: 'INFORMATIONAL', event_subtype: 'HEPB_TITER_APPROVED' }, error: null },
+    ]);
+
+    await expect(classifier.classifyHepBTiterApproved('doc-1', 'employee-1', 'REACTIVE')).resolves.toBe(true);
+
+    expect(calls).toEqual(['events', 'events']);
+    expect(inserted(client)).toEqual({
+      employee_id: 'employee-1',
+      compliance_record_id: null, // a titer is not tied to a compliance record
+      event_type: 'INFORMATIONAL', // the app only: the dispatcher sends nothing else for this tier
+      event_subtype: 'HEPB_TITER_APPROVED',
+      severity: 0,
+      message: HEPB_TITER_APPROVED_MESSAGE,
+      source: 'monitoring-engine',
+      payload: { sourceId: 'doc-1' },
+    });
+    expect(notificationDispatcherService.handleEvent).toHaveBeenCalledTimes(1);
+  });
+
+  it('a non-reactive result: a warning (so it also reaches the person by text and email), with no result in it', async () => {
+    const { classifier, client, notificationDispatcherService } = build([
+      { data: null, error: null },
+      { data: { ...EVENT_ROW, event_type: 'WARNING', event_subtype: 'HEPB_TITER_FOLLOW_UP' }, error: null },
+    ]);
+
+    await expect(classifier.classifyHepBTiterApproved('doc-2', 'employee-1', 'NON_REACTIVE')).resolves.toBe(true);
+
+    expect(inserted(client)).toEqual({
+      employee_id: 'employee-1',
+      compliance_record_id: null,
+      event_type: 'WARNING',
+      event_subtype: 'HEPB_TITER_FOLLOW_UP',
+      severity: 1,
+      message: HEPB_TITER_FOLLOW_UP_MESSAGE,
+      source: 'monitoring-engine',
+      payload: { sourceId: 'doc-2' },
+    });
+    expect(notificationDispatcherService.handleEvent).toHaveBeenCalledWith(expect.objectContaining({ event_type: 'WARNING', event_subtype: 'HEPB_TITER_FOLLOW_UP' }));
+  });
+
+  it('neither message names the result: a text or an email can be read on a shared screen', () => {
+    for (const message of [HEPB_TITER_APPROVED_MESSAGE, HEPB_TITER_FOLLOW_UP_MESSAGE]) {
+      expect(message).not.toMatch(/reactive|immune|positive|negative/i);
+    }
+  });
+
+  it('the follow-up gives no medical advice and names no office: it points to an administrator or the physician', () => {
+    expect(HEPB_TITER_FOLLOW_UP_MESSAGE).toContain('administrator or your physician');
+    expect(HEPB_TITER_FOLLOW_UP_MESSAGE).not.toMatch(/TB DOTS|booster|vaccin|dose/i);
+  });
+
+  it('tells the person once: a second look at the same document sends nothing and writes nothing', async () => {
+    const { classifier, calls, notificationDispatcherService } = build([{ data: { id: 'event-existing' }, error: null }]);
+
+    await expect(classifier.classifyHepBTiterApproved('doc-1', 'employee-1', 'NON_REACTIVE')).resolves.toBe(false);
+
+    expect(calls).toEqual(['events']); // the look for an earlier notice only
+    expect(notificationDispatcherService.handleEvent).not.toHaveBeenCalled();
+  });
+
+  it.each(['NOT_APPLICABLE', 'PENDING', ''])('does nothing for a reading that is not one of the reviewer\'s two (%p): not even a database call', async (reading) => {
+    const { classifier, calls, notificationDispatcherService } = build([]);
+
+    await expect(classifier.classifyHepBTiterApproved('doc-1', 'employee-1', reading)).resolves.toBe(false);
+
+    expect(calls).toEqual([]);
+    expect(notificationDispatcherService.handleEvent).not.toHaveBeenCalled();
+  });
+
+  it('a notice that cannot be saved is logged and dispatches nothing; it does not throw', async () => {
+    const logError = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { classifier, notificationDispatcherService } = build([
+      { data: null, error: null },
+      { data: null, error: { message: 'insert failed' } },
+    ]);
+
+    await expect(classifier.classifyHepBTiterApproved('doc-1', 'employee-1', 'REACTIVE')).resolves.toBe(true);
+
+    expect(notificationDispatcherService.handleEvent).not.toHaveBeenCalled();
+    expect(logError).toHaveBeenCalledTimes(1);
+    logError.mockRestore();
+  });
+});
+
+describe('EventClassifierService.classifyImmunizationApproved: telling the person their immunization certificate was approved', () => {
+  function build(chain: { data: unknown; error: unknown }[]) {
+    const { client, calls } = createSupabaseClientMock(chain);
+    const supabaseService = { getClient: jest.fn(() => client) } as unknown as SupabaseService;
+    const notificationDispatcherService = { handleEvent: jest.fn().mockResolvedValue(undefined) } as unknown as NotificationDispatcherService;
+    const classifier = new EventClassifierService(supabaseService, notificationDispatcherService, slaSettings());
+    return { classifier, client, calls, notificationDispatcherService };
+  }
+  /** What was written to the events table (the second table call: the first is the look for an earlier notice). */
+  const inserted = (client: { from: jest.Mock }) => (client.from.mock.results[1].value as { insert: jest.Mock }).insert.mock.calls[0][0];
+
+  it('one notice for the app only, naming the vaccine and dose, filed under the document', async () => {
+    const { classifier, client, calls, notificationDispatcherService } = build([
+      { data: null, error: null }, // no earlier notice for this document
+      { data: { ...EVENT_ROW, event_type: 'INFORMATIONAL', event_subtype: 'IMMUNIZATION_APPROVED' }, error: null },
+    ]);
+
+    await expect(classifier.classifyImmunizationApproved('doc-1', 'employee-1', 'Influenza', 2)).resolves.toBe(true);
+
+    expect(calls).toEqual(['events', 'events']);
+    expect(inserted(client)).toEqual({
+      employee_id: 'employee-1',
+      compliance_record_id: null, // a certificate is not tied to a compliance record
+      event_type: 'INFORMATIONAL', // the app only: the dispatcher sends nothing else for this tier
+      event_subtype: 'IMMUNIZATION_APPROVED',
+      severity: 0,
+      message: 'Your Influenza vaccination (dose 2) was approved and is now on your record.',
+      source: 'monitoring-engine',
+      payload: { sourceId: 'doc-1' },
+    });
+    expect(notificationDispatcherService.handleEvent).toHaveBeenCalledWith(expect.objectContaining({ event_type: 'INFORMATIONAL', event_subtype: 'IMMUNIZATION_APPROVED' }));
+  });
+
+  it('the wording is the vaccine and dose and nothing else', () => {
+    expect(immunizationApprovedMessage('BCG', 1)).toBe('Your BCG vaccination (dose 1) was approved and is now on your record.');
+  });
+
+  it('tells the person once: a second look at the same document sends nothing and writes nothing', async () => {
+    const { classifier, calls, notificationDispatcherService } = build([{ data: { id: 'event-existing' }, error: null }]);
+
+    await expect(classifier.classifyImmunizationApproved('doc-1', 'employee-1', 'Influenza', 1)).resolves.toBe(false);
+
+    expect(calls).toEqual(['events']); // the look for an earlier notice only
+    expect(notificationDispatcherService.handleEvent).not.toHaveBeenCalled();
   });
 });

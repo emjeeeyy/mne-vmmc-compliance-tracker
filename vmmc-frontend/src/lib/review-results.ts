@@ -33,8 +33,10 @@ export function hasPrefill(r: ReviewResults): boolean {
 }
 
 /** What must be filled in before the reviewer can approve, or null when it is complete. Mirrors the backend rule:
- * an annual physical exam needs the chest X-ray or GeneXpert; a Hep B titer needs the titer. */
+ * an annual physical exam needs the chest X-ray or GeneXpert; a Hep B titer needs the titer. An immunization certificate has no
+ * test result at all (what is recorded for it is the vaccine and dose: review-dose.ts), so nothing is asked here. */
 export function reviewResultError(docType: string, r: ReviewResults): string | null {
+  if (docType === 'IMMUNIZATION') return null
   if (docType === 'HEPB_TITER') return r.titer ? null : 'Record the Hep B titer result before approving.'
   return r.cxr || r.genexpert ? null : 'Record the chest X-ray or GeneXpert result before approving.'
 }
@@ -42,6 +44,7 @@ export function reviewResultError(docType: string, r: ReviewResults): string | n
 /** Only the fields that belong to the document's category, and only the ones filled in: the backend refuses a result
  * from the wrong category instead of ignoring it. */
 export function resultPayload(docType: string, r: ReviewResults): { cxrResult?: string; genexpertResult?: string; titerResult?: string } {
+  if (docType === 'IMMUNIZATION') return {}
   if (docType === 'HEPB_TITER') return r.titer ? { titerResult: r.titer } : {}
   return { ...(r.cxr ? { cxrResult: r.cxr } : {}), ...(r.genexpert ? { genexpertResult: r.genexpert } : {}) }
 }

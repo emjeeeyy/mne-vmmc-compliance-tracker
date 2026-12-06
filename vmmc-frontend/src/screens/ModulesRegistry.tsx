@@ -4,16 +4,19 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type R
 import { motion } from 'framer-motion'
 import {
   Building2, CalendarClock, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, FlaskConical, IdCard, Plus, Printer, RefreshCw, ScanLine,
-  Search, Syringe, Timer, User, UserCheck, Microscope,
+  Search, Syringe, Timer, Upload, User, UserCheck, Microscope,
 } from 'lucide-react'
 import { fadeRise } from '@/lib/motion'
+import { SkeletonBlock, SkeletonTableRows, type SkeletonColumn } from '@/components/Skeleton'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { getInitials, getUser } from '@/lib/auth'
 import {
-  BUCKET_LABEL, BUCKET_SHORT, clampPage, cxrText, exposureDay, filterRows, genexpertText, isDangerFinding, isoDay, isPepActive, monthYear, PEP_STATUS_LABEL, STATUS_FILTER_LABEL,
+  BUCKET_LABEL, BUCKET_SHORT, clampPage, clinicalClearanceText, cxrText, exposureDay, filterRows, genexpertText, isDangerFinding, isoDay, isPepActive, monthYear, PEP_STATUS_LABEL, STATUS_FILTER_LABEL,
   type ApeRow, type ImmunizationRow, type PepRow, type PreEmploymentRow, type RegistryBucket, type RegistryPerson, type StatusFilter,
 } from '@/lib/registry'
-import { CertificateModal, PreEmploymentPrintModal, RecordModal, type RecordKind } from './RegistryModals'
+import { kindForTab, tabForKind, type ImportKind } from '@/lib/import-check'
+import { ImportModal } from './ImportModal'
+import { CertificateModal, CloseCaseModal, PreEmploymentPrintModal, RecordModal, type RecordKind } from './RegistryModals'
 
 type TabKey = 'ape' | 'pre-employment' | 'pep' | 'immunization'
 
@@ -214,6 +217,8 @@ function RegistryList<T extends RegistryPerson & { bucket: RegistryBucket }>({ c
   const status = columns.find((c) => c.role === 'status')
   const action = columns.find((c) => c.role === 'action')
   const facts = columns.filter((c) => !c.role)
+  // One loading shape per real column: the name-over-ID cell, the status pill and the row button, and a text line for the rest.
+  const skeletonColumns: SkeletonColumn[] = columns.map((c) => ({ width: c.width, align: c.align ?? 'left', kind: c.role === 'identity' ? 'two-line' : c.role === 'status' ? 'pill' : c.role === 'action' ? 'button' : 'line' }))
 
   return (
     <div>
@@ -239,9 +244,7 @@ function RegistryList<T extends RegistryPerson & { bucket: RegistryBucket }>({ c
             </tr>
           </thead>
           <tbody>
-            {showSkeleton && [0, 1, 2, 3].map((i) => (
-              <tr key={i} style={{ height: 68, borderTop: '1px solid #eef1f5' }}><td colSpan={columns.length} style={{ padding: '0 22px' }}><div style={{ height: 14, width: `${78 - i * 12}%`, borderRadius: 6, background: '#eef1f5' }} /></td></tr>
-            ))}
+            {showSkeleton && <SkeletonTableRows columns={skeletonColumns} rows={4} rowHeight={68} firstPadding="10px 10px 10px 22px" cellPadding="10px" />}
             {visible.map((row) => (
               <tr key={row.id} style={{ height: 68, borderTop: '1px solid #eef1f5' }}>
                 {columns.map((c, i) => (
@@ -258,7 +261,26 @@ function RegistryList<T extends RegistryPerson & { bucket: RegistryBucket }>({ c
       {/* The visibility class sits on a wrapper: an inline `display: grid` on the list itself would beat `xl:hidden`. */}
       <div className="xl:hidden">
       <ul style={{ listStyle: 'none', margin: 0, padding: 'clamp(12px, 2vw, 20px)', display: 'grid', gap: 14, gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 340px), 1fr))' }}>
-        {showSkeleton && [0, 1].map((i) => <li key={i} style={{ height: 130, borderRadius: 14, background: '#f4f7fb' }} />)}
+        {showSkeleton && [0, 1].map((i) => (
+          <li key={i} aria-hidden="true" style={{ border: '1px solid #e5e9f0', borderRadius: 14, padding: 16, background: '#fff' }}>
+            <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
+              <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+                <SkeletonBlock width="58%" height={14} />
+                <SkeletonBlock width="38%" height={12} />
+              </div>
+              {status && <SkeletonBlock width={88} height={26} radius={999} />}
+            </div>
+            <div style={{ margin: '12px 0 0', display: 'grid', gap: 6 }}>
+              {facts.map((c) => (
+                <div key={c.key} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 14, height: 18 }}>
+                  <SkeletonBlock width="30%" height={12} />
+                  <SkeletonBlock width="26%" height={12} />
+                </div>
+              ))}
+            </div>
+            {action && <SkeletonBlock height={44} radius={8} style={{ marginTop: 14 }} />}
+          </li>
+        ))}
         {visible.map((row) => (
           <li key={row.id} style={{ border: '1px solid #e5e9f0', borderRadius: 14, padding: 16, background: '#fff' }}>
             <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'flex-start', gap: 10 }}>
@@ -308,6 +330,34 @@ function PageButton({ children, label, disabled, onClick }: { children: ReactNod
 // Passport cards
 // ---------------------------------------------------------------------------------------------------------------
 
+/** A passport card while the list loads: the same box, the 44px initials square, three fact rows and the footer with its 44px button. */
+function PassportCardSkeleton() {
+  return (
+    <li aria-hidden="true" style={{ background: '#fff', borderRadius: 16, padding: 'clamp(14px, 1.2vw, 20px)', boxShadow: '0 2px 8px rgba(15,23,42,0.12)', border: '1px solid #e5e9f0', display: 'flex', flexDirection: 'column' }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
+        <SkeletonBlock width={44} height={44} radius={10} />
+        <div style={{ flex: 1, minWidth: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+          <SkeletonBlock width="60%" height={13} />
+          <SkeletonBlock width="40%" height={12} />
+        </div>
+        <SkeletonBlock width={72} height={26} radius={999} />
+      </div>
+      <div style={{ margin: '14px 0 0', padding: '12px 0 0', borderTop: '1px solid #eef1f5', display: 'grid', gap: 6 }}>
+        {[0, 1, 2].map((i) => (
+          <div key={i} style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12, height: 18 }}>
+            <SkeletonBlock width="24%" height={12} />
+            <SkeletonBlock width="34%" height={12} />
+          </div>
+        ))}
+      </div>
+      <div style={{ marginTop: 'auto', paddingTop: 12, borderTop: '1px solid #eef1f5', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, minHeight: 56 }}>
+        <SkeletonBlock width={92} height={13} />
+        <SkeletonBlock width={124} height={20} radius={6} />
+      </div>
+    </li>
+  )
+}
+
 function PassportCard({ row, index, onOpen }: { row: ApeRow; index: number; onOpen: (row: ApeRow) => void }) {
   return (
     <motion.li custom={index} variants={fadeRise} initial="hidden" animate="visible"
@@ -341,6 +391,8 @@ function PassportCard({ row, index, onOpen }: { row: ApeRow; index: number; onOp
           >
             <IdCard size={18} aria-hidden="true" /> Health Passport
           </button>
+        ) : row.clinicalClearance ? (
+          <span style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, fontSize: 13, color: '#00643a', fontWeight: 600, textAlign: 'right' }}>{clinicalClearanceText(row.clinicalClearance)}</span>
         ) : (
           <span style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, fontSize: 13, color: '#5f6b7d', fontWeight: 500 }}>Not yet cleared</span>
         )}
@@ -355,8 +407,10 @@ function PassportCard({ row, index, onOpen }: { row: ApeRow; index: number; onOp
 
 type ModalState =
   | { type: 'cert'; row: ApeRow }
+  | { type: 'close-case'; row: ApeRow }
   | { type: 'print-pre'; row: PreEmploymentRow }
   | { type: 'record'; kind: RecordKind; lock: boolean; person: RegistryPerson | null; note?: string }
+  | { type: 'import'; kind: ImportKind | null; note?: string }
 
 export default function ModulesRegistry() {
   const [tab, setTab] = useState<TabKey>('ape')
@@ -424,9 +478,13 @@ export default function ModulesRegistry() {
     statusCol<ApeRow>('Overall Clearance', '17%'),
     {
       key: 'action', label: 'Action', width: '9%', align: 'center', role: 'action',
-      render: (r) => r.certificateAvailable
-        ? <ActionButton onClick={() => setModal({ type: 'cert', row: r })} label={`Open clearance certificate for ${r.fullName}`}>CERT</ActionButton>
-        : <span style={{ fontSize: 13, color: '#5f6b7d' }}>Not cleared</span>,
+      render: (r) => {
+        if (r.clinicalStatus === 'CRITICAL') return <ActionButton onClick={() => setModal({ type: 'close-case', row: r })} label={`Close critical case for ${r.fullName}`} tone="dark">Close case</ActionButton>
+        if (r.certificateAvailable) return <ActionButton onClick={() => setModal({ type: 'cert', row: r })} label={`Open clearance certificate for ${r.fullName}`}>CERT</ActionButton>
+        // Cleared on a physician's say-so after a positive result: no certificate, and the card below names who cleared them.
+        if (r.clinicalClearance) return <span title={clinicalClearanceText(r.clinicalClearance)} style={{ fontSize: 13, color: '#00643a', fontWeight: 600 }}>Cleared by physician</span>
+        return <span style={{ fontSize: 13, color: '#5f6b7d' }}>Not cleared</span>
+      },
     },
   ]
 
@@ -534,6 +592,11 @@ export default function ModulesRegistry() {
         >
           <Plus size={20} aria-hidden="true" /> Add Health Record
         </button>
+        <button type="button" onClick={() => setModal({ type: 'import', kind: kindForTab(tab), note: tab === 'ape' ? 'Annual physical exams are recorded when staff submit documents and you verify them under Document Verification, so they are not imported here.' : undefined })}
+          style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 10, minHeight: 44, padding: '0 22px', border: '1px solid #d5dce6', borderRadius: 12, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}
+        >
+          <Upload size={20} aria-hidden="true" /> Import from File
+        </button>
       </motion.div>
 
       <motion.div custom={2} variants={fadeRise} initial="hidden" animate="visible" id="registry-panel" role="tabpanel" aria-labelledby={`tab-${tab}`} tabIndex={0}
@@ -551,6 +614,7 @@ export default function ModulesRegistry() {
         </h2>
         {ape.error && <p role="alert" style={{ fontSize: 13, color: '#b42318', fontWeight: 600 }}>{ape.error}</p>}
         <ul style={{ listStyle: 'none', margin: '16px 0 0', padding: 0, display: 'grid', gap: 'clamp(14px, 1.3vw, 22px)', gridTemplateColumns: 'repeat(auto-fill, minmax(min(100%, 330px), 1fr))' }}>
+          {ape.loading && passports.length === 0 && [0, 1, 2].map((i) => <PassportCardSkeleton key={i} />)}
           {passports.slice(0, passportCount).map((r, i) => <PassportCard key={r.id} row={r} index={i} onOpen={(row) => setModal({ type: 'cert', row })} />)}
         </ul>
         {!ape.loading && passports.length === 0 && !ape.error && <p style={{ fontSize: 14, color: '#5f6b7d', margin: '16px 0 0' }}>No staff match your search.</p>}
@@ -563,7 +627,9 @@ export default function ModulesRegistry() {
       </section>
 
       {modal?.type === 'cert' && <CertificateModal row={modal.row} onClose={() => setModal(null)} />}
+      {modal?.type === 'close-case' && <CloseCaseModal key={modal.row.id} row={modal.row} onClose={() => setModal(null)} onClosed={() => refresh('ape')} />}
       {modal?.type === 'print-pre' && <PreEmploymentPrintModal row={modal.row} printedBy={printedBy} onClose={() => setModal(null)} />}
+      {modal?.type === 'import' && <ImportModal initialKind={modal.kind} note={modal.note} onClose={() => setModal(null)} onImported={(kind) => refresh(tabForKind(kind))} />}
       {modal?.type === 'record' && (
         <RecordModal key={`${modal.kind}-${modal.person?.id ?? 'new'}`} initialKind={modal.kind} lockKind={modal.lock} person={modal.person} people={people} note={modal.note} onClose={() => setModal(null)}
           onChanged={(kind) => refresh(kind === 'immunization' ? 'immunization' : kind === 'pep' ? 'pep' : 'pre-employment')}

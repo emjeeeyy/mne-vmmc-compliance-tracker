@@ -19,20 +19,17 @@ export class AuthController {
 
   @Post('login')
   @HttpCode(200)
+  // Two-factor sign-in is required for every account, so this never opens a session: it checks the password and emails the
+  // code. The session cookie is only ever set by verify-login-otp below.
   async login(
     @Body() dto: LoginDto,
     @Ip() ip: string,
     @Req() req: Request,
-    @Res({ passthrough: true }) res: Response,
   ) {
-    const session = await this.authService.login(dto.employeeId, dto.password, dto.portal, {
+    return this.authService.login(dto.employeeId, dto.password, dto.portal, {
       ipAddress: ip ?? null,
       userAgent: req.headers['user-agent'] ?? null,
     });
-    if (!('mfaRequired' in session)) {
-      this.setSessionCookie(res, session.accessToken, session.expiresAt);
-    }
-    return session;
   }
 
   @Post('verify-login-otp')

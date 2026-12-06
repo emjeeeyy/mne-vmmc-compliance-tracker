@@ -59,7 +59,6 @@ describe('document access rules', () => {
         { id: 'admin-1', role: 'ADMIN', departmentId: 'dept-admin' } as any,
         'dept-2',
         'emp-2',
-        'LAB',
       ),
     ).not.toThrow();
   });
@@ -86,7 +85,7 @@ describe('document access rules', () => {
 
   it('blocks a plain staff member from reading a colleague\'s files in their own department', () => {
     // Tightened per the Aug 31 feedback: being in the same department is no longer
-    // sufficient on its own — only the department head, TB DOTS staff, HR, or ADMIN qualify.
+    // sufficient on its own: only the department head or ADMIN qualify.
     expect(() =>
       assertDocumentAccess(
         { id: 'staff-1', role: 'STAFF', departmentId: 'dept-1' } as any,
@@ -106,26 +105,11 @@ describe('document access rules', () => {
     ).not.toThrow();
   });
 
-  it('allows HR department staff to access documents across departments', () => {
-    expect(() =>
-      assertDocumentAccess(
-        { id: 'hr-1', role: 'STAFF', departmentId: 'dept-hr' } as any,
-        'dept-1',
-        'emp-2',
-        'HR',
-      ),
-    ).not.toThrow();
-  });
-
-  it('allows TB DOTS Program staff to access documents across departments', () => {
-    expect(() =>
-      assertDocumentAccess(
-        { id: 'tbdots-1', role: 'STAFF', departmentId: 'dept-tbdots' } as any,
-        'dept-1',
-        'emp-2',
-        'TBDOTS',
-      ),
-    ).not.toThrow();
+  // The old rule that let anyone in a department coded HR or TBDOTS read every department's files is gone: TB DOTS is the whole
+  // program, and the administrators (HR) have access through their role. assertDocumentAccess no longer takes a department
+  // code at all, so a department name can never grant access again.
+  it('has no department-name shortcut: a staff member is never let in by where they work', () => {
+    expect(assertDocumentAccess.length).toBe(3);
   });
 
   it('blocks a random staff member from reading another department\'s files', () => {

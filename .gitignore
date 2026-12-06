@@ -56,5 +56,11 @@ Thumbs.db
 # and docs/SYSTEM_ARCHITECTURE.md are the current, shared source of truth instead.
 /VMMC_TBDOTS_BuildSpec.md
 
+# The capstone paper (PDF and a plain-text copy), kept local-only: it is a draft that changes, a 7 MB
+# binary, and not ours to publish. PAPER_REQUIREMENTS.md (repo root) is the shared digest of it; to put
+# the paper itself in git, delete these two lines.
+/Capstone-Paper.pdf
+/Capstone-Paper.txt
+
 # Stray disposable scratch scripts (should be deleted before commit, ignored defensively)
 _tmp-*

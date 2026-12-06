@@ -128,7 +128,7 @@ Escalations appear on the unit head's dashboard and on the administrator's Notif
 
 ### 2.2 Test accounts
 
-**Test environment only.** All six accounts use the password **`asd123`**. Change nothing about these accounts' passwords or two-factor setting (see the UAT ground rules).
+**Test environment only.** All six accounts use the password **`asd123`**. Change nothing about these accounts' passwords (see the UAT ground rules).
 
 | Role | Sign in on tab | Employee ID | Password | Department and job title | Code is emailed to |
 |---|---|---|---|---|---|
@@ -260,7 +260,7 @@ Found under **Profile** (on a phone: **Account Security** and **Privacy & Securi
 | **Edit contact details** | Change your display name, email and mobile number. Type only the 10 digits after the fixed `+63` (for example `917 123 4567`) |
 | **Request a Change** | Ask the administrator to change something you cannot edit yourself (job title, birth date, employment status, department). You can follow the request's status under **Your Requests** |
 | **Change Password** | At least 8 characters |
-| **Two-Factor Authentication** | Email code at sign-in. It is on by default |
+| **Two-Factor Authentication** | Email code at sign-in. It is required for every account and cannot be turned off |
 | **Change PIN / Signed-in Devices** | Set a PIN. See and remove devices that signed in to your account |
 | **Activity Logs** | Your own recorded actions. **Download Data Log** saves them as a CSV file |
 | **Sync Profile** | Re-reads your profile and activity from the server |
@@ -282,7 +282,7 @@ The purpose of UAT is for **you**, the people who will use the system, to confir
 1. **It is a shared, real environment.** What you do is saved. Approving, rejecting, sending a reminder and running a scan are real actions, and **every action is permanently recorded in the audit log**.
 2. **Emails are real.** Approving a document, a positive result, Send Reminder and the scan send real emails. Only act on the **test accounts** (the OPD Nursing pair is ideal) so no real colleague is contacted. Demo employees have made-up email addresses, so a message to them simply shows as failed in the dispatch log.
 3. **Never upload real patient or employee medical documents.** Use any small dummy PDF, PNG or JPEG (under 5 MB), for example a blank page named "UAT sample chest X-ray".
-4. **Do not change the shared test passwords or switch two-factor off.** If you want to try *Change Password*, change it and then change it back to `asd123` straight away. The team's automated tests rely on these accounts.
+4. **Do not change the shared test passwords.** (Two-factor cannot be switched off: every sign-in asks for the emailed code.) If you want to try *Change Password*, change it and then change it back to `asd123` straight away. The team's automated tests rely on these accounts.
 5. **One person per account at a time**, because the newest sign-in code cancels older ones.
 6. **Time cannot be moved.** Reminders depend on real calendar dates and each person's birth month, so you cannot make a reminder fire "tomorrow". For a particular situation, ask the team to prepare a test case. **Run Compliance Scan** shows the current picture on demand.
 7. Test on **at least one phone-sized screen** as well as a computer.
@@ -428,7 +428,7 @@ Result: ☐ Pass ☐ Fail  Notes: ____________________
 
 **UAT-14 · Account security** *(any account)*
 
-1. Open **Two-Factor Authentication** and look at its state (**leave it on**). 2. **Change Password**: first with a wrong current password, then a too-short new one. (Do not complete a change; if you do, change it back to `asd123`.) 3. Open **Signed-in Devices** and **Login History** (administrator).
+1. Open **Two-Factor Authentication** and read what it says (it is required for every account, so there is nothing to switch). 2. **Change Password**: first with a wrong current password, then a too-short new one. (Do not complete a change; if you do, change it back to `asd123`.) 3. Open **Signed-in Devices** and **Login History** (administrator).
 
 *Expected:* the wrong or short password is refused with a message; devices and sign-ins are listed.
 Result: ☐ Pass ☐ Fail  Notes: ____________________

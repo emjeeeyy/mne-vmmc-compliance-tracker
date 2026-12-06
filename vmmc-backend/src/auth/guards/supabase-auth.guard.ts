@@ -1,4 +1,5 @@
 import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import { INACTIVE_ACCOUNT_MESSAGE, isActiveEmployee } from '../../common/employment-status';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { RequestWithEmployee } from '../types/request-with-employee';
 import { EmployeeContext, Role } from '../types/role';
@@ -24,11 +25,13 @@ export class SupabaseAuthGuard implements CanActivate {
     const { data, error: employeeError } = await this.supabaseService
       .getClient()
       .from('employees')
-      .select('id, auth_user_id, employee_id, full_name, job_title, email, role, department_id, birth_date, two_factor_enabled')
+      .select('id, auth_user_id, employee_id, full_name, job_title, email, role, department_id, birth_date, employment_status')
       .eq('auth_user_id', user.id)
       .single();
 
     if (employeeError || !data) throw new UnauthorizedException('Account not found.');
+    // A session that was already open when the person was made inactive stops working on its very next request.
+    if (!isActiveEmployee(data.employment_status)) throw new UnauthorizedException(INACTIVE_ACCOUNT_MESSAGE);
 
     request.employee = {
       id: data.id,
@@ -40,7 +43,9 @@ export class SupabaseAuthGuard implements CanActivate {
       role: data.role as Role,
       departmentId: data.department_id,
       birthDate: data.birth_date,
-      twoFactorEnabled: Boolean(data.two_factor_enabled),
+      // Two-factor sign-in is required for every account (6 December 2026), so this is always true. The employees.two_factor_enabled
+      // column is no longer read; the field stays so the profile response still says "on" to an older frontend.
+      twoFactorEnabled: true,
     } satisfies EmployeeContext;
 
     return true;

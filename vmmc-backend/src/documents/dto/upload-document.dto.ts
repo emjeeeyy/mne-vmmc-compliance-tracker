@@ -2,11 +2,11 @@ import { ApiPropertyOptional, ApiProperty } from '@nestjs/swagger';
 import { IsDateString, IsIn, IsOptional, IsString, MaxLength } from 'class-validator';
 
 export class UploadDocumentDto {
-  @ApiProperty({ enum: ['APE', 'HEPB_TITER'], description: 'Which screening category this upload belongs to.' })
-  @IsIn(['APE', 'HEPB_TITER'])
-  category: 'APE' | 'HEPB_TITER';
+  @ApiProperty({ enum: ['APE', 'HEPB_TITER', 'IMMUNIZATION'], description: 'Which screening category this upload belongs to.' })
+  @IsIn(['APE', 'HEPB_TITER', 'IMMUNIZATION'])
+  category: 'APE' | 'HEPB_TITER' | 'IMMUNIZATION';
 
-  @ApiProperty({ description: 'Date the exam/test was taken.', example: '2026-06-15' })
+  @ApiProperty({ description: 'Date the exam/test was taken (for an immunization certificate, the date the dose was given).', example: '2026-06-15' })
   @IsDateString()
   examDate: string;
 

@@ -2,8 +2,11 @@ import { randomInt } from 'crypto';
 import {
   BadRequestException,
   ForbiddenException,
+  HttpException,
+  HttpStatus,
   Injectable,
   Logger,
+  ServiceUnavailableException,
   UnauthorizedException,
 } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
@@ -12,15 +15,20 @@ import * as bcrypt from 'bcryptjs';
 import { AuditService } from '../audit/audit.service';
 import { getNextEmployeeId, normalizeEmployeeId, validateEmployeeId } from '../common/assert-access';
 import { describeUserAgent } from '../common/describe-user-agent';
+import { INACTIVE_ACCOUNT_MESSAGE, isActiveEmployee } from '../common/employment-status';
 import { EmailChannel } from '../notifications/channels/email.channel';
 import { buildLoginOtpEmail } from '../notifications/email-templates/login-otp.template';
 import { buildOtpEmail } from '../notifications/email-templates/otp.template';
 import { SupabaseService } from '../supabase/supabase.service';
+import { decideLoginOtpIssue, LOGIN_OTP_ISSUE_WINDOW_MS } from './login-otp-limits';
 import { Role } from './types/role';
 
 const OTP_TTL_MINUTES = 10;
 const LOGIN_OTP_TTL_MINUTES = 10;
 const LOGIN_OTP_MAX_ATTEMPTS = 5;
+/** Shown when the database could not be reached. It used to surface as "Invalid Employee ID or password" or "Invalid or
+ * expired code", which sent people off retyping something that was right. */
+const SERVICE_UNAVAILABLE_MESSAGE = 'The service is temporarily unavailable. Please try again in a moment.';
 const RESET_TOKEN_TTL = '5m';
 const RESET_TOKEN_PURPOSE = 'password_reset';
 const DEFAULT_PASSWORD = 'password123';
@@ -36,12 +44,11 @@ interface EmployeeRow {
   role: Role;
   department_id: string;
   must_change_password?: boolean;
-  two_factor_enabled?: boolean;
+  employment_status?: string;
 }
 
-/** The two values out of a Supabase session that finishLogin() actually needs to hand back —
- * shaped so the same method works whether the session was just minted by signInWithPassword()
- * (plain login) or read back out of a login_otps row (post-2FA). */
+/** The two values out of a Supabase session that issueLoginOtp() stores and finishLogin() hands back. login() takes them
+ * from signInWithPassword(); the session actually returned always comes back out of a login_otps row (post-2FA). */
 interface SessionLike {
   access_token: string;
   expires_at?: number;
@@ -76,10 +83,8 @@ export class AuthService {
       throw new UnauthorizedException('Invalid Employee ID or password.');
     }
 
-    const { data, error } = await this.supabaseService.getAnonClient().auth.signInWithPassword({
-      email: employee.email,
-      password,
-    });
+    // Tries the contact address as before, and only on a failure asks Auth for its own address (SupabaseService.signInWithPassword).
+    const { data, error } = await this.supabaseService.signInWithPassword(employee.auth_user_id, employee.email, password);
     if (error || !data.session) {
       await this.logLoginFailure(employee.id, context, { employeeId, reason: 'invalid_credentials' });
       throw new UnauthorizedException('Invalid Employee ID or password.');
@@ -90,18 +95,22 @@ export class AuthService {
       throw new ForbiddenException('This account is not authorized for the selected portal.');
     }
 
-    if (employee.two_factor_enabled) {
-      await this.issueLoginOtp(employee, data.session);
-      return { mfaRequired: true as const, employeeId: employee.employee_id, portal };
+    // Checked after the password, so it never tells a stranger which employee IDs exist, and before any code is sent.
+    if (!isActiveEmployee(employee.employment_status)) {
+      await this.logLoginFailure(employee.id, context, { employeeId, reason: 'account_inactive' });
+      throw new ForbiddenException(INACTIVE_ACCOUNT_MESSAGE);
     }
 
-    return this.finishLogin(employee, data.session, context);
+    // Two-factor sign-in is required for every account (team decision, 6 December 2026; the paper's NFR-1 and FR-1.1).
+    // A correct password never opens a session by itself: the only way to one is the code step, verifyLoginOtp(). The old
+    // per-person employees.two_factor_enabled switch is no longer read, so a row that still says false changes nothing.
+    await this.issueLoginOtp(employee, data.session);
+    return { mfaRequired: true as const, employeeId: employee.employee_id, portal };
   }
 
-  /** The last step both the plain-password path and the post-2FA path converge on — audits the
-   * LOGIN, records the device, and shapes the real session response. Deliberately not reached at
-   * all until 2FA (if enabled) has actually been satisfied — logging LOGIN/recording a device for
-   * a password-only attempt would be premature for an account that still needs a second factor. */
+  /** The last step of a sign-in: audits the LOGIN, records the device, and shapes the real session response. Only
+   * verifyLoginOtp() reaches it, after the emailed code has been checked: logging a LOGIN or recording a device for a
+   * password-only attempt would be premature, because the person still needs their second factor. */
   private async finishLogin(employee: EmployeeRow, session: SessionLike, context: { ipAddress: string | null; userAgent: string | null }) {
     await this.auditService.log({
       actorId: employee.id,
@@ -131,18 +140,40 @@ export class AuthService {
     // constraint violation from the insert below.
     if (!session.expires_at) throw new BadRequestException('Unable to start the login verification step.');
 
+    // How often a code may be issued (login-otp-limits.ts): a repeat of a login that was only just answered reuses the code
+    // already on its way, and an account that keeps asking without using any is held back for a few minutes.
+    const client = this.supabaseService.getClient();
+    const since = new Date(Date.now() - LOGIN_OTP_ISSUE_WINDOW_MS).toISOString();
+    const { data: recent, error: recentError } = await client
+      .from('login_otps')
+      .select('created_at, expires_at, consumed_at, attempt_count')
+      .eq('employee_id', employee.id)
+      .gte('created_at', since);
+    if (recentError) {
+      this.logger.error(`Could not read recent sign-in codes: ${recentError.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+    const decision = decideLoginOtpIssue(recent ?? [], LOGIN_OTP_MAX_ATTEMPTS);
+    if (decision === 'reuse') return;
+    if (decision === 'blocked') {
+      throw new HttpException('Too many codes have been requested. Please wait a few minutes, then try again.', HttpStatus.TOO_MANY_REQUESTS);
+    }
+
     const otp = randomInt(0, 1_000_000).toString().padStart(6, '0');
     const otpHash = await bcrypt.hash(otp, 10);
     const expiresAt = new Date(Date.now() + LOGIN_OTP_TTL_MINUTES * 60_000).toISOString();
 
-    const { error } = await this.supabaseService.getClient().from('login_otps').insert({
+    const { error } = await client.from('login_otps').insert({
       employee_id: employee.id,
       otp_hash: otpHash,
       expires_at: expiresAt,
       access_token: session.access_token,
       token_expires_at: session.expires_at,
     });
-    if (error) throw new BadRequestException(error.message);
+    if (error) {
+      this.logger.error(`Could not store a sign-in code: ${error.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
 
     const otpEmail = buildLoginOtpEmail({
       name: employee.full_name,
@@ -174,7 +205,12 @@ export class AuthService {
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
-    if (error || !data) throw new BadRequestException('Invalid or expired code.');
+    // A failed lookup is the database being unreachable, not a wrong code: say so, and do not count it as an attempt.
+    if (error) {
+      this.logger.error(`Could not read the sign-in code: ${error.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+    if (!data) throw new BadRequestException('Invalid or expired code.');
 
     if (new Date(data.expires_at).getTime() < Date.now()) {
       throw new BadRequestException('Invalid or expired code.');
@@ -195,11 +231,23 @@ export class AuthService {
         .update({ attempt_count: data.attempt_count + 1 })
         .eq('id', data.id);
       await this.logLoginFailure(employee.id, context, { employeeId, reason: 'invalid_login_otp' });
-      throw new BadRequestException('Invalid or expired code.');
+      // Say how many tries are left, so the lock never arrives without warning.
+      const attemptsLeft = LOGIN_OTP_MAX_ATTEMPTS - (data.attempt_count + 1);
+      throw new BadRequestException(
+        attemptsLeft > 0
+          ? `Incorrect code. ${attemptsLeft} ${attemptsLeft === 1 ? 'attempt' : 'attempts'} left.`
+          : 'Incorrect code. No attempts left: please log in again to request a new code.',
+      );
     }
 
     if (!PORTAL_ROLES[portal].includes(employee.role)) {
       throw new ForbiddenException('This account is not authorized for the selected portal.');
+    }
+
+    // Made inactive between the password step and the code step: stop here, and leave the session unissued.
+    if (!isActiveEmployee(employee.employment_status)) {
+      await this.logLoginFailure(employee.id, context, { employeeId, reason: 'account_inactive' });
+      throw new ForbiddenException(INACTIVE_ACCOUNT_MESSAGE);
     }
 
     await this.supabaseService
@@ -295,10 +343,7 @@ export class AuthService {
       throw new BadRequestException('This account does not require a password change.');
     }
 
-    const { error } = await this.supabaseService.getAnonClient().auth.signInWithPassword({
-      email: employee.email,
-      password: currentPassword,
-    });
+    const { error } = await this.supabaseService.signInWithPassword(employee.auth_user_id, employee.email, currentPassword);
     if (error) {
       await this.auditService.log({ actorId: employee.id, action: 'PASSWORD_CHANGE_FAILED', entityType: 'auth', entityId: employee.id });
       throw new UnauthorizedException('Current password is incorrect.');
@@ -525,12 +570,17 @@ export class AuthService {
   }
 
   private async findEmployeeByEmployeeId(employeeId: string): Promise<EmployeeRow | null> {
-    const { data } = await this.supabaseService
+    const { data, error } = await this.supabaseService
       .getClient()
       .from('employees')
-      .select('id, auth_user_id, employee_id, full_name, job_title, email, phone, role, department_id, must_change_password, two_factor_enabled')
+      .select('id, auth_user_id, employee_id, full_name, job_title, email, phone, role, department_id, must_change_password, employment_status')
       .eq('employee_id', normalizeEmployeeId(employeeId))
       .maybeSingle();
+    // An unreachable database used to look like "no such employee" and so like a wrong ID or password.
+    if (error) {
+      this.logger.error(`Could not look up an employee for sign-in: ${error.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
     return data as EmployeeRow | null;
   }
 

@@ -69,3 +69,22 @@ describe('describeResultCorrections — a correction is never a silent overwrite
     );
   });
 });
+
+describe('resolveReviewResults: an immunization certificate has no test result', () => {
+  it('records no result at all (what the reviewer records for it is the vaccine and dose)', () => {
+    expect(resolveReviewResults('IMMUNIZATION', {})).toEqual({
+      cxr_result: 'NOT_APPLICABLE',
+      genexpert_result: 'NOT_APPLICABLE',
+      titer_result: 'NOT_APPLICABLE',
+    });
+  });
+
+  it.each([
+    ['a chest X-ray', { cxrResult: 'CLEARED' }],
+    ['a GeneXpert', { genexpertResult: 'DETECTED' }],
+    ['a Hep B titer', { titerResult: 'REACTIVE' }],
+  ])('refuses %s result instead of ignoring it', (_name, input) => {
+    expect(() => resolveReviewResults('IMMUNIZATION', input)).toThrow(BadRequestException);
+    expect(() => resolveReviewResults('IMMUNIZATION', input)).toThrow(/does not apply to an immunization certificate/);
+  });
+});

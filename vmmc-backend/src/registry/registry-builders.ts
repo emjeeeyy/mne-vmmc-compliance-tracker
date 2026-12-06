@@ -1,4 +1,5 @@
 import type { ClinicalStatus, ComplianceState, CxrResult, GeneXpertResult } from '../compliance/types';
+import { isPositiveResult } from '../monitoring/clinical-alerts';
 import { clearanceBucket, DUE_SOON_DAYS } from '../dashboard/dashboard.service';
 import type {
   ApeRegistryRow,
@@ -29,10 +30,18 @@ export interface CycleRecordRow {
 }
 
 export interface ApprovedApeRow {
+  id?: string;
   employee_id: string;
   exam_date: string | null;
   cxr_result: CxrResult;
   genexpert_result: GeneXpertResult;
+}
+
+/** A CRITICAL_CASE_CLOSED event: what the administrator recorded when the physician cleared the person. */
+export interface ClinicalClosureRow {
+  employee_id: string;
+  detected_at: string;
+  payload: { physicianName?: unknown; clearanceDate?: unknown } | null;
 }
 
 export interface PreEmploymentRow {
@@ -103,7 +112,13 @@ export function nextCycleDueDate(dueDate: string): string {
   return new Date(Date.UTC(year + 1, month, 0)).toISOString().slice(0, 10);
 }
 
-export function buildApeRows(people: PersonRow[], records: CycleRecordRow[], approved: ApprovedApeRow[], todayIso = today()): ApeRegistryRow[] {
+export function buildApeRows(
+  people: PersonRow[],
+  records: CycleRecordRow[],
+  approved: ApprovedApeRow[],
+  todayIso = today(),
+  closures: ClinicalClosureRow[] = [],
+): ApeRegistryRow[] {
   const recordByEmployee = new Map(records.map((r) => [r.employee_id, r]));
   // Newest exam first, so the first doc seen per employee is their latest.
   const latestByEmployee = new Map<string, ApprovedApeRow>();
@@ -111,11 +126,23 @@ export function buildApeRows(people: PersonRow[], records: CycleRecordRow[], app
     if (!latestByEmployee.has(doc.employee_id)) latestByEmployee.set(doc.employee_id, doc);
   }
 
+  const approvedById = new Map(approved.flatMap((doc) => (doc.id ? [[doc.id, doc] as const] : [])));
+  // The newest closure per person (a case can be closed more than once if a later positive result reopens it).
+  const closureByEmployee = new Map<string, ClinicalClosureRow>();
+  for (const closure of [...closures].sort((a, b) => b.detected_at.localeCompare(a.detected_at))) {
+    if (!closureByEmployee.has(closure.employee_id)) closureByEmployee.set(closure.employee_id, closure);
+  }
+
   const rows: ApeRegistryRow[] = [];
   for (const person of people) {
     const record = recordByEmployee.get(person.id);
     if (!record) continue;
     const latest = latestByEmployee.get(person.id);
+    const approvedDoc = record.approved_document_id ? approvedById.get(record.approved_document_id) : undefined;
+    const cleared = record.status === 'COMPLIANT' && record.clinical_status !== 'CRITICAL' && record.approved_document_id !== null;
+    // Cleared on the strength of a positive exam can only mean a physician cleared the person: the system never clears one itself.
+    const clearedByPhysician = cleared && approvedDoc !== undefined && isPositiveResult(approvedDoc);
+    const closure = clearedByPhysician ? closureByEmployee.get(person.id) : undefined;
     const bucket = apeBucket(record, todayIso);
     rows.push({
       ...toPerson(person),
@@ -126,7 +153,13 @@ export function buildApeRows(people: PersonRow[], records: CycleRecordRow[], app
       cxrResult: latest?.cxr_result ?? 'NOT_APPLICABLE',
       genexpertResult: latest?.genexpert_result ?? 'NOT_APPLICABLE',
       nextDueDate: record.status === 'COMPLIANT' ? nextCycleDueDate(record.due_date) : record.due_date,
-      certificateAvailable: record.status === 'COMPLIANT' && record.clinical_status !== 'CRITICAL' && record.approved_document_id !== null,
+      certificateAvailable: cleared && !clearedByPhysician,
+      clinicalClearance: clearedByPhysician
+        ? {
+            physicianName: typeof closure?.payload?.physicianName === 'string' ? closure.payload.physicianName : null,
+            clearanceDate: typeof closure?.payload?.clearanceDate === 'string' ? closure.payload.clearanceDate : null,
+          }
+        : null,
     });
   }
   return sortRegistryRows(rows);

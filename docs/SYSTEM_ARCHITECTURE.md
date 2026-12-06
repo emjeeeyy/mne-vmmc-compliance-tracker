@@ -25,7 +25,7 @@ Capstone VMMC/
 └── VMMC_TBDOTS_BuildSpec.md
 ```
 
-They are **fully independent deployable units** connected by exactly one contract: the backend's REST API (documented live at `/api/docs`, and exported statically to `vmmc-backend/openapi.json`). The frontend never talks to Supabase directly — no Supabase client, no Supabase keys anywhere in the frontend repo. This matters for the security story (§6): a compromised frontend build can't leak a service-role key, because it never has one.
+They are **fully independent deployable units** connected by exactly one contract: the backend's REST API (documented live at `/api/docs` and exported statically to `vmmc-backend/openapi.json` in development; **both are switched off when `NODE_ENV=production`**, so the live site does not publish a map of its routes). The frontend never talks to Supabase directly — no Supabase client, no Supabase keys anywhere in the frontend repo. This matters for the security story (§6): a compromised frontend build can't leak a service-role key, because it never has one.
 
 ```
  Browser                    vmmc-frontend                  vmmc-backend                  Supabase
@@ -53,7 +53,7 @@ flowchart TD
     routes --> screens[Screen components in src/screens]
     privacy --> privacyPage[Data-use and session-cookie details]
     uiGuard --> screens
-    screens --> apiClient[Shared API client: timeout, retry, JSON, credentials include]
+    screens --> apiClient[Shared API client: timeout, retry (reads and keyed writes only), JSON, credentials include]
   end
 
   subgraph backend["vmmc-backend: NestJS REST API"]
@@ -66,7 +66,7 @@ flowchart TD
 
   subgraph features["Backend feature areas"]
     controllers --> auth[Auth: login, OTP, signup, password reset]
-    controllers --> records[Compliance, documents, signatures, tracking]
+    controllers --> records[Compliance, documents, signatures, tracking, imports]
     controllers --> selfserve[Profile, departments, dashboards, reports, registry]
     controllers --> operations[Change requests, audit trail, health]
   end
@@ -90,7 +90,7 @@ flowchart TD
     inApp --> database
     email --> notificationLog
     sms --> notificationLog
-    classifier --> escalation[Exception escalation to unit head]
+    classifier --> escalation[Exception escalation: unit head and every admin alerted]
     escalation --> database
   end
 
@@ -99,10 +99,8 @@ flowchart TD
 
 ```mermaid
 flowchart TD
-  login[Employee ID + password] --> twoFactor{2FA enabled?}
-  twoFactor -->|Yes| otp[Email OTP challenge]
+  login[Employee ID + password] --> otp[Email OTP challenge: required for every account]
   otp -->|Verified| session[Backend sets HttpOnly vmmc_session cookie]
-  twoFactor -->|No| session
   session --> passwordChange{Must change initial password?}
   passwordChange -->|Yes| change[Required first-login password screen]
   change --> dashboard[Dashboard]
@@ -127,7 +125,7 @@ cd "vmmc-frontend" && npm run dev             # http://localhost:3000
 ```
 
 **Testing, at a glance:**
-- Each repo owns its own **unit tests**, run independently: `vmmc-backend` (`npm test`, Jest, 51 tests) and `vmmc-frontend` (`npm test`, Vitest, pure `src/lib/*` logic only — no jsdom/component rendering).
+- Each repo owns its own **unit tests**, run independently: `vmmc-backend` (`npm test`, Jest, 815 tests as of 6 December 2026) and `vmmc-frontend` (`npm test`, Vitest, 308 tests, pure `src/lib/*` logic only — no jsdom/component rendering). The main flow (upload, approve, cleared, certificate) has its own backend test, `src/golden-path.spec.ts`, which runs the real services over an in-memory database instead of the live one, because a person can be cleared only once a year there (`BACKEND_ARCHITECTURE.md` §9).
 - **End-to-end tests are consolidated in one place**: `e2e/` at this repo's root, run via `npm run test:e2e`. `e2e/api/` hits the backend directly over real HTTP (Playwright's `request` fixture, no browser); `e2e/ui/` drives the real frontend in a real browser. One Playwright suite, one command, covering both repos — not split per-repo like the unit tests are. Because 2FA is on for every account, the suite signs in through it without a bypass: `e2e/global-setup.ts` logs the test accounts in once through the real API, replacing the emailed code with a known one through the database (`e2e/support/login-code.ts`), and most specs reuse that session; the login specs go through the real screen (`PROGRESS_REPORT_3.md` Part AB). See `BACKEND_ARCHITECTURE.md` §9 for why the backend's old NestJS-generated e2e test was retired rather than physically moved here (a real Node module-resolution wall, not just preference).
 The backend's `CORS_ORIGIN` env var must match the frontend's actual origin, and the frontend's `NEXT_PUBLIC_API_URL` must point at the backend — both `.env.example` files document the local-dev defaults, which already match each other out of the box.
 
@@ -141,10 +139,14 @@ The clearest way to actually understand how the two halves fit together is to tr
 2. **Backend, `SupabaseAuthGuard`:** verifies the token by calling `supabase.auth.getUser(token)` (this project uses asymmetric ES256 signing keys, so there's no local secret to verify against — see backend docs §4), attaches the caller's `EmployeeContext` to the request.
 3. **Backend, `RolesGuard`:** confirms the caller is ADMIN.
 4. **Backend, `DocumentsService.review()`:** validates the signature belongs to this admin, marks the document `APPROVED`, links it to the employee's current-cycle `compliance_records` row, and — **synchronously, in the same request** — calls `EventClassifierService.classify()` on that compliance record.
-5. **The M&E engine (backend docs §5):** sees the newly-approved document is positive, emits an `EXCEPTION`/`CLINICAL_ALERT` event, sets `clinical_status = CRITICAL` on the compliance record. Because the *timeline* dimension is checked independently in the same pass, if this employee also happened to be past their deadline, an `EXCEPTION`/`SLA_BREACH` fires too — same event, two independent reasons.
+5. **The M&E engine (backend docs §5):** sees the newly-approved document is positive, emits an `EXCEPTION`/`CLINICAL_ALERT` event, sets `clinical_status = CRITICAL` on the compliance record. The approval also closes the *timeline*: the employee has submitted, so no more "please submit" reminders go out (since 4 December 2026; they used to continue). Only if this first approval came after the birth-month deadline is an `EXCEPTION`/`SLA_BREACH` still recorded, so the on-time rate counts the late submission (backend docs §5.2).
 6. **Notification dispatch (backend docs §6):** the classifier's `emit()` hands the freshly-inserted event straight to `NotificationDispatcherService`, which fans it out to `IN_APP` (always), `SMS`, and `EMAIL` — logged-only unless real provider credentials are configured, so this is fully exercisable in a demo at zero cost.
-7. **Escalation:** because the event is Exception-tier, `EscalationsService.createForEvent()` opens an escalation addressed to the employee's department's unit head.
-8. **Back on the frontend:** the admin's Review Queue list drops the now-resolved item (it re-fetches `GET /review-queue`, which only returns `PENDING` documents). Separately and independently, the affected unit head — next time they load `Dashboard.tsx` — sees the new escalation in their escalation list and can acknowledge it; the affected employee sees a new notification in the bell dropdown (`GET /me/notifications`) and, if SMS/email credentials are live, a real message.
+7. **Escalation:** because the event is Exception-tier, `EscalationsService.createForEvent()` opens an escalation held by the employee's department's unit head (or, with no active head, the first active administrator) and returns who must be told. The dispatcher then gives **the unit head and every active administrator** their own in-app notice and email (`ESCALATION_NOTICE`, with no result or clinical detail in it), once only, however many times the event is handled (since 5 December 2026).
+8. **Back on the frontend:** the admin's Review Queue list drops the now-resolved item (it re-fetches `GET /review-queue`, which only returns `PENDING` documents). Separately and independently, the affected unit head already has a notice in their bell and an email, and — next time they load `Dashboard.tsx` — sees the new escalation in their escalation list and can acknowledge it (only an administrator can mark it resolved, from Notifications); the affected employee sees a new notification in the bell dropdown (`GET /me/notifications`) and, if SMS/email credentials are live, a real message.
+9. **Later, closing the case (since 6 December 2026):** the person stays Critical until an administrator records the physician's clearance from the Modules Registry's **Close case** window (`POST /clinical-cases/:employeeId/close`; backend docs §5.2). That makes them Cleared for the year, resolves the open clinical-alert escalation, tells them once in the app and writes an audit entry; no clearance certificate is issued for a positive result, so their registry row reads "Cleared by physician".
+10. **A Hep B titer takes a shorter path (since 6 December 2026):** a titer has no compliance record, so steps 4 to 7 do not run for it. After saving the approval, `DocumentsService.review()` asks the classifier to tell the person: an Informational notice in the app if the reviewer read it reactive, or a Warning (in the app, by text and by email) saying it needs a follow-up if non-reactive. Neither message names the result, no escalation opens, and a failure to send is logged without undoing the approval (backend docs §5).
+11. **An immunization certificate also takes a shorter path (since 6 December 2026):** the staff member uploads it like any document (category "Immunization Certificate", with the date the dose was given and no vaccine or dose), and it waits in the same Review Queue, so steps 4 to 7 do not run for it. In the review window the administrator records the vaccine, the dose number and the date from the certificate; `DocumentsService.review()` writes that dose to the person's `immunizations` record first, then marks the document approved (if the approval cannot be saved the dose is taken back out), then tells the person once, in the app only. The dose is the same record an administrator can type in directly, so the registry's Immunizations tab and the dashboard's Immunization row count it at once; while the certificate waits that row reads "Pending review", and after a rejection "Rejected, resubmit" with the reason, as long as the person has no up-to-date dose on file (a current dose decides the row, so once one is recorded it reads Verified whatever else is uploaded) (backend docs §8).
+12. **Loading logbook data takes none of those steps (since 6 December 2026):** an administrator can load immunization, exposure and pre-employment records from a CSV file in the Modules Registry (`ImportModal.tsx`). **Check file** (`POST /imports/check/:kind`) reports every problem and what would be saved, and writes nothing; **Import** (`POST /imports/commit/:kind`) checks the same file again and saves all of it in one insert, or none of it. It adds records for people who already have accounts, matched by employee ID. It never sends a notice and never creates an event, so the classifier and the dispatcher are not involved: the nightly scan tells people about anything now overdue, exactly as for a hand-typed record, and the check says how many that will be so the data can be loaded before the alerts go live (backend docs §7). The annual physical exam is not importable: it is a verified document with readings behind it (HANDOFF open-items row 27).
 
 Every one of those steps is a real, currently-working code path — not a description of an intended design. If you want to see it happen locally: log in as `VMMC-23-0001` (the seeded admin), approve a pending document with a positive result recorded, then log in as the affected employee's unit head and watch the escalation appear.
 
@@ -216,8 +218,9 @@ Three roles exist system-wide: `STAFF`, `UNIT_HEAD`, `ADMIN`. The frontend and b
 - **Immutable audit trail:** authenticated API requests and explicit authentication events are recorded with actor/action/entity/IP/user-agent/timestamp metadata; request and response bodies are never stored. Role denials and failed handlers are recorded too. Health/docs routes and anonymous non-auth requests are outside this coverage. Both `audit_logs` and the M&E `events` table are **append-only at the database level** — a Postgres trigger rejects `UPDATE`/`DELETE` outright, not just "the app doesn't do that."
 - **PHI-conscious logging:** the audit interceptor and the global exception filter both deliberately log only metadata (who, what action, what path) — never request/response bodies, which is where exam results and contact info would otherwise leak into logs.
 - **Upload gateway:** magic-byte file-type sniffing (never trusts client-supplied mimetype/extension) + a hard 5MB cap, before anything touches storage.
-- **PIN/password:** bcrypt-hashed PINs, real Supabase Auth-backed passwords (never stored by this app directly).
+- **PIN/password:** bcrypt-hashed PINs, real Supabase Auth-backed passwords (never stored by this app directly). Sign-in uses the Supabase Auth account's own email, which Account Settings keeps in step with the contact address in `employees.email` (`BACKEND_ARCHITECTURE.md` §4, "Two emails, kept in step"); an earlier version let the two drift apart and locked people out after an email change.
 - **Session credential and browser hardening:** the sign-in token normally lives only in the backend's `HttpOnly`, `SameSite=Lax` cookie. A cookie cannot work when the website and the API are on different sites (Vercel plus Railway/Render), and Safari, iPhones and incognito refuse it, so in that deployment the frontend keeps the token in the tab's `sessionStorage` and sends `Authorization: Bearer` (the backend accepts either). That makes the token readable by page script, so the frontend sends a strict nonce-based Content-Security-Policy (no inline or `eval` scripts, requests only to itself and the API) plus `nosniff`, a referrer policy and anti-framing headers. The cleaner permanent setup is the website and API under one domain, which keeps the HttpOnly cookie everywhere (frontend doc §4 has the mechanics, the traps and how it was verified).
+- **Run only one backend at a time.** The nightly scan (midnight in Manila) has no guard against a second runner, and its "already has this event" check is not backed by a unique index. When two backends shared the database on 27 November, two staff members each got a duplicate reminder event with its own email, text and escalation. The backend runs on Railway (Hobby plan). A backend started on a developer's PC uses the same database, and one did run through midnight on 27 November; stop it before midnight Manila until the unique-index migration has been applied (backend doc §6).
 - **Data privacy:** per-employee configurable privacy toggles (`employees.privacy_settings`), matching RA 10173 (Philippine Data Privacy Act) / NPC 2022-01 concerns named in the original requirements.
 
 ---

@@ -1,5 +1,8 @@
-import { BadRequestException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Injectable, Logger, NotFoundException } from '@nestjs/common';
 import { EmployeeContext } from '../auth/types/role';
+import { EMPLOYMENT_STATUS_LABELS, normalizeEmploymentStatus } from '../common/employment-status';
+import { ComplianceRecordService } from '../compliance/compliance-record.service';
+import { EventClassifierService } from '../monitoring/event-classifier.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { CreateChangeRequestDto } from './dto/create-change-request.dto';
 import { RejectChangeRequestDto } from './dto/reject-change-request.dto';
@@ -14,6 +17,33 @@ const DIRECT_COLUMN: Partial<Record<EditableField, string>> = {
   employment_status: 'employment_status',
 };
 
+/** How each field reads in a sentence ("your job title"). */
+const FIELD_LABELS: Record<EditableField, string> = {
+  job_title: 'job title',
+  birth_date: 'birth date',
+  employment_status: 'employment status',
+  department_code: 'department',
+};
+
+/** The sentence the requester reads in their notification list when a request is decided. Pure, so the wording is tested. */
+export function describeDecision(
+  fieldName: string,
+  requestedValue: string,
+  outcome: 'APPROVED' | 'REJECTED',
+  reviewNotes?: string | null,
+): string {
+  const label = FIELD_LABELS[fieldName as EditableField] ?? fieldName;
+  const status = fieldName === 'employment_status' ? normalizeEmploymentStatus(requestedValue) : null;
+  const value = status ? EMPLOYMENT_STATUS_LABELS[status] : requestedValue;
+  if (outcome === 'APPROVED') {
+    const approved = `Your request to change your ${label} to "${value}" was approved.`;
+    // The yearly exam dates come from the birth month, and approval now moves them (ComplianceRecordService.refreshCycleDates).
+    return fieldName === 'birth_date' ? `${approved} Your exam window and deadline now follow the new date.` : approved;
+  }
+  const notes = reviewNotes?.trim();
+  return `Your request to change your ${label} to "${value}" was not approved.${notes ? ` Reason: ${notes}` : ''}`;
+}
+
 interface ReviewerInfo {
   employee_id: string;
   full_name: string;
@@ -22,7 +52,13 @@ interface ReviewerInfo {
 
 @Injectable()
 export class ChangeRequestsService {
-  constructor(private readonly supabaseService: SupabaseService) {}
+  private readonly logger = new Logger(ChangeRequestsService.name);
+
+  constructor(
+    private readonly supabaseService: SupabaseService,
+    private readonly eventClassifier: EventClassifierService,
+    private readonly complianceRecordService: ComplianceRecordService,
+  ) {}
 
   async create(currentUser: EmployeeContext, dto: CreateChangeRequestDto) {
     const client = this.supabaseService.getClient();
@@ -34,6 +70,14 @@ export class ChangeRequestsService {
     if (dto.fieldName === 'birth_date' && Number.isNaN(Date.parse(dto.requestedValue))) {
       throw new BadRequestException('requestedValue must be a valid date for birth_date.');
     }
+    // Employment status is a fixed list, not free text: an approved "On leave" or "resigned" used to be written as typed, and
+    // since every report filters on exactly ACTIVE the person silently vanished from all of them while still being messaged.
+    let requestedValue = dto.requestedValue;
+    if (dto.fieldName === 'employment_status') {
+      const status = normalizeEmploymentStatus(dto.requestedValue);
+      if (!status) throw new BadRequestException('Employment status must be Active or Inactive.');
+      requestedValue = status;
+    }
 
     const currentValue = await this.captureCurrentValue(currentUser, dto.fieldName);
 
@@ -43,7 +87,7 @@ export class ChangeRequestsService {
         employee_id: currentUser.id,
         field_name: dto.fieldName,
         current_value: currentValue,
-        requested_value: dto.requestedValue,
+        requested_value: requestedValue,
         reason: dto.reason,
       })
       .select('*')
@@ -80,6 +124,7 @@ export class ChangeRequestsService {
   async approve(currentUser: EmployeeContext, id: string) {
     const request = await this.getPendingOrThrow(id);
     await this.applyApproved(request);
+    if (request.field_name === 'birth_date') await this.refreshExamDates(request);
 
     const { data, error } = await this.supabaseService
       .getClient()
@@ -89,11 +134,12 @@ export class ChangeRequestsService {
       .select('*')
       .single<ChangeRequestRow>();
     if (error) throw new BadRequestException(error.message);
+    await this.tellRequester(request, 'APPROVED', null);
     return this.toResponse(data);
   }
 
   async reject(currentUser: EmployeeContext, id: string, dto: RejectChangeRequestDto) {
-    await this.getPendingOrThrow(id);
+    const request = await this.getPendingOrThrow(id);
 
     const { data, error } = await this.supabaseService
       .getClient()
@@ -108,7 +154,35 @@ export class ChangeRequestsService {
       .select('*')
       .single<ChangeRequestRow>();
     if (error) throw new BadRequestException(error.message);
+    await this.tellRequester(request, 'REJECTED', dto.reviewNotes ?? null);
     return this.toResponse(data);
+  }
+
+  /** A new birth date moves this year's exam window and deadline. If that fails, the request stays pending (nothing is marked
+   * approved) and the admin sees why, rather than the birth date changing while the deadline silently stays on the old month.
+   * Approving again is safe: the employee update is the same value and the dates are recomputed from it. */
+  private async refreshExamDates(request: ChangeRequestRow) {
+    try {
+      await this.complianceRecordService.refreshCycleDates(request.employee_id);
+    } catch (error) {
+      this.logger.error(`Birth date saved but the exam dates were not refreshed for change request ${request.id}: ${error instanceof Error ? error.message : String(error)}`);
+      throw new BadRequestException('The new birth date was saved, but the exam dates could not be refreshed. Please press Approve again.');
+    }
+  }
+
+  /** Tells the person who asked that their request was decided (an in-app notice; see classifyChangeRequestDecided). The
+   * decision is already saved, so a failure here is logged and never turns a successful approval into an error. */
+  private async tellRequester(request: ChangeRequestRow, outcome: 'APPROVED' | 'REJECTED', reviewNotes: string | null) {
+    try {
+      await this.eventClassifier.classifyChangeRequestDecided(
+        request.id,
+        request.employee_id,
+        outcome,
+        describeDecision(request.field_name, request.requested_value, outcome, reviewNotes),
+      );
+    } catch (error) {
+      this.logger.error(`Could not notify the requester of change request ${request.id}: ${error instanceof Error ? error.message : String(error)}`);
+    }
   }
 
   private async getPendingOrThrow(id: string): Promise<ChangeRequestRow> {
@@ -169,9 +243,18 @@ export class ChangeRequestsService {
     }
 
     const column = DIRECT_COLUMN[request.field_name as EditableField]!;
+    let value = request.requested_value;
+    if (request.field_name === 'employment_status') {
+      // A request made before the list was fixed may hold free text: it must not be written as typed.
+      const status = normalizeEmploymentStatus(value);
+      if (!status) {
+        throw new BadRequestException(`"${value}" is not a valid employment status (Active or Inactive), so this request cannot be approved. Reject it instead.`);
+      }
+      value = status;
+    }
     const { error } = await client
       .from('employees')
-      .update({ [column]: request.requested_value, updated_at: new Date().toISOString() })
+      .update({ [column]: value, updated_at: new Date().toISOString() })
       .eq('id', request.employee_id);
     if (error) throw new BadRequestException(error.message);
   }

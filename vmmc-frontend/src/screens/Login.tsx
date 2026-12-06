@@ -122,8 +122,14 @@ export default function Login() {
       })
       finishLogin(session)
     } catch (err) {
+      if (err instanceof ApiConnectionError) {
+        // No answer came back, so the server may well have accepted this code and only the reply was lost. Telling the person
+        // to type it again would fail ("already used"); the honest advice is to start over for a fresh code.
+        setApiError('This is taking too long to answer. If it happens again, go back to login and request a new code.')
+        return
+      }
       handleApiError(err, 'Invalid or expired code.')
-      // A rejected code is useless to edit digit by digit: start the boxes over. A dropped connection keeps what was typed.
+      // A rejected code is useless to edit digit by digit: start the boxes over.
       if (err instanceof ApiError) setOtp('')
     } finally {
       setSubmitting(false)

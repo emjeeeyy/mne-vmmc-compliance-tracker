@@ -58,7 +58,7 @@ export class PepLogsService {
   }
 
   async update(currentUser: EmployeeContext, id: string, dto: UpdatePepLogDto) {
-    if (currentUser.role !== 'ADMIN') throw new ForbiddenException('Only the TB Head may update a PEP log.');
+    if (currentUser.role !== 'ADMIN') throw new ForbiddenException('Only an administrator may update a PEP log.');
     const client = this.supabaseService.getClient();
 
     const patch = {
