@@ -18,6 +18,25 @@ export class ProfileService {
   constructor(private readonly supabaseService: SupabaseService) {}
 
   /**
+   * The signed-in person as the guard already knows them, plus the NAME of their own section (`departmentName`).
+   *
+   * Why here: the account menu in the page header shows the section, and the session only carries the department's id.
+   * `GET /departments` is for unit heads and administrators, so a staff member could not look the name up themselves; this
+   * reads exactly one row, their own department's. A failed lookup is a missing name, never a failed request (the menu simply
+   * leaves that line out), and an older frontend ignores the extra field.
+   */
+  async getProfile(currentUser: EmployeeContext) {
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from('departments')
+      .select('name')
+      .eq('id', currentUser.departmentId)
+      .maybeSingle<{ name: string | null }>();
+    if (error) this.logger.warn(`Could not read the department name for the account menu: ${error.message}`);
+    return { ...currentUser, departmentName: error ? null : (data?.name ?? null) };
+  }
+
+  /**
    * Saves the person's own name, email and phone.
    *
    * An email change touches TWO places that must stay equal: `employees.email` (where the 2FA code and reminders go) and

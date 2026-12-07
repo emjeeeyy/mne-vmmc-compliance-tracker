@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { deliverySummary, eventTitle, formatStamp, timeAgo, type NotificationLogEntry } from './notifications'
+import { NOTIFICATION_MIN_GAP_MS, NOTIFICATION_REFRESH_MS, deliverySummary, eventTitle, formatStamp, shouldRefreshNotifications, timeAgo, unreadCount, type NotificationItem, type NotificationLogEntry } from './notifications'
 
 describe('timeAgo', () => {
   const now = Date.parse('2026-10-22T12:00:00Z')
@@ -9,6 +9,47 @@ describe('timeAgo', () => {
     ['2026-10-22T07:00:00Z', '5h ago'],
     ['2026-10-19T12:00:00Z', '3d ago'],
   ])('%s -> %s', (iso, expected) => expect(timeAgo(iso, now)).toBe(expected))
+})
+
+describe('shouldRefreshNotifications — the header bell asks again, but never twice in a burst', () => {
+  const t0 = 1_000_000
+  it('asks the first time', () => {
+    expect(shouldRefreshNotifications(null, t0)).toBe(true)
+    // Even on a very small clock value (null must not be read as time 0, which would look like "asked just now").
+    expect(shouldRefreshNotifications(null, 1_000)).toBe(true)
+  })
+  it('does not ask again within the gap (coming back to a tab fires both "visible" and "focus")', () => {
+    expect(shouldRefreshNotifications(t0, t0 + 1)).toBe(false)
+    expect(shouldRefreshNotifications(t0, t0 + NOTIFICATION_MIN_GAP_MS - 1)).toBe(false)
+  })
+  it('asks again once the gap has passed, exactly at the gap included', () => {
+    expect(shouldRefreshNotifications(t0, t0 + NOTIFICATION_MIN_GAP_MS)).toBe(true)
+    expect(shouldRefreshNotifications(t0, t0 + 60_000)).toBe(true)
+  })
+  it('asks when the clock went backwards, rather than waiting for it to catch up', () => {
+    expect(shouldRefreshNotifications(t0, t0 - 10_000)).toBe(true)
+  })
+  it('takes the gap as a parameter', () => {
+    expect(shouldRefreshNotifications(t0, t0 + 400, 500)).toBe(false)
+    expect(shouldRefreshNotifications(t0, t0 + 500, 500)).toBe(true)
+  })
+  it('the timer is about once a minute, and the gap is shorter than the timer', () => {
+    expect(NOTIFICATION_REFRESH_MS).toBe(60_000)
+    expect(NOTIFICATION_MIN_GAP_MS).toBeLessThan(NOTIFICATION_REFRESH_MS)
+  })
+})
+
+describe('unreadCount', () => {
+  const item = (id: string, readAt: string | null): NotificationItem => ({
+    id, status: 'SENT', sentAt: null, createdAt: '2026-12-01T00:00:00Z', readAt, eventType: 'INFORMATIONAL', eventSubtype: 'X', severity: 1, message: 'm',
+  })
+  it('counts only the notices that have not been read', () => {
+    expect(unreadCount([item('a', null), item('b', '2026-12-02T00:00:00Z'), item('c', null)])).toBe(2)
+  })
+  it('is zero for an empty list or when everything is read', () => {
+    expect(unreadCount([])).toBe(0)
+    expect(unreadCount([item('a', '2026-12-02T00:00:00Z')])).toBe(0)
+  })
 })
 
 const ch = (channel: 'IN_APP' | 'SMS' | 'EMAIL', status: string): NotificationLogEntry['channels'][number] => ({ channel, status, sentAt: null })

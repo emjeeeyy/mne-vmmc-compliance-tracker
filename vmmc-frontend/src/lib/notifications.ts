@@ -12,6 +12,20 @@ export interface NotificationItem {
 
 export const NOTIFICATIONS_READ_EVENT = 'vmmc:notifications-read'
 
+/** How often the header bell asks the server for new notifications while the page is open and in view. */
+export const NOTIFICATION_REFRESH_MS = 60_000
+/** Two asks closer together than this count as one: coming back to a tab fires both "visible" and "focus". */
+export const NOTIFICATION_MIN_GAP_MS = 5_000
+
+/** Should the bell ask the server again now? A clock that moved backwards counts as "yes" rather than waiting for it. */
+export function shouldRefreshNotifications(lastStartedAt: number | null, now: number, minGapMs = NOTIFICATION_MIN_GAP_MS): boolean {
+  return lastStartedAt === null || now < lastStartedAt || now - lastStartedAt >= minGapMs
+}
+
+export function unreadCount(items: NotificationItem[]): number {
+  return items.filter((item) => !item.readAt).length
+}
+
 export function notificationStyle(eventType: NotificationItem['eventType']) {
   if (eventType === 'EXCEPTION') return { bg: '#fff5f5', border: '#feb2b2', color: '#c53030' }
   if (eventType === 'WARNING') return { bg: '#fffbea', border: '#f6e05e', color: '#b7791f' }

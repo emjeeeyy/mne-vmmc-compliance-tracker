@@ -41,7 +41,7 @@ export class MeController {
 
   @Get('profile')
   getProfile(@CurrentUser() employee: EmployeeContext) {
-    return employee;
+    return this.profileService.getProfile(employee);
   }
 
   @Patch('profile')

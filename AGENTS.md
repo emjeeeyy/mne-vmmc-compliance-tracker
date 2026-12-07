@@ -4,6 +4,8 @@ Root of a two-repo capstone project: `vmmc-backend` (NestJS + Supabase) and `vmm
 
 **Start with [`docs/HANDOFF.md`](docs/HANDOFF.md)** — current status, how to run it, test accounts, and what's actually left to do. [`docs/SYSTEM_ARCHITECTURE.md`](docs/SYSTEM_ARCHITECTURE.md) is the deep "how it works" doc; pair it with `docs/BACKEND_ARCHITECTURE.md` and `docs/FRONTEND_ARCHITECTURE.md`.
 
+**If you are an AI assistant, also read [`docs/AI_WORKING_GUIDE.md`](docs/AI_WORKING_GUIDE.md) and follow it:** how to work with the project owner (one item at a time, analysis is not permission, ask before anything outward or permanent), what "done" means (tests first, a mocked browser check, a real pass with the owner's sign-in codes, the docs synced), the pitfalls already paid for, and the plan in order.
+
 ## Check the work against the capstone paper — standing rule
 
 The system is defended against the capstone paper, so **check every feature, screen, status word, rule and number against it before building and again before calling it done.** [`PAPER_REQUIREMENTS.md`](PAPER_REQUIREMENTS.md) (repo root) is the digest, with PDF page numbers; the full paper is [`Capstone-Paper.pdf`](Capstone-Paper.pdf), with a greppable [`Capstone-Paper.txt`](Capstone-Paper.txt) (both git-ignored, local only).

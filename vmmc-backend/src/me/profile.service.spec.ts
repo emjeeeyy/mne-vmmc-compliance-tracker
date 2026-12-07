@@ -52,6 +52,39 @@ function chainSpy(client: { from: unknown }, callIndex: number, method: string) 
 
 afterEach(() => jest.restoreAllMocks());
 
+describe('ProfileService.getProfile', () => {
+  it("returns the person as the guard knows them, plus the name of their own department (one read, by their department id)", async () => {
+    const { service, calls, client } = build([{ data: { name: 'Pulmonary Medicine' }, error: null }]);
+
+    const result = await service.getProfile(EMPLOYEE);
+
+    expect(result).toEqual({ ...EMPLOYEE, departmentName: 'Pulmonary Medicine' });
+    expect(calls).toEqual(['departments']);
+    expect(chainSpy(client, 0, 'select')).toHaveBeenCalledWith('name');
+    expect(chainSpy(client, 0, 'eq')).toHaveBeenCalledWith('id', 'dept-1');
+  });
+
+  it('gives a null name, not an error, when the department row is missing', async () => {
+    const { service } = build([{ data: null, error: null }]);
+    expect((await service.getProfile(EMPLOYEE)).departmentName).toBeNull();
+  });
+
+  it('gives a null name when the row has no name', async () => {
+    const { service } = build([{ data: { name: null }, error: null }]);
+    expect((await service.getProfile(EMPLOYEE)).departmentName).toBeNull();
+  });
+
+  it('still answers, with a null name, when the lookup fails, and logs why', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const { service } = build([{ data: { name: 'Should not be used' }, error: { message: 'connection reset' } }]);
+
+    const result = await service.getProfile(EMPLOYEE);
+
+    expect(result).toEqual({ ...EMPLOYEE, departmentName: null });
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('connection reset'));
+  });
+});
+
 describe('ProfileService.updateProfile', () => {
   // Real bug (confirmed live, 3 Dec 2026): saving a new email changed only employees.email, so the sign-in account kept
   // the old address and the person could no longer sign in. The two must change together.
