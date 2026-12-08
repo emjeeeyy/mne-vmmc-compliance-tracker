@@ -1,5 +1,6 @@
 import { Logger } from '@nestjs/common';
 import { SupabaseService } from '../supabase/supabase.service';
+import { InMemoryDatabase } from '../test-utils/in-memory-supabase';
 import { ChainResult, createSupabaseClientMock } from '../test-utils/supabase-chain-mock';
 import { ComplianceRecordService } from './compliance-record.service';
 
@@ -90,6 +91,18 @@ describe('ComplianceRecordService.ensureCurrentCycleRecords - the once-per-proce
     await service.ensureCurrentCycleRecords(DAY);
 
     expect(calls).toHaveLength(6);
+  });
+
+  // A staff list import forces this after adding people. If that write fails on a day already checked, they would
+  // otherwise stay out of the registry until tomorrow.
+  it('forgets that today was done when a forced check fails', async () => {
+    const { service, calls } = build([SLA, ONE_STAFF, OK, SLA, ONE_STAFF, { data: null, error: { message: 'fetch failed' } }, SLA, ONE_STAFF, OK]);
+
+    await service.ensureCurrentCycleRecords(DAY);
+    await service.ensureCurrentCycleRecords(DAY, { force: true });
+    await service.ensureCurrentCycleRecords(DAY);
+
+    expect(calls).toHaveLength(9);
   });
 
   it('checks again the next day, because a window can open overnight', async () => {
@@ -256,5 +269,67 @@ describe('ComplianceRecordService.getCurrentCycleRecordId - a new hire gets a re
     const { service } = build([SLA, NO_EMPLOYEES, NO_RECORDS, { data: { id: 'staff-1', birth_date: '1990-06-15' }, error: null }, SLA, { data: null, error: { message: 'db down' } }]);
 
     await expect(service.getCurrentCycleRecordId('staff-1', DAY)).resolves.toBeNull();
+  });
+});
+
+describe('ComplianceRecordService.redoExamRecords - a staff list corrected the dates of someone who never signed in', () => {
+  const NOW = new Date('2026-12-09T02:00:00.000Z');
+
+  function withRecords(records: { id: string; year: number; status?: string }[]) {
+    const db = new InMemoryDatabase();
+    db.seed('sla_definitions', { id: 'sla-1', name: 'APE', tracking_type: 'APE' });
+    db.seed('employees', { id: 'staff-1', birth_date: '1990-03-15', date_hired: '2024-06-01' });
+    for (const { id, year, status } of records) {
+      db.seed('compliance_records', {
+        id, employee_id: 'staff-1', sla_definition_id: 'sla-1', cycle_year: year, status: status ?? 'OVERDUE',
+        birthday_date: `${year}-03-15`, window_open_date: `${year}-03-01`, due_date: `${year}-03-31`,
+      });
+    }
+    const service = new ComplianceRecordService({ getClient: () => db.client } as unknown as SupabaseService);
+    const left = () => db.all('compliance_records').map((r) => r.id).sort();
+    return { db, service, left };
+  }
+
+  it('removes the records of this year and later that nothing refers to, and no person', async () => {
+    const { db, service, left } = withRecords([{ id: 'r26', year: 2026 }, { id: 'r27', year: 2027, status: 'PENDING' }]);
+    await expect(service.redoExamRecords(['staff-1'], NOW)).resolves.toBe(0);
+    expect(left()).toEqual([]);
+    expect(db.all('employees')).toHaveLength(1);
+  });
+
+  it('never removes an earlier year or a cleared exam', async () => {
+    const { service, left } = withRecords([{ id: 'r25', year: 2025 }, { id: 'r26', year: 2026, status: 'COMPLIANT' }]);
+    await service.redoExamRecords(['staff-1'], NOW);
+    expect(left()).toEqual(['r25', 'r26']);
+  });
+
+  it('keeps a record a file was sent for', async () => {
+    const { db, service, left } = withRecords([{ id: 'r26', year: 2026 }]);
+    db.seed('documents', { employee_id: 'staff-1', compliance_record_id: 'r26' });
+    await service.redoExamRecords(['staff-1'], NOW);
+    expect(left()).toEqual(['r26']);
+  });
+
+  it('does nothing for an empty list or a person with no record', async () => {
+    const { service, left } = withRecords([]);
+    await expect(service.redoExamRecords([], NOW)).resolves.toBe(0);
+    await expect(service.redoExamRecords(['staff-1'], NOW)).resolves.toBe(0);
+    expect(left()).toEqual([]);
+  });
+
+  it('works through a list longer than one request', async () => {
+    const { db, service, left } = withRecords([{ id: 'r26', year: 2026 }]);
+    const many = Array.from({ length: 120 }, (_, i) => `p${i}`);
+    for (const id of many) {
+      db.seed('employees', { id, birth_date: '1990-03-15' });
+      db.seed('compliance_records', { id: `r-${id}`, employee_id: id, sla_definition_id: 'sla-1', cycle_year: 2026 });
+    }
+    await service.redoExamRecords(['staff-1', ...many], NOW);
+    expect(left()).toEqual([]);
+  });
+
+  it('fails loudly when the database cannot be read, so the import can say so', async () => {
+    const { service } = build([{ data: null, error: { message: 'down' } }]);
+    await expect(service.redoExamRecords(['staff-1'], NOW)).rejects.toThrow('down');
   });
 });

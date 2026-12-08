@@ -11,9 +11,25 @@ export interface Analysis {
   repeatedInFile: number;
   notes: string[];
   preview: ImportPreviewRow[];
+  /** Only the staff list changes records that exist: whole corrected rows, how each reads (old → new), and whose exam
+   * records have to be made again because their birth or hire date moved. Empty for every other kind. */
+  updates: Record<string, unknown>[];
+  corrections: ImportPreviewRow[];
+  redoExamsFor: string[];
 }
 
-export const emptyAnalysis = (): Analysis => ({ errors: [], warnings: [], inserts: [], alreadyOnFile: 0, repeatedInFile: 0, notes: [], preview: [] });
+export const emptyAnalysis = (): Analysis => ({
+  errors: [],
+  warnings: [],
+  inserts: [],
+  alreadyOnFile: 0,
+  repeatedInFile: 0,
+  notes: [],
+  preview: [],
+  updates: [],
+  corrections: [],
+  redoExamsFor: [],
+});
 
 /** One kind of import: its columns, the table it fills, and the rules that check a file against the registry. */
 export interface ImportKindSpec<Existing> {

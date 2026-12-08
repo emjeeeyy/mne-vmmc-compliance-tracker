@@ -17,6 +17,12 @@ describe('describe', () => {
     expect(describeAuditAction('ACCESS_DENIED', 'imports-check')).toBe('Blocked Access Attempt: Import File Check');
   });
 
+  it('does not call a staff list import a health record import', () => {
+    expect(describeAuditAction('CREATE', 'imports-check-staff')).toBe('Checked a Staff List File');
+    expect(describeAuditAction('CREATE', 'imports-commit-staff')).toBe('Imported a Staff List from a File');
+    expect(describeAuditAction('FAILED_CREATE', 'imports-commit-staff')).toBe('Failed to Create Staff List Import Entry');
+  });
+
   it('names the closing of a critical case, and the page the request goes through', () => {
     expect(describeAuditAction('CRITICAL_CASE_CLOSED', 'compliance-record')).toBe('Closed a Critical Case');
     expect(describeAuditAction('CREATE', 'clinical-cases')).toBe('Created Critical Case Entry');

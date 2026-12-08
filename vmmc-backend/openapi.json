@@ -1809,6 +1809,7 @@
             "in": "path",
             "schema": {
               "enum": [
+                "STAFF",
                 "IMMUNIZATION",
                 "PEP",
                 "PRE_EMPLOYMENT"
@@ -1858,6 +1859,7 @@
             "in": "path",
             "schema": {
               "enum": [
+                "STAFF",
                 "IMMUNIZATION",
                 "PEP",
                 "PRE_EMPLOYMENT"

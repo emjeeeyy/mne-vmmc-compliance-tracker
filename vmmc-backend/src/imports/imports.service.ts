@@ -1,17 +1,21 @@
 import { createHash } from 'node:crypto';
 import { BadRequestException, ConflictException, Injectable, InternalServerErrorException, Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
 import { EmployeeContext } from '../auth/types/role';
 import { normalizeEmployeeId } from '../common/assert-access';
 import { isActiveEmployee } from '../common/employment-status';
+import { isScanPaused } from '../common/scan-pause';
+import { ComplianceRecordService } from '../compliance/compliance-record.service';
 import { todayInManila } from '../documents/exam-date';
 import { SupabaseService } from '../supabase/supabase.service';
 import { Analysis, ImportKindSpec } from './analysis';
 import { parseCsv } from './csv';
 import { ImportContext, Person } from './import-fields';
-import { ColumnSpec, readTable } from './import-table';
+import { ColumnSpec, readTable, TableRow } from './import-table';
 import { immunizationImport } from './immunization-import';
 import { pepImport } from './pep-import';
 import { preEmploymentImport } from './pre-employment-import';
+import { analyseStaff, Department, ExistingPerson, STAFF_COLUMNS } from './staff-import';
 import {
   IMPORT_KIND_LABELS,
   ImportCheckReport,
@@ -26,6 +30,8 @@ import {
  * the first 1000 existing records would miss duplicates. */
 const PAGE_SIZE = 1000;
 
+const STAFF_FIELDS = 'id, employee_id, full_name, email, department_id, birth_date, date_hired, phone, job_title, role, employment_status, auth_user_id';
+
 interface PersonRow {
   id: string;
   employee_id: string;
@@ -39,23 +45,29 @@ interface Checked {
   report: ImportCheckReport;
   table: string;
   inserts: Record<string, unknown>[];
+  updates: Record<string, unknown>[];
+  redoExamsFor: string[];
 }
 
 const SPEC_COLUMNS: Record<ImportKind, ColumnSpec[]> = {
+  STAFF: STAFF_COLUMNS,
   IMMUNIZATION: immunizationImport.columns,
   PEP: pepImport.columns,
   PRE_EMPLOYMENT: preEmploymentImport.columns,
 };
 
 /**
- * Loads logbook data into the registry from a CSV file, in two steps the administrator sees separately: CHECK reads the file and
+ * Loads the staff list and the logbook data into the registry from a CSV file, in two steps the administrator sees separately: CHECK reads the file and
  * reports every problem and what would be saved, writing nothing; IMPORT does the check again on the same file (the server
  * never trusts that a check happened) and saves only if the file has no errors, in one statement, so a file is saved whole or
  * not at all. The paper's deployment plan (section 3.7) asks for the logbook data to be migrated and verified before the
  * automatic alerts go live; this is the verification step as much as the loading step.
  *
- * What it does not do: it never sends a notice, never overwrites or deletes an existing record, and only adds records to
- * people already in the registry (accounts are created from the HR list, not here).
+ * The staff list also corrects: a staff member who has never signed in is changed to match a re-uploaded file. Anyone with an
+ * account, any unit head or administrator, and every logbook record is left as it is (staff-import.ts).
+ *
+ * What it does not do: it never sends a notice, never removes a person, and never creates an account (each person does that
+ * from the log-in page, with the email on the list).
  */
 @Injectable()
 export class ImportsService {
@@ -63,7 +75,11 @@ export class ImportsService {
   /** Files being imported right now, so a double-click or two administrators with the same file cannot both save it. */
   private readonly importing = new Set<string>();
 
-  constructor(private readonly supabaseService: SupabaseService) {}
+  constructor(
+    private readonly supabaseService: SupabaseService,
+    private readonly complianceRecords: ComplianceRecordService,
+    private readonly configService: ConfigService,
+  ) {}
 
   kinds() {
     return (Object.keys(SPEC_COLUMNS) as ImportKind[]).map((kind) => ({
@@ -83,25 +99,49 @@ export class ImportsService {
     if (this.importing.has(lock)) throw new ConflictException('This file is already being imported. Wait for it to finish.');
     this.importing.add(lock);
     try {
-      const { report, table, inserts } = await this.analyse(kind, file);
+      const { report, table, inserts, updates, redoExamsFor } = await this.analyse(kind, file);
       if (report.errors.length > 0 || report.moreErrors > 0) {
         throw new BadRequestException({ message: 'The file still has problems, so nothing was imported. Correct them and check the file again.', report });
       }
-      if (inserts.length === 0) {
-        throw new BadRequestException({ message: 'There is nothing new to import: every row is already in the registry.', report });
+      if (inserts.length + updates.length === 0) {
+        const message = kind === 'STAFF'
+          ? 'There is nothing to import: this file adds nobody and corrects nobody.'
+          : 'There is nothing new to import: every row is already in the registry.';
+        throw new BadRequestException({ message, report });
       }
 
-      // One insert statement is one transaction: all of the rows are saved, or none are.
-      const { error } = await this.supabaseService.getClient().from(table).insert(inserts);
+      // One statement is one transaction: all of the rows are saved, or none are. A staff list adds and corrects in that one
+      // statement; a corrected row carries the person's own employee_id, and only the columns of the file are written.
+      const target = this.supabaseService.getClient().from(table);
+      const { error } = kind === 'STAFF'
+        ? await target.upsert([...inserts, ...updates], { onConflict: 'employee_id' })
+        : await target.insert(inserts);
       if (error) {
         this.logger.error(`Import of ${kind} by ${actor.employeeId} failed and saved nothing: ${error.message}`);
-        throw new InternalServerErrorException('The import could not be saved, and nothing was added. Please try again.');
+        throw new InternalServerErrorException('The import could not be saved, and nothing was added or changed. Please try again.');
       }
-      this.logger.log(`Import of ${kind} by ${actor.employeeId}: ${inserts.length} added, ${report.alreadyOnFile} already on file.`);
-      return { kind, label: report.label, added: inserts.length, alreadyOnFile: report.alreadyOnFile };
+      const examsToCheck = kind === 'STAFF' ? await this.makeExamRecords(redoExamsFor) : 0;
+      this.logger.log(`Import of ${kind} by ${actor.employeeId}: ${inserts.length} added, ${updates.length} corrected, ${report.alreadyOnFile} already on file.`);
+      return { kind, label: report.label, added: inserts.length, updated: updates.length, alreadyOnFile: report.alreadyOnFile, examsToCheck };
     } finally {
       this.importing.delete(lock);
     }
+  }
+
+  /** The registry only lists someone who has an exam record, so new people get theirs now instead of tomorrow, and a
+   * corrected birth or hire date redoes the record made from the wrong one. The people are already saved by this point, so a
+   * failure here is reported as records to look at, never as a failed import. Returns how many to look at. */
+  private async makeExamRecords(redoFor: string[]): Promise<number> {
+    let toCheck: number;
+    try {
+      toCheck = await this.complianceRecords.redoExamRecords(redoFor);
+    } catch (error) {
+      this.logger.error(`Could not redo exam records after a staff list import: ${String((error as Error)?.message ?? error)}`);
+      toCheck = redoFor.length;
+    }
+    // Reports and logs its own failure, and is tried again by the next read and by the daily check.
+    await this.complianceRecords.ensureCurrentCycleRecords(todayInManila(), { force: true });
+    return toCheck;
   }
 
   private async analyse(kind: ImportKind, file: Express.Multer.File | undefined): Promise<Checked> {
@@ -111,6 +151,8 @@ export class ImportsService {
       report: this.report(kind, label, { rowsRead, errors, analysis: null }),
       table: '',
       inserts: [],
+      updates: [],
+      redoExamsFor: [],
     });
     if (fileProblem || !file) return empty([{ line: null, column: null, message: fileProblem ?? 'Choose a CSV file to check.' }]);
 
@@ -121,28 +163,52 @@ export class ImportsService {
     if (table.rows.length === 0 && table.errors.length > 0) return empty(table.errors, table.rowsRead);
     if (table.rowsRead === 0) return empty([{ line: null, column: null, message: 'The file has a first row naming the columns but no records below it.' }]);
 
-    const ctx = await this.context();
     let analysis: Analysis;
     let tableName: string;
     switch (kind) {
+      case 'STAFF':
+        tableName = 'employees';
+        analysis = await this.staffList(table.rows);
+        break;
       case 'IMMUNIZATION':
         tableName = immunizationImport.table;
-        analysis = await this.run(immunizationImport, table.rows, ctx);
+        analysis = await this.run(immunizationImport, table.rows, await this.context());
         break;
       case 'PEP':
         tableName = pepImport.table;
-        analysis = await this.run(pepImport, table.rows, ctx);
+        analysis = await this.run(pepImport, table.rows, await this.context());
         break;
       case 'PRE_EMPLOYMENT':
         tableName = preEmploymentImport.table;
-        analysis = await this.run(preEmploymentImport, table.rows, ctx);
+        analysis = await this.run(preEmploymentImport, table.rows, await this.context());
         break;
     }
     return {
       report: this.report(kind, label, { rowsRead: table.rowsRead, errors: table.errors, analysis }),
       table: tableName,
       inserts: analysis.inserts,
+      updates: analysis.updates,
+      redoExamsFor: analysis.redoExamsFor,
     };
+  }
+
+  private async staffList(rows: TableRow[]): Promise<Analysis> {
+    const [people, departments, slas] = await Promise.all([
+      this.loadAll<ExistingPerson>('employees', STAFF_FIELDS),
+      this.loadAll<Department>('departments', 'id, name, code'),
+      this.loadAll<{ tracking_type: string; active: boolean; first_reminder_days_before_birthday: number }>(
+        'sla_definitions',
+        'tracking_type, active, first_reminder_days_before_birthday',
+      ),
+    ]);
+    const ape = slas.find((sla) => sla.tracking_type === 'APE' && sla.active);
+    return analyseStaff(rows, {
+      today: todayInManila(),
+      people,
+      departments: [...departments].sort((a, b) => a.name.localeCompare(b.name)),
+      windowDaysBefore: ape?.first_reminder_days_before_birthday ?? 14,
+      remindersPaused: isScanPaused(this.configService.get<string>('SCAN_PAUSED')),
+    });
   }
 
   private async run<E>(spec: ImportKindSpec<E>, rows: Parameters<ImportKindSpec<E>['analyse']>[0], ctx: ImportContext): Promise<Analysis> {
@@ -159,15 +225,21 @@ export class ImportsService {
     const errors = [...found.errors, ...(analysis?.errors ?? [])].sort((a, b) => (a.line ?? 0) - (b.line ?? 0));
     const warnings = analysis?.warnings ?? [];
     const willAdd = analysis?.inserts.length ?? 0;
+    const willUpdate = analysis?.updates.length ?? 0;
+    const corrections = analysis?.corrections ?? [];
     const notes = [...(analysis?.notes ?? [])];
-    if (analysis && errors.length === 0 && willAdd === 0 && analysis.alreadyOnFile > 0) {
-      notes.unshift('Everything in this file is already in the registry, so there is nothing new to import.');
+    if (analysis && errors.length === 0 && willAdd + willUpdate === 0) {
+      if (kind === 'STAFF') notes.unshift('This file adds nobody and corrects nobody, so there is nothing to import.');
+      else if (analysis.alreadyOnFile > 0) notes.unshift('Everything in this file is already in the registry, so there is nothing new to import.');
     }
     return {
       kind,
       label,
       rowsRead: found.rowsRead,
       willAdd,
+      willUpdate,
+      corrections: corrections.slice(0, MAX_PROBLEMS_SHOWN),
+      moreCorrections: Math.max(0, corrections.length - MAX_PROBLEMS_SHOWN),
       alreadyOnFile: analysis?.alreadyOnFile ?? 0,
       repeatedInFile: analysis?.repeatedInFile ?? 0,
       errors: errors.slice(0, MAX_PROBLEMS_SHOWN),
@@ -176,7 +248,7 @@ export class ImportsService {
       moreWarnings: Math.max(0, warnings.length - MAX_PROBLEMS_SHOWN),
       notes,
       preview: analysis?.preview ?? [],
-      canImport: errors.length === 0 && willAdd > 0,
+      canImport: errors.length === 0 && willAdd + willUpdate > 0,
     };
   }
 

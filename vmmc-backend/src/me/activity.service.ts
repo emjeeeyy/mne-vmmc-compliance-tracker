@@ -51,6 +51,8 @@ const ENTITY_LABELS: Record<string, string> = {
   imports: 'Health Record Import',
   'imports-check': 'Import File Check',
   'imports-commit': 'Health Record Import',
+  'imports-check-staff': 'Staff List Check',
+  'imports-commit-staff': 'Staff List Import',
   'change-requests': 'Change Request',
   monitoring: 'Compliance Scan',
   'clinical-cases': 'Critical Case',
@@ -86,6 +88,8 @@ export function describe(action: string, entityType: string | null): string {
   // Checking an import file saves nothing; "Created ... Entry" would say it did.
   if (entityType === 'imports-check' && action === 'CREATE') return 'Checked a Health Record Import File';
   if (entityType === 'imports-commit' && action === 'CREATE') return 'Imported Health Records from a File';
+  if (entityType === 'imports-check-staff' && action === 'CREATE') return 'Checked a Staff List File';
+  if (entityType === 'imports-commit-staff' && action === 'CREATE') return 'Imported a Staff List from a File';
   if (action === 'ACCESS_DENIED') return `Blocked Access Attempt: ${label}`;
   if (action === 'FAILED_ACCESS') return `Failed to Access ${label}`;
   if (action === 'FAILED_CREATE') return `Failed to Create ${label} Entry`;

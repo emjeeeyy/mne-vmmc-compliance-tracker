@@ -413,7 +413,7 @@ type ModalState =
   | { type: 'close-case'; row: ApeRow }
   | { type: 'print-pre'; row: PreEmploymentRow }
   | { type: 'record'; kind: RecordKind; lock: boolean; person: RegistryPerson | null; note?: string }
-  | { type: 'import'; kind: ImportKind | null; note?: string }
+  | { type: 'import'; kind: ImportKind | null }
 
 export default function ModulesRegistry() {
   const [tab, setTab] = useState<TabKey>('ape')
@@ -618,7 +618,7 @@ export default function ModulesRegistry() {
         >
           <Plus size={20} aria-hidden="true" /> Add Health Record
         </button>
-        <button type="button" onClick={() => setModal({ type: 'import', kind: kindForTab(tab), note: tab === 'ape' ? 'Annual physical exams are recorded when staff submit documents and you verify them under Document Verification, so they are not imported here.' : undefined })}
+        <button type="button" onClick={() => setModal({ type: 'import', kind: kindForTab(tab) })}
           style={{ display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 10, minHeight: 44, padding: '0 22px', border: '1px solid #d5dce6', borderRadius: 12, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}
         >
           <Upload size={20} aria-hidden="true" /> Import from File
@@ -655,7 +655,9 @@ export default function ModulesRegistry() {
       {modal?.type === 'cert' && <CertificateModal row={modal.row} onClose={() => setModal(null)} />}
       {modal?.type === 'close-case' && <CloseCaseModal key={modal.row.id} row={modal.row} onClose={() => setModal(null)} onClosed={() => refresh('ape')} />}
       {modal?.type === 'print-pre' && <PreEmploymentPrintModal row={modal.row} printedBy={printedBy} onClose={() => setModal(null)} />}
-      {modal?.type === 'import' && <ImportModal initialKind={modal.kind} note={modal.note} onClose={() => setModal(null)} onImported={(kind) => refresh(tabForKind(kind))} />}
+      {modal?.type === 'import' && <ImportModal initialKind={modal.kind} onClose={() => setModal(null)}
+        // New or corrected people show on every tab; a logbook only changes its own.
+        onImported={(kind) => (kind === 'STAFF' ? (Object.keys(versions) as TabKey[]).forEach(refresh) : refresh(tabForKind(kind)))} />}
       {modal?.type === 'record' && (
         <RecordModal key={`${modal.kind}-${modal.person?.id ?? 'new'}`} initialKind={modal.kind} lockKind={modal.lock} person={modal.person} people={people} note={modal.note} onClose={() => setModal(null)}
           onChanged={(kind) => refresh(kind === 'immunization' ? 'immunization' : kind === 'pep' ? 'pep' : 'pre-employment')}

@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest'
 import {
+  examsToCheckText,
   fileProblem,
   formatFileSize,
   importButtonLabel,
@@ -17,6 +18,7 @@ import {
   tabForKind,
   templateCsv,
   templateFileName,
+  windowText,
   type ImportCheckReport,
   type ImportColumn,
 } from './import-check'
@@ -26,6 +28,9 @@ const report = (over: Partial<ImportCheckReport> = {}): ImportCheckReport => ({
   label: 'Quarterly immunizations',
   rowsRead: 5,
   willAdd: 4,
+  willUpdate: 0,
+  corrections: [],
+  moreCorrections: 0,
   alreadyOnFile: 0,
   repeatedInFile: 0,
   errors: [],
@@ -39,15 +44,16 @@ const report = (over: Partial<ImportCheckReport> = {}): ImportCheckReport => ({
 })
 
 describe('which kind belongs to which registry tab', () => {
-  it('maps the three tabs that take an import, and has none for the annual physical exam', () => {
+  it('offers the staff list on the first tab, and each logbook on its own tab', () => {
     expect(kindForTab('immunization')).toBe('IMMUNIZATION')
     expect(kindForTab('pep')).toBe('PEP')
     expect(kindForTab('pre-employment')).toBe('PRE_EMPLOYMENT')
-    expect(kindForTab('ape')).toBeNull()
+    expect(kindForTab('ape')).toBe('STAFF')
     expect(kindForTab('')).toBeNull()
   })
 
   it('maps back, so a finished import refreshes the tab it belongs to', () => {
+    expect(tabForKind('STAFF')).toBe('ape')
     expect(tabForKind('IMMUNIZATION')).toBe('immunization')
     expect(tabForKind('PEP')).toBe('pep')
     expect(tabForKind('PRE_EMPLOYMENT')).toBe('pre-employment')
@@ -128,7 +134,7 @@ describe('readReport', () => {
 
   it('gives a safe default to anything missing, so a newer or older server cannot crash the window', () => {
     expect(readReport({ kind: 'PEP' })).toEqual({
-      kind: 'PEP', label: '', rowsRead: 0, willAdd: 0, alreadyOnFile: 0, repeatedInFile: 0,
+      kind: 'PEP', label: '', rowsRead: 0, willAdd: 0, willUpdate: 0, corrections: [], moreCorrections: 0, alreadyOnFile: 0, repeatedInFile: 0,
       errors: [], moreErrors: 0, warnings: [], moreWarnings: 0, notes: [], preview: [], canImport: false,
     })
     expect(readReport({ kind: 'PEP', errors: null, notes: 'x', willAdd: 'many', moreErrors: -4 })).toMatchObject({ errors: [], notes: [], willAdd: 0, moreErrors: 0 })
@@ -199,14 +205,14 @@ describe('reportHeadline', () => {
 
 describe('the import button and the finished message', () => {
   it('names the number of records on the button', () => {
-    expect(importButtonLabel(1)).toBe('Import 1 record')
-    expect(importButtonLabel(240)).toBe('Import 240 records')
+    expect(importButtonLabel(report({ willAdd: 1 }))).toBe('Import 1 record')
+    expect(importButtonLabel(report({ willAdd: 240 }))).toBe('Import 240 records')
   })
 
   it('says what was added, and mentions rows that were already on file', () => {
-    expect(importedMessage({ added: 3, alreadyOnFile: 0, label: 'Quarterly immunizations' })).toBe('3 records added to Quarterly immunizations.')
-    expect(importedMessage({ added: 1, alreadyOnFile: 1, label: 'Exposure (PEP) logs' })).toBe('1 record added to Exposure (PEP) logs. 1 row was already on file and was left as it was.')
-    expect(importedMessage({ added: 2, alreadyOnFile: 4, label: 'Pre-employment clearances' })).toContain('4 rows were already on file and were left as they were.')
+    expect(importedMessage({ kind: 'IMMUNIZATION', added: 3, alreadyOnFile: 0, label: 'Quarterly immunizations' })).toBe('3 records added to Quarterly immunizations.')
+    expect(importedMessage({ kind: 'PEP', added: 1, alreadyOnFile: 1, label: 'Exposure (PEP) logs' })).toBe('1 record added to Exposure (PEP) logs. 1 row was already on file and was left as it was.')
+    expect(importedMessage({ kind: 'PRE_EMPLOYMENT', added: 2, alreadyOnFile: 4, label: 'Pre-employment clearances' })).toContain('4 rows were already on file and were left as they were.')
   })
 })
 
@@ -225,5 +231,57 @@ describe('reportCounts', () => {
     const withProblem = report({ canImport: false, willAdd: 2, errors: [{ line: 3, column: null, message: 'x' }] })
     expect(reportCounts(withProblem)[1]).toEqual({ label: 'New rows with no problem', value: 2 })
     expect(reportCounts(report({ canImport: false, willAdd: 2, moreErrors: 1 }))[1].label).toBe('New rows with no problem')
+  })
+})
+
+describe('the staff list', () => {
+  const staff = (over: Partial<ImportCheckReport> = {}) => report({ kind: 'STAFF', label: 'Staff list', willAdd: 3, ...over })
+  const done = (over: { added?: number; updated?: number; alreadyOnFile?: number }) =>
+    importedMessage({ kind: 'STAFF', label: 'Staff list', added: 0, updated: 0, alreadyOnFile: 0, ...over })
+
+  it('says how many people will be added and corrected', () => {
+    expect(reportHeadline(staff())).toBe('The file is ready: 3 people will be added.')
+    expect(reportHeadline(staff({ willAdd: 1, willUpdate: 2 }))).toBe('The file is ready: 1 person will be added and 2 will be corrected.')
+    expect(reportHeadline(staff({ willAdd: 0, willUpdate: 1 }))).toBe('The file is ready: 1 person will be corrected.')
+    expect(reportHeadline(staff({ willAdd: 0, canImport: false }))).toBe('There is nothing to import: this file adds nobody and corrects nobody.')
+  })
+
+  it('counts the corrections beside the additions, and does not promise them while there is a problem', () => {
+    expect(reportCounts(staff({ willUpdate: 2 })).map((c) => c.label)).toEqual(['Rows read', 'Will be added', 'Will be corrected'])
+    expect(reportCounts(staff({ willUpdate: 2, moreErrors: 1 })).map((c) => c.label)).toEqual(['Rows read', 'New rows with no problem', 'Corrections with no problem'])
+  })
+
+  it('names the number of people on the button, new and corrected together', () => {
+    expect(importButtonLabel(staff({ willAdd: 1 }))).toBe('Import 1 person')
+    expect(importButtonLabel(staff({ willAdd: 3, willUpdate: 2 }))).toBe('Import 5 people')
+  })
+
+  it('says what was done', () => {
+    expect(done({ added: 3 })).toBe('3 people added.')
+    expect(done({ added: 1, updated: 2 })).toBe('1 person added and 2 corrected.')
+    expect(done({ updated: 1, alreadyOnFile: 1 })).toBe('1 person corrected. 1 person was already up to date.')
+    expect(done({ added: 2, alreadyOnFile: 4 })).toBe('2 people added. 4 people were already up to date.')
+  })
+
+  it('asks for a look at exam records that could not be replaced, and says nothing when there are none', () => {
+    expect(examsToCheckText(0)).toBeNull()
+    expect(examsToCheckText(undefined)).toBeNull()
+    expect(examsToCheckText(1)).toBe('Check the exam record of 1 person in the registry. Their dates were corrected, but an old record could not be replaced.')
+    expect(examsToCheckText(3)).toContain('exam records of 3 people')
+  })
+
+  it('explains itself differently from a logbook', () => {
+    expect(windowText('STAFF').intro).toContain('Anyone who has signed up is never changed')
+    expect(windowText('STAFF').intro).toContain('Exam results are not imported')
+    expect(windowText('STAFF').columns).toContain('a wrong ID cannot be corrected')
+    expect(windowText('STAFF').afterImport).toContain('creates their own account')
+    expect(windowText('PEP').intro).toContain('only added')
+    expect(windowText('PEP').columns).toContain('must already be on the staff list')
+  })
+
+  it('reads the corrections from a report', () => {
+    const corrections = [{ line: 2, person: 'Ana (VMMC-26-0001)', summary: 'email: a → b' }]
+    expect(readReport({ kind: 'STAFF', willUpdate: 1, corrections, moreCorrections: 3 })).toMatchObject({ willUpdate: 1, corrections, moreCorrections: 3 })
+    expect(moreText(3, 'correction')).toBe('3 more corrections not shown.')
   })
 })

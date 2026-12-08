@@ -1,8 +1,10 @@
-/** The logbook data a file can carry. One file holds one kind, because each logbook has its own columns. */
-export const IMPORT_KINDS = ['IMMUNIZATION', 'PEP', 'PRE_EMPLOYMENT'] as const;
+/** What a file can carry: the hospital's staff list, or one of the logbooks. One file holds one kind, because each has its own
+ * columns. The staff list comes first: the logbook rows are for people who are already on it. */
+export const IMPORT_KINDS = ['STAFF', 'IMMUNIZATION', 'PEP', 'PRE_EMPLOYMENT'] as const;
 export type ImportKind = (typeof IMPORT_KINDS)[number];
 
 export const IMPORT_KIND_LABELS: Record<ImportKind, string> = {
+  STAFF: 'Staff list',
   IMMUNIZATION: 'Quarterly immunizations',
   PEP: 'Exposure (PEP) logs',
   PRE_EMPLOYMENT: 'Pre-employment clearances',
@@ -29,6 +31,11 @@ export interface ImportCheckReport {
   rowsRead: number;
   /** New records the import would save. */
   willAdd: number;
+  /** People whose details the import would correct. Only the staff list corrects anything. */
+  willUpdate: number;
+  /** Each correction as old → new, to be read before it is saved. */
+  corrections: ImportPreviewRow[];
+  moreCorrections: number;
   /** Rows that match a record already in the registry exactly, so they are skipped (re-importing a file is safe). */
   alreadyOnFile: number;
   /** Rows that repeat an earlier row of the same file, counted once. */
@@ -49,7 +56,10 @@ export interface ImportCommitResult {
   kind: ImportKind;
   label: string;
   added: number;
+  updated: number;
   alreadyOnFile: number;
+  /** People whose old exam record could not be replaced after their dates were corrected, to be looked at in the registry. */
+  examsToCheck: number;
 }
 
 export const MAX_IMPORT_BYTES = 1024 * 1024;

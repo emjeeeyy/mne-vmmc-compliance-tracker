@@ -6,6 +6,9 @@ import type { EmailChannel } from '../notifications/channels/email.channel';
 import type { SupabaseService } from '../supabase/supabase.service';
 import { InMemoryDatabase } from '../test-utils/in-memory-supabase';
 import { AuthService } from './auth.service';
+import { ComplianceRecordService } from '../compliance/compliance-record.service';
+import { ImportsService } from '../imports/imports.service';
+import type { EmployeeContext } from './types/role';
 
 /**
  * Sign-up in three steps (team decision, 9 December 2026): ask for a code, prove the email with it, choose a password.
@@ -331,5 +334,22 @@ describe('Forgot Password by someone who has not signed up', () => {
     );
 
     expect(updateUserById).not.toHaveBeenCalled();
+  });
+});
+
+describe('someone added by the staff list', () => {
+  it('creates their account with the email in the file, and keeps the employee ID the file gave', async () => {
+    const { db, service, prove, employee } = build([]);
+    db.seed('departments', { id: 'dept-1', name: 'Pulmonary Medicine', code: 'PUL' });
+    const supabase = { getClient: () => db.client } as unknown as SupabaseService;
+    const imports = new ImportsService(supabase, new ComplianceRecordService(supabase), { get: () => undefined } as unknown as ConfigService);
+    const csv = ['employee_id,full_name,email,department,birth_date', 'vmmc-26-0100,Nina Cruz, Nina@VMMC.test ,PUL,1990-03-20'].join(String.fromCharCode(10));
+    await imports.commit({ employeeId: 'VMMC-25-0026' } as EmployeeContext, 'STAFF', { buffer: Buffer.from(csv), size: csv.length } as Express.Multer.File);
+    const added = db.all('employees')[0].id as string;
+
+    const { signupToken } = await prove();
+    await expect(service.completeSignup(signupToken, 'my-own-secret')).resolves.toMatchObject({ employeeId: 'VMMC-26-0100' });
+
+    expect(employee(added).auth_user_id).toBe('auth-new');
   });
 });

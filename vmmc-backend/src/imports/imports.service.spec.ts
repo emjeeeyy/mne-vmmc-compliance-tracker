@@ -1,5 +1,7 @@
 import { BadRequestException, ConflictException, InternalServerErrorException } from '@nestjs/common';
 import { EmployeeContext } from '../auth/types/role';
+import { ConfigService } from '@nestjs/config';
+import { ComplianceRecordService } from '../compliance/compliance-record.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { InMemoryDatabase } from '../test-utils/in-memory-supabase';
 import { ImportsService } from './imports.service';
@@ -14,16 +16,24 @@ const file = (text: string | Buffer): Express.Multer.File => {
 
 const FLU = 'employee_id,vaccine,dose,date_given,next_due,quarter\nVMMC-26-0001,Influenza,1,2026-03-15,2027-03-15,Q1\nVMMC-26-0002,Influenza,1,2026-03-16,2027-03-16,Q1\n';
 
+/** The service with the real exam-record service behind it, over one database. */
+function serviceOver(client: unknown, settings: Record<string, string> = {}) {
+  const supabase = { getClient: () => client } as unknown as SupabaseService;
+  const records = new ComplianceRecordService(supabase);
+  const config = { get: (key: string) => settings[key] } as unknown as ConfigService;
+  return { records, service: new ImportsService(supabase, records, config) };
+}
+
 function build(wrap?: (db: InMemoryDatabase) => unknown) {
   const db = new InMemoryDatabase();
   const person = (id: string, employeeId: string, name: string, role = 'STAFF', status = 'ACTIVE') =>
-    db.seed('employees', { id, employee_id: employeeId, full_name: name, role, birth_date: '1985-01-01', employment_status: status });
+    db.seed('employees', { id, employee_id: employeeId, full_name: name, email: `${id}@example.com`, role, birth_date: '1985-01-01', employment_status: status });
   person('emp-ana', 'VMMC-26-0001', 'Ana Reyes');
   person('emp-ben', 'VMMC-26-0002', 'Ben Cruz');
   person('emp-gone', 'VMMC-26-0003', 'Gina Lopez', 'STAFF', 'INACTIVE');
   person('emp-hr', 'VMMC-26-0004', 'Hana Santos', 'ADMIN');
-  const client = wrap ? wrap(db) : db.client;
-  const service = new ImportsService({ getClient: () => client } as unknown as SupabaseService);
+  db.seed('departments', { id: 'dep-pul', name: 'Pulmonary Medicine', code: 'PUL' });
+  const { service } = serviceOver(wrap ? wrap(db) : db.client);
   return { db, service };
 }
 
@@ -166,7 +176,7 @@ describe('ImportsService.commit', () => {
   it('saves every row of a clean file for the right people, and answers with the counts', async () => {
     const { db, service } = build();
     const result = await service.commit(ADMIN, 'IMMUNIZATION', file(FLU));
-    expect(result).toEqual({ kind: 'IMMUNIZATION', label: 'Quarterly immunizations', added: 2, alreadyOnFile: 0 });
+    expect(result).toEqual({ kind: 'IMMUNIZATION', label: 'Quarterly immunizations', added: 2, updated: 0, alreadyOnFile: 0, examsToCheck: 0 });
     expect(db.all('immunizations')).toMatchObject([
       { employee_id: 'emp-ana', vaccine_type: 'Influenza', dose: 1, administered_date: '2026-03-15', next_due_date: '2027-03-15', quarter: 'Q1' },
       { employee_id: 'emp-ben', vaccine_type: 'Influenza', dose: 1, administered_date: '2026-03-16', next_due_date: '2027-03-16', quarter: 'Q1' },
@@ -265,16 +275,18 @@ describe('ImportsService.commit', () => {
 });
 
 describe('ImportsService.kinds', () => {
-  it("lists the three kinds with each one's columns, saying which are required", () => {
+  it("lists the kinds, the staff list first because the others need the people in it, with each one's columns", () => {
     const { service } = build();
     const kinds = service.kinds();
-    expect(kinds.map((k) => k.kind)).toEqual(['IMMUNIZATION', 'PEP', 'PRE_EMPLOYMENT']);
-    expect(kinds[0].columns.map((c) => [c.name, c.required])).toEqual([
+    expect(kinds.map((k) => k.kind)).toEqual(['STAFF', 'IMMUNIZATION', 'PEP', 'PRE_EMPLOYMENT']);
+    expect(kinds[0].label).toBe('Staff list');
+    expect(kinds[0].columns.filter((c) => c.required).map((c) => c.name)).toEqual(['employee_id', 'full_name', 'email', 'department', 'birth_date']);
+    expect(kinds[1].columns.map((c) => [c.name, c.required])).toEqual([
       ['employee_id', true], ['vaccine', true], ['dose', true], ['date_given', true], ['next_due', false], ['quarter', false],
     ]);
   });
 
-  it.each(['IMMUNIZATION', 'PEP', 'PRE_EMPLOYMENT'] as const)(
+  it.each(['STAFF', 'IMMUNIZATION', 'PEP', 'PRE_EMPLOYMENT'] as const)(
     'the %s template the screen builds from these columns is a valid file whose example row is refused until it is replaced',
     async (kind) => {
       const { service } = build();
@@ -287,4 +299,148 @@ describe('ImportsService.kinds', () => {
       expect(report.errors[0]).toMatchObject({ line: 2, column: 'employee_id' });
     },
   );
+});
+
+describe('ImportsService: the staff list', () => {
+  const TODAY = new Date('2026-12-09T02:00:00.000Z'); // 9 December 2026 in Manila
+  beforeEach(() => jest.useFakeTimers().setSystemTime(TODAY));
+  afterEach(() => jest.useRealTimers());
+
+  const HEAD = 'employee_id,full_name,email,department,birth_date,date_hired\n';
+  const maria = (birth = '1990-03-15', hired = '2024-06-01', department = 'PUL') =>
+    file(`${HEAD}VMMC-26-0100,Maria Santos,maria@example.com,${department},${birth},${hired}\n`);
+
+  function hospital(settings: Record<string, string> = {}, wrap?: (db: InMemoryDatabase) => unknown) {
+    const db = new InMemoryDatabase();
+    db.seed('departments', { id: 'dep-pul', name: 'Pulmonary Medicine', code: 'PUL' });
+    db.seed('departments', { id: 'dep-nep', name: 'Nephrology', code: 'NEP' });
+    db.seed('sla_definitions', { id: 'sla-ape', name: 'APE', tracking_type: 'APE' });
+    return { db, ...serviceOver(wrap ? wrap(db) : db.client, settings) };
+  }
+  const person = (db: InMemoryDatabase) => db.all('employees').find((e) => e.employee_id === 'VMMC-26-0100')!;
+  const exams = (db: InMemoryDatabase) =>
+    db.all('compliance_records').map((r) => [r.cycle_year, r.due_date]).sort();
+  /** A reminder the daily check already sent about the person's only exam record. */
+  const remind = (db: InMemoryDatabase) => {
+    const record = db.all('compliance_records')[0];
+    db.seed('events', { employee_id: record.employee_id, compliance_record_id: record.id, event_type: 'WARNING', event_subtype: 'SLA_BREACH', message: 'Overdue' });
+  };
+
+  it('a check saves nothing', async () => {
+    const { db, service } = hospital();
+    const report = await service.check('STAFF', maria());
+    expect(report).toMatchObject({ kind: 'STAFF', label: 'Staff list', willAdd: 1, willUpdate: 0, corrections: [], errors: [], canImport: true });
+    expect(db.all('employees')).toEqual([]);
+    expect(db.all('compliance_records')).toEqual([]);
+  });
+
+  it('adds the person as active staff with no account, and gives them an exam record at once', async () => {
+    const { db, service, records } = hospital();
+    await records.ensureCurrentCycleRecords(); // someone already opened the registry today
+    const result = await service.commit(ADMIN, 'STAFF', maria());
+    expect(result).toEqual({ kind: 'STAFF', label: 'Staff list', added: 1, updated: 0, alreadyOnFile: 0, examsToCheck: 0 });
+    expect(person(db)).toMatchObject({ full_name: 'Maria Santos', email: 'maria@example.com', department_id: 'dep-pul', role: 'STAFF', employment_status: 'ACTIVE', job_title: 'Pulmonary Medicine Staff' });
+    expect(person(db).auth_user_id ?? null).toBeNull();
+    expect(exams(db)).toEqual([[2026, '2026-03-31']]);
+    expect(db.all('events')).toEqual([]);
+  });
+
+  it('makes the exam record again when the hire date is corrected, so a deadline from before they joined goes away', async () => {
+    const { db, service } = hospital();
+    await service.commit(ADMIN, 'STAFF', maria());
+    const check = await service.check('STAFF', maria('1990-03-15', '2026-06-01'));
+    expect(check).toMatchObject({ willAdd: 0, willUpdate: 1, canImport: true });
+    expect(check.corrections[0].summary).toBe('date hired: 2024-06-01 → 2026-06-01');
+
+    const result = await service.commit(ADMIN, 'STAFF', maria('1990-03-15', '2026-06-01'));
+    expect(result).toMatchObject({ added: 0, updated: 1, examsToCheck: 0 });
+    expect(person(db).date_hired).toBe('2026-06-01');
+    expect(exams(db)).toEqual([[2027, '2027-03-31']]);
+  });
+
+  it('makes it again when the birth date is corrected', async () => {
+    const { db, service } = hospital();
+    await service.commit(ADMIN, 'STAFF', maria());
+    await service.commit(ADMIN, 'STAFF', maria('1990-05-15'));
+    expect(exams(db)).toEqual([[2026, '2026-05-31']]);
+  });
+
+  it('keeps a record a reminder was already sent about, with its dates moved', async () => {
+    const { db, service } = hospital();
+    await service.commit(ADMIN, 'STAFF', maria());
+    remind(db);
+    const kept = db.all('compliance_records')[0].id;
+    const result = await service.commit(ADMIN, 'STAFF', maria('1990-05-15'));
+    expect(result).toMatchObject({ updated: 1, examsToCheck: 0 });
+    expect(db.all('compliance_records')).toMatchObject([{ id: kept, due_date: '2026-05-31', status: 'OVERDUE' }]);
+    expect(db.all('events')).toHaveLength(1);
+  });
+
+  it('says so when a record it had to keep is one the corrected hire date means they do not owe', async () => {
+    const { db, service } = hospital();
+    await service.commit(ADMIN, 'STAFF', maria());
+    remind(db);
+    const result = await service.commit(ADMIN, 'STAFF', maria('1990-03-15', '2026-06-01'));
+    expect(result.examsToCheck).toBe(1);
+    expect(exams(db)).toEqual([[2026, '2026-03-31'], [2027, '2027-03-31']]);
+  });
+
+  it('leaves the exam record alone when only the department changes', async () => {
+    const { db, service } = hospital();
+    await service.commit(ADMIN, 'STAFF', maria());
+    const before = db.all('compliance_records');
+    await service.commit(ADMIN, 'STAFF', maria('1990-03-15', '2024-06-01', 'NEP'));
+    expect(person(db)).toMatchObject({ department_id: 'dep-nep', job_title: 'Nephrology Staff' });
+    expect(db.all('compliance_records')).toEqual(before);
+  });
+
+  it('does not change someone who has signed up, and has nothing to import when that is all the file holds', async () => {
+    const { db, service } = hospital();
+    await service.commit(ADMIN, 'STAFF', maria());
+    db.rows('employees')[0].auth_user_id = 'auth-1';
+    const report = await service.check('STAFF', maria('1990-05-15'));
+    expect(report).toMatchObject({ willAdd: 0, willUpdate: 0, canImport: false });
+    expect(report.warnings[0].message).toContain('has already signed up');
+    expect(report.notes[0]).toContain('adds nobody and corrects nobody');
+    await expect(service.commit(ADMIN, 'STAFF', maria('1990-05-15'))).rejects.toThrow(BadRequestException);
+    expect(person(db).birth_date).toBe('1990-03-15');
+  });
+
+  it('saves nobody when one line is wrong', async () => {
+    const { db, service } = hospital();
+    const two = file(`${HEAD}VMMC-26-0100,Maria Santos,maria@example.com,PUL,1990-03-15,\nVMMC-26-0101,Jose Rizal,not-an-email,PUL,1991-04-01,\n`);
+    await expect(service.commit(ADMIN, 'STAFF', two)).rejects.toThrow(BadRequestException);
+    expect(db.all('employees')).toEqual([]);
+    expect(db.all('compliance_records')).toEqual([]);
+  });
+
+  it('saves nobody when the database refuses the list, and says so', async () => {
+    const { db, service } = hospital({}, (database) => ({
+      from: (table: string) => {
+        const query = database.client.from(table);
+        if (table === 'employees') {
+          query.upsert = () => Promise.resolve({ data: null, error: { code: '53000', message: 'disk full' } }) as never;
+        }
+        return query;
+      },
+    }));
+    const error = await service.commit(ADMIN, 'STAFF', maria()).catch((e: unknown) => e);
+    expect(error).toBeInstanceOf(InternalServerErrorException);
+    expect((error as Error).message).toContain('nothing was added');
+    expect(db.all('compliance_records')).toEqual([]);
+  });
+
+  it('still reports the people as saved when their exam records cannot be redone, and says to look at them', async () => {
+    const { db, service, records } = hospital();
+    await service.commit(ADMIN, 'STAFF', maria());
+    jest.spyOn(records, 'redoExamRecords').mockRejectedValue(new Error('down'));
+    const result = await service.commit(ADMIN, 'STAFF', maria('1990-05-15'));
+    expect(result).toMatchObject({ updated: 1, examsToCheck: 1 });
+    expect(person(db).birth_date).toBe('1990-05-15');
+  });
+
+  it('warns about the daily reminders, or says they are switched off', async () => {
+    expect((await hospital().service.check('STAFF', maria())).notes.join(' ')).toContain('8 a.m.');
+    expect((await hospital({ SCAN_PAUSED: 'True ' }).service.check('STAFF', maria())).notes.join(' ')).toContain('Reminders are switched off');
+  });
 });

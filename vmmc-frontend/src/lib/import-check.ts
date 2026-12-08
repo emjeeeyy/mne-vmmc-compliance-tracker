@@ -4,10 +4,10 @@
  * itself; nothing here decides whether a record is valid. The two repos share no code, so the 1 MB limit is kept equal by hand.
  */
 
-export type ImportKind = 'IMMUNIZATION' | 'PEP' | 'PRE_EMPLOYMENT'
+export type ImportKind = 'STAFF' | 'IMMUNIZATION' | 'PEP' | 'PRE_EMPLOYMENT'
 
-/** The registry tab each kind belongs to (the annual physical exam tab has no import: see `kindForTab`). */
-export type ImportTab = 'immunization' | 'pep' | 'pre-employment'
+/** The registry tab each kind belongs to. The first tab lists the staff, so the staff list is imported from there. */
+export type ImportTab = 'ape' | 'immunization' | 'pep' | 'pre-employment'
 
 export const MAX_IMPORT_BYTES = 1024 * 1024
 
@@ -41,6 +41,10 @@ export interface ImportCheckReport {
   label: string
   rowsRead: number
   willAdd: number
+  /** People whose details will be corrected. Only the staff list corrects anything. */
+  willUpdate: number
+  corrections: ImportPreviewRow[]
+  moreCorrections: number
   alreadyOnFile: number
   repeatedInFile: number
   errors: ImportProblem[]
@@ -56,17 +60,20 @@ export interface ImportCommitResult {
   kind: ImportKind
   label: string
   added: number
+  /** The two below are only filled for the staff list; a server from before it sends neither. */
+  updated?: number
   alreadyOnFile: number
+  examsToCheck?: number
 }
 
 /** The registry tab each kind is opened from, and back. */
-const TAB_BY_KIND: Record<ImportKind, ImportTab> = { IMMUNIZATION: 'immunization', PEP: 'pep', PRE_EMPLOYMENT: 'pre-employment' }
+const TAB_BY_KIND: Record<ImportKind, ImportTab> = { STAFF: 'ape', IMMUNIZATION: 'immunization', PEP: 'pep', PRE_EMPLOYMENT: 'pre-employment' }
 
 export function tabForKind(kind: ImportKind): ImportTab {
   return TAB_BY_KIND[kind]
 }
 
-/** The kind to offer first for a registry tab; the annual physical exam tab has none (those records come from verified documents). */
+/** The kind to offer first for a registry tab. */
 export function kindForTab(tab: string): ImportKind | null {
   return (Object.keys(TAB_BY_KIND) as ImportKind[]).find((kind) => TAB_BY_KIND[kind] === tab) ?? null
 }
@@ -140,6 +147,9 @@ export function readReport(raw: unknown): ImportCheckReport | null {
     label: typeof r.label === 'string' ? r.label : '',
     rowsRead: asCount(r.rowsRead),
     willAdd: asCount(r.willAdd),
+    willUpdate: asCount(r.willUpdate),
+    corrections: asArray<ImportPreviewRow>(r.corrections),
+    moreCorrections: asCount(r.moreCorrections),
     alreadyOnFile: asCount(r.alreadyOnFile),
     repeatedInFile: asCount(r.repeatedInFile),
     errors: asArray<ImportProblem>(r.errors),
@@ -176,21 +186,65 @@ export function reportHeadline(report: ImportCheckReport): string {
   if (problems > 0) {
     return `${plural(problems, 'problem')} found. Nothing has been imported. Correct the file and check it again.`
   }
+  const staff = report.kind === 'STAFF'
   if (report.canImport) {
-    return `The file is ready: ${plural(report.willAdd, 'new record')} will be added.`
+    if (!staff) return `The file is ready: ${plural(report.willAdd, 'new record')} will be added.`
+    const { willAdd, willUpdate } = report
+    if (willAdd === 0) return `The file is ready: ${people(willUpdate)} will be corrected.`
+    const corrected = willUpdate > 0 ? ` and ${willUpdate} will be corrected` : ''
+    return `The file is ready: ${people(willAdd)} will be added${corrected}.`
   }
-  return 'There is nothing new to import: every row is already in the registry.'
+  return staff
+    ? 'There is nothing to import: this file adds nobody and corrects nobody.'
+    : 'There is nothing new to import: every row is already in the registry.'
 }
 
-export function importButtonLabel(willAdd: number): string {
-  return `Import ${plural(willAdd, 'record')}`
+const people = (n: number) => plural(n, 'person', 'people')
+
+export function importButtonLabel(report: Pick<ImportCheckReport, 'kind' | 'willAdd' | 'willUpdate'>): string {
+  return report.kind === 'STAFF' ? `Import ${people(report.willAdd + report.willUpdate)}` : `Import ${plural(report.willAdd, 'record')}`
 }
 
 /** What a finished import says. */
-export function importedMessage(result: Pick<ImportCommitResult, 'added' | 'alreadyOnFile' | 'label'>): string {
+export function importedMessage(result: ImportCommitResult): string {
   const n = result.alreadyOnFile
+  if (result.kind === 'STAFF') {
+    const updated = result.updated ?? 0
+    const done = result.added === 0
+      ? `${people(updated)} corrected.`
+      : `${people(result.added)} added${updated > 0 ? ` and ${updated} corrected` : ''}.`
+    return n > 0 ? `${done} ${people(n)} ${n === 1 ? 'was' : 'were'} already up to date.` : done
+  }
   const skipped = n > 0 ? (n === 1 ? ' 1 row was already on file and was left as it was.' : ` ${n} rows were already on file and were left as they were.`) : ''
   return `${plural(result.added, 'record')} added to ${result.label}.${skipped}`
+}
+
+/** Said after a staff list whose corrected dates could not all be carried over to the exam records, or null. */
+export function examsToCheckText(count: number | undefined): string | null {
+  if (!count) return null
+  const whose = count === 1 ? 'exam record of 1 person' : `exam records of ${count} people`
+  return `Check the ${whose} in the registry. Their dates were corrected, but an old record could not be replaced.`
+}
+
+/** The window's wording, which differs between the staff list and a logbook. */
+export function windowText(kind: ImportKind): { intro: string; columns: string; previewTitle: string; previewHint: string; afterImport: string } {
+  const dates = 'The first row names the columns, in any order. Dates are written year-month-day, like 2026-03-15.'
+  if (kind === 'STAFF') {
+    return {
+      intro: 'Add staff from a CSV file. Nothing is saved until you check it and choose to import. People who have not signed up yet are corrected to match the file. Anyone who has signed up is never changed, nobody is removed, and no message is sent. Exam results are not imported here.',
+      columns: `${dates} Everyone is added as staff. Each person is matched by their employee ID, so a wrong ID cannot be corrected by importing again.`,
+      previewTitle: 'First people that will be added',
+      previewHint: 'Compare these with the staff list from HR.',
+      afterImport: 'No message was sent to anyone. Each new person creates their own account from the log-in page, using the email in the file. The registry behind this window has been refreshed.',
+    }
+  }
+  return {
+    intro: 'Load logbook records from a CSV file. The file is checked first and nothing is saved until you choose to import it. Records are only added, never changed or deleted, and no notice is sent.',
+    columns: `${dates} Each person is found by their employee ID, and must already be on the staff list.`,
+    previewTitle: 'First records that will be added',
+    previewHint: 'Compare these with the logbook.',
+    afterImport: 'No notice was sent. Anything that is now overdue is picked up by the daily scan. The registry behind this window has been refreshed.',
+  }
 }
 
 /**
@@ -198,17 +252,19 @@ export function importedMessage(result: Pick<ImportCommitResult, 'added' | 'alre
  * file has a problem nothing will be added at all (a file is saved whole or not at all), so the new rows are not said to "be added".
  */
 export function reportCounts(report: ImportCheckReport): { label: string; value: number }[] {
+  const blocked = problemCount(report) > 0
   const counts = [
     { label: 'Rows read', value: report.rowsRead },
-    { label: problemCount(report) > 0 ? 'New rows with no problem' : 'Will be added', value: report.willAdd },
+    { label: blocked ? 'New rows with no problem' : 'Will be added', value: report.willAdd },
   ]
+  if (report.willUpdate > 0) counts.push({ label: blocked ? 'Corrections with no problem' : 'Will be corrected', value: report.willUpdate })
   if (report.alreadyOnFile > 0) counts.push({ label: 'Already on file', value: report.alreadyOnFile })
   if (report.repeatedInFile > 0) counts.push({ label: 'Repeated in the file', value: report.repeatedInFile })
   return counts
 }
 
 /** A line under a list that is cut short ("12 more problems are not shown"), or null when nothing was cut. */
-export function moreText(more: number, noun: 'problem' | 'warning'): string | null {
+export function moreText(more: number, noun: 'problem' | 'warning' | 'correction'): string | null {
   if (more <= 0) return null
   const count = plural(more, `more ${noun}`, `more ${noun}s`)
   return noun === 'problem' ? `${count} not shown. Correct the ones above, then check the file again to see the rest.` : `${count} not shown.`

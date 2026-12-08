@@ -85,7 +85,10 @@ const TABLES: Record<string, TableSpec> = {
       phone: null,
       created_at: now(),
     }),
-    unique: [{ name: 'employees_employee_id_key', columns: ['employee_id'] }],
+    unique: [
+      { name: 'employees_employee_id_key', columns: ['employee_id'] },
+      { name: 'employees_email_key', columns: ['email'] },
+    ],
   },
   sla_definitions: {
     columns: [
@@ -884,11 +887,15 @@ class Query implements PromiseLike<Result> {
       ? this.payload
       : [this.payload as Row];
     const stored = this.db.rows(this.table);
+    const added: Row[] = [];
+    const changes: { target: Row; values: Row }[] = [];
     const touched: Row[] = [];
+    // Nothing is written until every row has passed: one statement, as in the real database.
     for (const raw of incoming) {
       const completed = this.complete(raw);
       if ('error' in completed) return { data: null, error: completed.error };
-      const existing = stored.find(
+      const soFar = [...stored, ...added];
+      const existing = soFar.find(
         (other) =>
           this.onConflict.length > 0 &&
           this.onConflict.every(
@@ -897,16 +904,20 @@ class Query implements PromiseLike<Result> {
       );
       if (existing) {
         if (!this.ignoreDuplicates) {
-          Object.assign(existing, raw);
+          const clash = this.violation({ ...existing, ...raw }, soFar, existing);
+          if (clash) return { data: null, error: clash };
+          changes.push({ target: existing, values: raw });
           touched.push(existing);
         }
         continue;
       }
-      const clash = this.violation(completed.row, stored);
+      const clash = this.violation(completed.row, soFar);
       if (clash) return { data: null, error: clash };
-      stored.push(completed.row);
+      added.push(completed.row);
       touched.push(completed.row);
     }
+    for (const { target, values } of changes) Object.assign(target, values);
+    stored.push(...added);
     return this.shapeReturning(touched);
   }
 

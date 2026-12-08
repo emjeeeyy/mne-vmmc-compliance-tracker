@@ -70,6 +70,11 @@ describe('deriveEntityType', () => {
     expect(deriveEntityType('/api/imports/kinds')).toBe('imports');
   });
 
+  it('tells a staff list apart from health records, because it adds and changes people', () => {
+    expect(deriveEntityType('/api/imports/check/staff')).toBe('imports-check-staff');
+    expect(deriveEntityType('/api/imports/commit/STAFF')).toBe('imports-commit-staff');
+  });
+
   it('falls back to "me" for a bare /me path with no sub-resource', () => {
     expect(deriveEntityType('/api/me')).toBe('me');
   });

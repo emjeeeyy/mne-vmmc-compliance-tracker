@@ -133,6 +133,23 @@ describe('InMemoryDatabase - unique rules', () => {
     ).toBeNull();
   });
 
+  it('upsert is one statement: when any row clashes, no row is added and none is changed', async () => {
+    const { db } = setup();
+    const person = (employeeId: string, email: string, name = 'Someone') => ({ employee_id: employeeId, email, full_name: name });
+    await db.client.from('employees').insert([person('T-1', 'a@x.test', 'Ana'), person('T-2', 'b@x.test', 'Ben')]);
+    const before = db.all('employees');
+
+    const { error } = await db.client
+      .from('employees')
+      .upsert([person('T-1', 'a@x.test', 'Ana Renamed'), person('T-3', 'c@x.test'), person('T-4', 'b@x.test')], { onConflict: 'employee_id' });
+
+    expect(error?.code).toBe('23505'); // two employees cannot share an email
+    expect(db.all('employees')).toEqual(before);
+
+    await db.client.from('employees').upsert([person('T-1', 'new@x.test', 'Ana')], { onConflict: 'employee_id' });
+    expect(db.all('employees').map((r) => r.email)).toEqual(['new@x.test', 'b@x.test']);
+  });
+
   it('upsert with ignoreDuplicates adds only what is new and leaves an existing row exactly as it is', async () => {
     const { db } = setup();
     const row = (employee: string, status?: string) => ({

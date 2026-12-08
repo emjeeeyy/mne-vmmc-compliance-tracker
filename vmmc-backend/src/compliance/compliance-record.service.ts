@@ -8,6 +8,7 @@ import { DossierResponse, TrackerEntry } from './types';
 import { ACTIVE_STATUS } from '../common/employment-status';
 import { todayInManila } from '../common/manila-date';
 import { openCases } from '../common/open-cases';
+import { readPages } from '../common/read-pages';
 
 interface EmployeeRow {
   id: string;
@@ -41,6 +42,9 @@ interface ApprovedDocumentRow {
 function firstDept(dept: EmployeeRow['departments']) {
   return Array.isArray(dept) ? dept[0] : dept;
 }
+
+/** How many people's records are looked up in one request, so the list of ids stays short enough to send. */
+const PEOPLE_PER_REQUEST = 50;
 
 const RECORD_SELECT =
   'cycle_year, status, clinical_status, due_date, window_open_date, birthday_date, approved_document_id';
@@ -129,7 +133,8 @@ export class ComplianceRecordService {
       .from('compliance_records')
       .upsert(rows, { onConflict: 'employee_id,sla_definition_id,cycle_year', ignoreDuplicates: true });
     if (error) {
-      // Not cached, so the next call tries again.
+      // Not cached, even when today was already checked before this forced run, so the next call tries again.
+      this.ensuredDay = null;
       this.logger.error(`Could not create the compliance records due on ${today}: ${error.message}`);
       return;
     }
@@ -248,6 +253,73 @@ export class ComplianceRecordService {
       changed = true;
     }
     return changed;
+  }
+
+  /** A staff list corrected the birth or hire date of people who have never signed in, so their exam records were made from
+   * the wrong dates. A record nothing refers to is removed, to be made again from the right ones (the caller then runs
+   * `ensureCurrentCycleRecords`). A record that a notice or a file refers to is history: it stays, with its dates moved.
+   * Earlier years and cleared exams are never removed.
+   *
+   * Returns how many people are left with a record that, going by their hire date, they do not owe, for someone to look at.
+   * Throws if the database fails. */
+  async redoExamRecords(employeeIds: string[], now: Date = new Date()): Promise<number> {
+    const today = todayInManila(now);
+    const thisYear = examYears(today)[1];
+    let toCheck = 0;
+
+    for (let start = 0; start < employeeIds.length; start += PEOPLE_PER_REQUEST) {
+      toCheck += await this.redoGroup(employeeIds.slice(start, start + PEOPLE_PER_REQUEST), thisYear, now);
+    }
+    return toCheck;
+  }
+
+  private async redoGroup(employeeIds: string[], thisYear: number, now: Date): Promise<number> {
+    const client = this.supabaseService.getClient();
+    const { data: records, error } = await client
+      .from('compliance_records')
+      .select('id, employee_id, cycle_year, status')
+      .in('employee_id', employeeIds)
+      .returns<{ id: string; employee_id: string; cycle_year: number; status: string }[]>();
+    if (error) throw new Error(error.message);
+    if (!records || records.length === 0) return 0;
+
+    const recordIds = records.map((r) => r.id);
+    const referenced = async (table: 'events' | 'documents') =>
+      readPages<{ compliance_record_id: string }>((from, to) =>
+        client.from(table).select('compliance_record_id').in('compliance_record_id', recordIds).order('id').range(from, to),
+      );
+    const used = new Set((await Promise.all([referenced('events'), referenced('documents')])).flat().map((r) => r.compliance_record_id));
+
+    const removable = records.filter((r) => r.cycle_year >= thisYear && r.status !== 'COMPLIANT' && !used.has(r.id));
+    if (removable.length > 0) {
+      const { error: removeError } = await client.from('compliance_records').delete().in('id', removable.map((r) => r.id));
+      if (removeError) throw new Error(removeError.message);
+    }
+
+    const kept = records.filter((r) => !removable.includes(r) && r.status !== 'COMPLIANT');
+    if (kept.length === 0) return 0;
+
+    const apeSla = await this.loadApeSla();
+    const { data: people, error: peopleError } = await client
+      .from('employees')
+      .select('id, birth_date, date_hired')
+      .in('id', [...new Set(kept.map((r) => r.employee_id))])
+      .returns<{ id: string; birth_date: string; date_hired: string | null }[]>();
+    if (peopleError) throw new Error(peopleError.message);
+
+    let toCheck = 0;
+    for (const person of people ?? []) {
+      await this.refreshCycleDates(person.id, now);
+      const notOwed = kept.some(
+        (r) =>
+          r.employee_id === person.id &&
+          apeSla !== null &&
+          Boolean(person.date_hired) &&
+          this.buildRecordRow(person, apeSla, r.cycle_year).window_open_date < person.date_hired!,
+      );
+      if (notOwed) toCheck++;
+    }
+    return toCheck;
   }
 
   async getTracker(currentUser: EmployeeContext, search?: string, department?: string): Promise<TrackerEntry[]> {

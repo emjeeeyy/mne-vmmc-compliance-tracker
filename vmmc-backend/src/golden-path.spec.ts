@@ -17,6 +17,7 @@ import { EventClassifierService } from './monitoring/event-classifier.service';
 import { NotificationDispatcherService } from './notifications/notification-dispatcher.service';
 import { RegistryService } from './registry/registry.service';
 import { SignaturesService } from './signatures/signatures.service';
+import { ConfigService } from '@nestjs/config';
 import { SupabaseService } from './supabase/supabase.service';
 import { ImportsService } from './imports/imports.service';
 import { ImmunizationsService } from './tracking/immunizations.service';
@@ -950,7 +951,11 @@ describe('Golden path: upload -> approve -> cleared -> certificate', () => {
 
   it('a logbook import: doses from a file land on the registry and the dashboard, nobody is told, the nightly scan sees what is overdue, and importing the file again changes nothing', async () => {
     const w = buildWorld();
-    const imports = new ImportsService({ getClient: () => w.db.client } as unknown as SupabaseService);
+    const imports = new ImportsService(
+      { getClient: () => w.db.client } as unknown as SupabaseService,
+      w.compliance,
+      { get: () => undefined } as unknown as ConfigService,
+    );
     const csv = [
       'employee_id,vaccine,dose,date_given,next_due,quarter',
       `${ana.employeeId},Influenza,1,2026-03-15,2999-03-15,Q1`,

@@ -4,6 +4,7 @@ import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { AlertTriangle, Check, Download, Info } from 'lucide-react'
 import { api, ApiError } from '@/lib/api'
 import {
+  examsToCheckText,
   fileProblem,
   importButtonLabel,
   importedMessage,
@@ -16,10 +17,12 @@ import {
   reportHeadline,
   templateCsv,
   templateFileName,
+  windowText,
   type ImportCheckReport,
   type ImportCommitResult,
   type ImportKind,
   type ImportKindInfo,
+  type ImportPreviewRow,
   type ImportProblem,
 } from '@/lib/import-check'
 import { apiMessage, CloseButton, Field, focusRing, inputStyle, ModalShell, primaryButton, secondaryButton, SelectBox } from './RegistryModals'
@@ -67,10 +70,31 @@ function ProblemList({ title, items, more, tone }: { title: string; items: Impor
   )
 }
 
+/** Rows of the file in words: who, what, and the line it is on. */
+function RowList({ title, hint, rows, more }: { title: string; hint: string; rows: ImportPreviewRow[]; more?: string | null }) {
+  const id = useId()
+  if (rows.length === 0) return null
+  return (
+    <section aria-labelledby={id}>
+      <h3 id={id} style={sectionTitle}>{title}</h3>
+      <p style={{ fontSize: 13, color: '#55667e', margin: '4px 0 0' }}>{hint}</p>
+      <ul style={{ listStyle: 'none', margin: '8px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+        {rows.map((row) => (
+          <li key={row.line} style={{ border: '1px solid #e2e6ec', borderRadius: 10, padding: '10px 14px', fontSize: 13, lineHeight: 1.5 }}>
+            <strong style={{ fontWeight: 600, color: '#111827' }}>{row.person}</strong>
+            <span style={{ color: '#55667e', overflowWrap: 'anywhere' }}> · {row.summary} · line {row.line}</span>
+          </li>
+        ))}
+      </ul>
+      {more && <p style={{ fontSize: 13, color: '#55667e', lineHeight: 1.5, margin: '8px 0 0' }}>{more}</p>}
+    </section>
+  )
+}
+
 /** What the check found, shown the same way for a check and for an import the server refused. */
 function ReportView({ report }: { report: ImportCheckReport }) {
-  const previewId = useId()
   const notesId = useId()
+  const words = windowText(report.kind)
   const problems = report.errors.length > 0 || report.moreErrors > 0
   const banner = problems
     ? { bg: '#fff5f5', border: '#fed7d7', fg: '#b42318' }
@@ -97,6 +121,7 @@ function ReportView({ report }: { report: ImportCheckReport }) {
 
       <ProblemList title="Problems to correct" items={report.errors} more={moreText(report.moreErrors, 'problem')} tone="error" />
       <ProblemList title="Worth a look" items={report.warnings} more={moreText(report.moreWarnings, 'warning')} tone="warning" />
+      <RowList title="Details that will be corrected" hint="Old, then new. Only people who have not signed up yet." rows={report.corrections} more={moreText(report.moreCorrections, 'correction')} />
 
       {report.notes.length > 0 && (
         <section aria-labelledby={notesId}>
@@ -112,34 +137,19 @@ function ReportView({ report }: { report: ImportCheckReport }) {
         </section>
       )}
 
-      {report.preview.length > 0 && (
-        <section aria-labelledby={previewId}>
-          <h3 id={previewId} style={sectionTitle}>First records that will be added</h3>
-          <p style={{ fontSize: 13, color: '#55667e', margin: '4px 0 0' }}>Compare these with the logbook.</p>
-          <ul style={{ listStyle: 'none', margin: '8px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
-            {report.preview.map((row) => (
-              <li key={row.line} style={{ border: '1px solid #e2e6ec', borderRadius: 10, padding: '10px 14px', fontSize: 13, lineHeight: 1.5 }}>
-                <strong style={{ fontWeight: 600, color: '#111827' }}>{row.person}</strong>
-                <span style={{ color: '#55667e', overflowWrap: 'anywhere' }}> · {row.summary} · line {row.line}</span>
-              </li>
-            ))}
-          </ul>
-        </section>
-      )}
+      <RowList title={words.previewTitle} hint={words.previewHint} rows={report.preview} />
     </div>
   )
 }
 
 /**
- * Loads logbook data into the registry from a CSV file, in two steps the administrator sees: "Check file" reads it and reports
+ * Loads the staff list or logbook data into the registry from a CSV file, in two steps the administrator sees: "Check file" reads it and reports
  * every problem and what would be saved, saving nothing; "Import" appears only once the check found no problem, and the server
  * checks the same file again before it saves (all of it, or none). What decides whether a row is acceptable is the server
  * (`vmmc-backend/src/imports/`); this window only sends the file and shows the answer.
  */
-export function ImportModal({ initialKind, note, onClose, onImported }: {
+export function ImportModal({ initialKind, onClose, onImported }: {
   initialKind: ImportKind | null
-  /** Extra guidance under the heading (for the annual physical exam tab, which has no import). */
-  note?: string
   onClose: () => void
   onImported: (kind: ImportKind) => void
 }) {
@@ -148,7 +158,7 @@ export function ImportModal({ initialKind, note, onClose, onImported }: {
   const [kinds, setKinds] = useState<ImportKindInfo[] | null>(null)
   const [kindsError, setKindsError] = useState('')
   const [kindsKey, setKindsKey] = useState(0)
-  const [kind, setKind] = useState<ImportKind>(initialKind ?? 'IMMUNIZATION')
+  const [kind, setKind] = useState<ImportKind>(initialKind ?? 'STAFF')
   const [file, setFile] = useState<File | null>(null)
   const [fileKey, setFileKey] = useState(0)
   const [fileError, setFileError] = useState('')
@@ -162,7 +172,13 @@ export function ImportModal({ initialKind, note, onClose, onImported }: {
     let cancelled = false
     setKindsError('')
     api.get<ImportKindInfo[]>('/imports/kinds')
-      .then((list) => { if (!cancelled) setKinds(Array.isArray(list) ? list : []) })
+      .then((list) => {
+        if (cancelled) return
+        const offered = Array.isArray(list) ? list : []
+        setKinds(offered)
+        // A server that does not offer the chosen kind yet (the two sides deploy separately): show what it does offer.
+        setKind((current) => (offered.length === 0 || offered.some((k) => k.kind === current) ? current : offered[0].kind))
+      })
       .catch((err) => { if (!cancelled) setKindsError(apiMessage(err, 'The import types could not be loaded.')) })
     return () => { cancelled = true }
   }, [kindsKey])
@@ -223,6 +239,8 @@ export function ImportModal({ initialKind, note, onClose, onImported }: {
   // The file chooser is not on screen while the result is, so it comes back empty without being reset.
   const another = () => { setFile(null); setFileError(''); forget() }
 
+  const words = windowText(kind)
+  const toCheck = examsToCheckText(result?.examsToCheck)
   const checking = busy === 'check'
   const importing = busy === 'import'
 
@@ -230,11 +248,8 @@ export function ImportModal({ initialKind, note, onClose, onImported }: {
     <ModalShell labelId={titleId} onClose={onClose} maxWidth={720} busy={busy !== null}>
       <div style={{ display: 'flex', alignItems: 'flex-start', gap: 14, paddingBottom: 14, borderBottom: '1px solid #eef1f5' }}>
         <div style={{ flex: 1, minWidth: 0 }}>
-          <h2 id={titleId} style={{ fontSize: 18, fontWeight: 700, color: '#111827', margin: 0, lineHeight: 1.3 }}>Import Health Records from a File</h2>
-          <p style={{ fontSize: 13, color: '#55667e', margin: '3px 0 0', lineHeight: 1.5 }}>
-            Load logbook records from a CSV file. The file is checked first and nothing is saved until you choose to import it. Records are only added, never changed or deleted, and no notice is sent.
-          </p>
-          {note && <p style={{ fontSize: 13, color: '#55667e', margin: '6px 0 0', lineHeight: 1.5 }}>{note}</p>}
+          <h2 id={titleId} style={{ fontSize: 18, fontWeight: 700, color: '#111827', margin: 0, lineHeight: 1.3 }}>Import from a File</h2>
+          <p style={{ fontSize: 13, color: '#55667e', margin: '3px 0 0', lineHeight: 1.5 }}>{words.intro}</p>
         </div>
         <CloseButton onClick={onClose} disabled={busy !== null} />
       </div>
@@ -245,9 +260,13 @@ export function ImportModal({ initialKind, note, onClose, onImported }: {
             <Check size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
             <span>{importedMessage(result)}</span>
           </p>
-          <p style={{ fontSize: 13, color: '#55667e', lineHeight: 1.5, margin: '10px 0 0' }}>
-            No notice was sent. Anything that is now overdue is picked up by the daily scan. The registry behind this window has been refreshed.
-          </p>
+          {toCheck && (
+            <p role="alert" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, margin: '12px 0 0', padding: '10px 14px', borderRadius: 10, background: TONE.warning.bg, border: `1px solid ${TONE.warning.border}`, color: TONE.warning.fg, fontSize: 13, fontWeight: 600, lineHeight: 1.5 }}>
+              <AlertTriangle size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
+              <span>{toCheck}</span>
+            </p>
+          )}
+          <p style={{ fontSize: 13, color: '#55667e', lineHeight: 1.5, margin: '10px 0 0' }}>{words.afterImport}</p>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, marginTop: 22, flexWrap: 'wrap' }}>
             <button type="button" onClick={another} style={secondaryButton}>Import another file</button>
             <button type="button" onClick={onClose} style={primaryButton}>Done</button>
@@ -278,9 +297,7 @@ export function ImportModal({ initialKind, note, onClose, onImported }: {
                     <Download size={18} aria-hidden="true" /> Download template
                   </button>
                 </div>
-                <p style={{ fontSize: 13, color: '#55667e', lineHeight: 1.5, margin: '6px 0 0' }}>
-                  The first row names the columns, in any order. Dates are written year-month-day, like 2026-03-15. Each person is found by their employee ID, and must already have an account.
-                </p>
+                <p style={{ fontSize: 13, color: '#55667e', lineHeight: 1.5, margin: '6px 0 0' }}>{words.columns}</p>
                 <ul style={{ listStyle: 'none', margin: '10px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
                   {info.columns.map((c) => (
                     <li key={c.name} style={{ fontSize: 13, lineHeight: 1.5, color: '#374151', overflowWrap: 'anywhere' }}>
@@ -325,7 +342,7 @@ export function ImportModal({ initialKind, note, onClose, onImported }: {
               <button type="button" onClick={() => send('import')} disabled={busy !== null}
                 style={{ ...primaryButton, background: GREEN, opacity: busy !== null ? 0.6 : 1, cursor: busy !== null ? 'default' : 'pointer' }}
               >
-                {importing ? 'Importing…' : importButtonLabel(report.willAdd)}
+                {importing ? 'Importing…' : importButtonLabel(report)}
               </button>
             )}
           </div>
