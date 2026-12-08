@@ -76,7 +76,7 @@ export default function HeroBand({ title, description, chips }: { title: ReactNo
         </motion.div>
         <motion.div custom={1} variants={fadeRise} initial="hidden" animate="visible" className="hidden lg:block">
           {/* eslint-disable-next-line @next/next/no-img-element */}
-          <img src="/vmmc_building.png" alt="Veterans Memorial Medical Center" style={{ display: 'block', width: '100%', aspectRatio: '760 / 300', objectFit: 'cover', borderRadius: 16 }} />
+          <img src="/vmmc_building.webp" alt="Veterans Memorial Medical Center" style={{ display: 'block', width: '100%', aspectRatio: '760 / 300', objectFit: 'cover', borderRadius: 16 }} />
         </motion.div>
       </div>
     </div>

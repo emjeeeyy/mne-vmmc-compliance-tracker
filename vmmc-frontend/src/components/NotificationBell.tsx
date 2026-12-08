@@ -148,7 +148,7 @@ export default function NotificationBell({
           aria-label={label}
           aria-expanded={open}
           aria-controls={open ? panelId : undefined}
-          className="w-10 h-10 min-[1440px]:w-11 min-[1440px]:h-11"
+          className="w-11 h-11 xl:max-[1440px]:pointer-fine:w-10 xl:max-[1440px]:pointer-fine:h-10"
           style={{ position: 'relative', background: '#173d32', border: '1.5px solid #097542', borderRadius: 999, display: 'flex', alignItems: 'center', justifyContent: 'center', cursor: 'pointer', color: '#fff' }}
         >
           <Bell size={16} />

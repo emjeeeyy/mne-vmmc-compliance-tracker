@@ -26,10 +26,15 @@ describe('buildCsp (production)', () => {
     expect(csp).toContain("frame-ancestors 'none'")
   })
 
-  it('still allows what the app genuinely loads: Google Fonts, data/blob images, Supabase-hosted files', () => {
+  it('allows no outside styles or fonts: the app serves its own', () => {
+    for (const csp of [prod(), prod({ isDev: true })]) {
+      expect(csp).not.toMatch(/googleapis|gstatic/)
+      expect(directive(csp, 'font-src')).toBe("font-src 'self'")
+    }
+  })
+
+  it('still allows what the app genuinely loads: data/blob images, Supabase-hosted files', () => {
     const csp = prod()
-    expect(directive(csp, 'style-src')).toContain('https://fonts.googleapis.com')
-    expect(directive(csp, 'font-src')).toContain('https://fonts.gstatic.com')
     expect(directive(csp, 'img-src')).toContain('data:')
     expect(directive(csp, 'img-src')).toContain('blob:')
     expect(directive(csp, 'img-src')).toContain('https://*.supabase.co')

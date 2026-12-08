@@ -53,14 +53,14 @@ function chainSpy(client: { from: unknown }, callIndex: number, method: string) 
 afterEach(() => jest.restoreAllMocks());
 
 describe('ProfileService.getProfile', () => {
-  it("returns the person as the guard knows them, plus the name of their own department (one read, by their department id)", async () => {
-    const { service, calls, client } = build([{ data: { name: 'Pulmonary Medicine' }, error: null }]);
+  it("returns the person as the guard knows them, plus the name and code of their own department (one read, by their department id)", async () => {
+    const { service, calls, client } = build([{ data: { name: 'Pulmonary Medicine', code: 'PUL' }, error: null }]);
 
     const result = await service.getProfile(EMPLOYEE);
 
-    expect(result).toEqual({ ...EMPLOYEE, departmentName: 'Pulmonary Medicine' });
+    expect(result).toEqual({ ...EMPLOYEE, departmentName: 'Pulmonary Medicine', departmentCode: 'PUL' });
     expect(calls).toEqual(['departments']);
-    expect(chainSpy(client, 0, 'select')).toHaveBeenCalledWith('name');
+    expect(chainSpy(client, 0, 'select')).toHaveBeenCalledWith('name, code');
     expect(chainSpy(client, 0, 'eq')).toHaveBeenCalledWith('id', 'dept-1');
   });
 
@@ -80,7 +80,7 @@ describe('ProfileService.getProfile', () => {
 
     const result = await service.getProfile(EMPLOYEE);
 
-    expect(result).toEqual({ ...EMPLOYEE, departmentName: null });
+    expect(result).toEqual({ ...EMPLOYEE, departmentName: null, departmentCode: null });
     expect(warn).toHaveBeenCalledWith(expect.stringContaining('connection reset'));
   });
 });

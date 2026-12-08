@@ -18,9 +18,11 @@ export class ProfileService {
   constructor(private readonly supabaseService: SupabaseService) {}
 
   /**
-   * The signed-in person as the guard already knows them, plus the NAME of their own section (`departmentName`).
+   * The signed-in person as the guard already knows them, plus the name and code of their own section.
    *
-   * Why here: the account menu in the page header shows the section, and the session only carries the department's id.
+   * Why here: the account menu, the Profile page and the upload form show the section, and the session only carries the
+   * department's id. Upload and Profile used to take it from the dashboard, so the activity log said "Accessed Home
+   * Dashboard" to someone who had opened neither.
    * `GET /departments` is for unit heads and administrators, so a staff member could not look the name up themselves; this
    * reads exactly one row, their own department's. A failed lookup is a missing name, never a failed request (the menu simply
    * leaves that line out), and an older frontend ignores the extra field.
@@ -29,11 +31,12 @@ export class ProfileService {
     const { data, error } = await this.supabaseService
       .getClient()
       .from('departments')
-      .select('name')
+      .select('name, code')
       .eq('id', currentUser.departmentId)
-      .maybeSingle<{ name: string | null }>();
+      .maybeSingle<{ name: string | null; code: string | null }>();
     if (error) this.logger.warn(`Could not read the department name for the account menu: ${error.message}`);
-    return { ...currentUser, departmentName: error ? null : (data?.name ?? null) };
+    const section = error ? null : data;
+    return { ...currentUser, departmentName: section?.name ?? null, departmentCode: section?.code ?? null };
   }
 
   /**

@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
-import { calculateAge, csvCellText, formatBirthDate, formatFullDate, formatLogTime, toCsv, todayInManila } from './format'
+import { sectionLabel, calculateAge, csvCellText, formatBirthDate, formatFullDate, formatLogTime, toCsv, todayInManila } from './format'
 
 describe('formatFullDate', () => {
   it('formats an ISO date as a long-form UTC date, regardless of local timezone', () => {
@@ -129,5 +129,19 @@ describe('todayInManila', () => {
   it('is the Manila day, which starts at 4 p.m. UTC', () => {
     expect(todayInManila(new Date('2026-12-04T15:59:00Z'))).toBe('2026-12-04')
     expect(todayInManila(new Date('2026-12-04T16:00:00Z'))).toBe('2026-12-05')
+  })
+})
+
+describe('sectionLabel (the read-only Department field on the upload form)', () => {
+  it('shows the name with its code', () => {
+    expect(sectionLabel('Pulmonary Medicine', 'PUL')).toBe('Pulmonary Medicine (PUL)')
+  })
+  it('shows the name alone when there is no code, never empty brackets', () => {
+    expect(sectionLabel('Pulmonary Medicine', null)).toBe('Pulmonary Medicine')
+    expect(sectionLabel('Pulmonary Medicine', undefined)).toBe('Pulmonary Medicine')
+  })
+  it('shows a dash until the name is known', () => {
+    expect(sectionLabel(null, 'PUL')).toBe('—')
+    expect(sectionLabel(undefined, undefined)).toBe('—')
   })
 })

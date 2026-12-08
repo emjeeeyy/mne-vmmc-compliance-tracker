@@ -288,9 +288,9 @@ export default function Profile() {
   }, [])
 
   useEffect(() => {
-    api.get<{ fullName: string; email: string; phone: string | null; jobTitle: string | null; employeeId: string; birthDate: string; departmentId?: string }>('/me/profile')
+    api.get<{ fullName: string; email: string; phone: string | null; jobTitle: string | null; employeeId: string; birthDate: string; departmentName?: string | null }>('/me/profile')
       .then((data) => {
-        setDepartmentId(data.departmentId ?? '')
+        setDepartmentName(data.departmentName ?? '')
         setDisplayName(data.fullName)
         setEmail(data.email)
         setPhone(data.phone ?? '')
@@ -390,7 +390,6 @@ export default function Profile() {
 
   const [preciseRole, setPreciseRole] = useState<PreciseRole>('STAFF')
   const [departmentName, setDepartmentName] = useState('')
-  const [departmentId, setDepartmentId] = useState('')
   const [auditTrail, setAuditTrail] = useState<AuditTrailEntry[] | null>(null)
   const [auditTrailCursor, setAuditTrailCursor] = useState<ActivityLogCursor | null>(null)
   const [auditTrailLoadingMore, setAuditTrailLoadingMore] = useState(false)
@@ -404,16 +403,6 @@ export default function Profile() {
     api.get<AuditTrailPage>(`/audit-trail?limit=${ADMIN_TRAIL_PAGE_SIZE}`)
       .then(page => { setAuditTrail(page.items); setAuditTrailCursor(page.nextCursor) })
       .catch(err => { setAuditTrail([]); setAuditTrailError(apiErrorMessage(err, 'Could not load the audit trail.')) })
-  }, [role])
-  useEffect(() => {
-    // The overview that gives staff their department name has a different shape for admins, so resolve it from the list.
-    if (role !== 'admin' || !departmentId) return
-    api.get<{ id: string; name: string }[]>('/departments').then(list => setDepartmentName(list.find(d => d.id === departmentId)?.name ?? '')).catch(() => {})
-  }, [role, departmentId])
-  useEffect(() => {
-    if (role !== 'staff') return
-    // Same overview endpoint Upload uses for the department's display name; /me/profile only carries its id.
-    api.get<{ department?: { name: string } }>('/dashboard/overview').then(d => setDepartmentName(d.department?.name ?? '')).catch(() => {})
   }, [role])
   const roleLabel = ROLE_LABEL[preciseRole]
   const roleAccessLabel = ROLE_ACCESS[preciseRole]

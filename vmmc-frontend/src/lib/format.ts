@@ -52,3 +52,9 @@ export function toCsv(rows: Record<string, unknown>[]): string {
 export function todayInManila(now: Date = new Date()): string {
   return new Date(now.getTime() + 8 * 60 * 60 * 1000).toISOString().slice(0, 10)
 }
+
+/** "Pulmonary Medicine (PUL)", the name alone without a code, or a dash while the name is not known. */
+export function sectionLabel(name: string | null | undefined, code: string | null | undefined): string {
+  if (!name) return '—'
+  return code ? `${name} (${code})` : name
+}

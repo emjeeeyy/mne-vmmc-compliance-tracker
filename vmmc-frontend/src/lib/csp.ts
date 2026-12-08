@@ -10,7 +10,7 @@
  *    token to a stranger's server.
  *  - `object-src`, `base-uri`, `form-action` and `frame-ancestors` close the other common injection routes.
  *
- * What it must still allow, because the app genuinely uses it: Google Fonts (stylesheet and font files), images from
+ * What it must still allow, because the app genuinely uses it: images from
  * this site, `data:` and `blob:` (signature images, SVG backgrounds), and uploaded files shown from Supabase Storage
  * signed links (document preview in an `<img>` or `<iframe>`).
  *
@@ -37,9 +37,9 @@ export function buildCsp({ nonce, isDev, apiOrigin }: CspOptions): string {
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'${isDev ? " 'unsafe-eval'" : ''}`,
     // A nonce makes browsers ignore 'unsafe-inline', and dev injects un-nonced <style> tags, so dev uses 'unsafe-inline' instead.
-    isDev ? "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com" : `style-src 'self' 'nonce-${nonce}' https://fonts.googleapis.com`,
+    isDev ? "style-src 'self' 'unsafe-inline'" : `style-src 'self' 'nonce-${nonce}'`,
     "style-src-attr 'unsafe-inline'",
-    "font-src 'self' https://fonts.gstatic.com",
+    "font-src 'self'",
     `img-src 'self' data: blob: ${SUPABASE_STORAGE}`,
     `frame-src ${SUPABASE_STORAGE}`,
     `connect-src ${connect.join(' ')}`,

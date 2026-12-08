@@ -1,4 +1,8 @@
+import type { Metadata } from 'next'
 import Link from 'next/link'
+import { PAGE_TITLES } from '@/lib/page-titles'
+
+export const metadata: Metadata = { title: PAGE_TITLES['/privacy'] }
 
 const sectionStyle = { marginTop: 24 } as const
 const headingStyle = { margin: '0 0 8px', fontFamily: 'Poppins,sans-serif', fontSize: 18, fontWeight: 700, color: '#1f3151' } as const

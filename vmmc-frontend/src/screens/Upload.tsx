@@ -7,7 +7,7 @@ import { fadeRise } from '@/lib/motion'
 import { SkeletonIconRow, SkeletonRegion } from '@/components/Skeleton'
 import { getRole } from '@/lib/auth'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
-import { todayInManila } from '@/lib/format'
+import { sectionLabel, todayInManila } from '@/lib/format'
 import { uploadCategoryFrom, type UploadCategory } from '@/lib/dashboard-extras'
 import { ReviewQueueTable, VerificationModal, type ReviewQueueEntry, type ReviewAction } from './DocumentVerification'
 
@@ -120,7 +120,7 @@ interface UploadFormFieldsProps {
   setFacilityName: (v: string) => void
   examDate: string
   setExamDate: (v: string) => void
-  department: { name: string; code: string } | null
+  department: { name: string | null; code: string | null } | null
   dropzone: ReactNode
   notes: string
   setNotes: (v: string) => void
@@ -162,7 +162,7 @@ function UploadFormFields(p: UploadFormFieldsProps) {
         </div>
         <div className="sm:col-span-2">
           <label htmlFor={`${id}-dept`} style={formLabelStyle}>Department *</label>
-          <input id={`${id}-dept`} readOnly value={p.department ? `${p.department.name} (${p.department.code})` : '—'} className={formInputClass} style={{ ...formInputStyle, background: '#f8fafc', cursor: 'default' }} />
+          <input id={`${id}-dept`} readOnly value={sectionLabel(p.department?.name, p.department?.code)} className={formInputClass} style={{ ...formInputStyle, background: '#f8fafc', cursor: 'default' }} />
         </div>
       </div>
 
@@ -233,7 +233,7 @@ export default function Upload() {
   const [facilityName, setFacilityName] = useState('')
   const [examDate, setExamDate] = useState('')
   const [notes, setNotes] = useState('')
-  const [department, setDepartment] = useState<{ name: string; code: string } | null>(null)
+  const [department, setDepartment] = useState<{ name: string | null; code: string | null } | null>(null)
   const [submitting, setSubmitting] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [formError, setFormError] = useState('')
@@ -274,12 +274,10 @@ export default function Upload() {
       .then((data) => { if (!cancelled) setDocuments(data) })
       .catch(() => {})
       .finally(() => { if (!cancelled) setDocsLoading(false) })
-    // Reuses the same overview endpoint Dashboard.tsx already depends on, just for the
-    // employee's own department name/code — a read-only display on this form, not an
-    // editable field, so a second dedicated endpoint isn't worth adding.
+    // The person's own section, for the read-only Department field.
     api
-      .get<{ department: { name: string; code: string } }>('/dashboard/overview')
-      .then((data) => { if (!cancelled) setDepartment(data.department) })
+      .get<{ departmentName?: string | null; departmentCode?: string | null }>('/me/profile')
+      .then((data) => { if (!cancelled) setDepartment({ name: data.departmentName ?? null, code: data.departmentCode ?? null }) })
       .catch(() => {})
     return () => { cancelled = true }
   }, [role])

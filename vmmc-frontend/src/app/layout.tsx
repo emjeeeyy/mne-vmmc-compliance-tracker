@@ -1,10 +1,19 @@
 import type { Metadata } from 'next'
 import { connection } from 'next/server'
 import CookieNotice from '@/components/CookieNotice'
+import MotionPreference from '@/components/MotionPreference'
+// The app's own copies of its two fonts, so no page waits on (or reports its visitors to) Google.
+import '@fontsource/poppins/400.css'
+import '@fontsource/poppins/500.css'
+import '@fontsource/poppins/600.css'
+import '@fontsource/poppins/700.css'
+import '@fontsource/public-sans/400.css'
+import '@fontsource/public-sans/500.css'
+import '@fontsource/public-sans/600.css'
 import './globals.css'
 
 export const metadata: Metadata = {
-  title: 'VMMC Surveillance',
+  title: { default: 'VMMC Surveillance', template: '%s | VMMC Surveillance' },
   description: 'TB DOTS & Pulmonary Compliance Registry',
 }
 
@@ -17,8 +26,10 @@ export default async function RootLayout({ children }: { children: React.ReactNo
   return (
     <html lang="en">
       <body>
-        {children}
-        <CookieNotice />
+        <MotionPreference>
+          {children}
+          <CookieNotice />
+        </MotionPreference>
       </body>
     </html>
   )

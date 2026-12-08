@@ -15,6 +15,7 @@ import { formatFullDate, toCsv } from '@/lib/format'
 import { screeningRowLook } from '@/lib/screening-row'
 import { clearanceCard, pendingRequirements, somethingToSend, type ClearanceCard, type ClearanceStatus, type Tone } from '@/lib/clearance-card'
 import { shouldReloadDashboard, upcomingDates, uploadPath, type Upcoming, type UpcomingLine } from '@/lib/dashboard-extras'
+import { ringProgress } from '@/lib/progress-ring'
 
 interface Escalation {
   id: string
@@ -191,28 +192,28 @@ function ReportsExportCard() {
   )
 }
 
-/** Thin open arc, no track — the arc's gap is centered on 9 o'clock at 75%, matching the mockup. */
-function AnimatedRing({ percent, centerValue, caption, size = 163, fluid = false }: { percent: number; centerValue: string; caption: string; size?: number; fluid?: boolean }) {
+/** Thin arc over a grey track, so 0 of 3 still reads as a ring; the arc's gap is centered on 9 o'clock at 75%, as in the
+ * mockup. The numbers are there at once, and only the arc draws itself in (instantly for reduced motion, see globals.css). */
+function AnimatedRing({ verified, total, percent, caption, size = 163, fluid = false }: { verified: number; total: number; percent: number; caption: string; size?: number; fluid?: boolean }) {
   const stroke = 5
   const r = (size - stroke) / 2
   const circ = 2 * Math.PI * r
   const [offset, setOffset] = useState(circ)
-  const [showLabel, setShowLabel] = useState(false)
   useEffect(() => {
-    const t1 = setTimeout(() => setOffset(circ * (1 - percent / 100)), 300)
-    const t2 = setTimeout(() => setShowLabel(true), 1100)
-    return () => { clearTimeout(t1); clearTimeout(t2) }
+    const timer = setTimeout(() => setOffset(circ * (1 - percent / 100)), 300)
+    return () => clearTimeout(timer)
   }, [circ, percent])
   return (
     // fluid: the mockup's 163px ring at 1440 (11.3vw) scales with the card instead of staying fixed.
-    <div style={{ position: 'relative', width: fluid ? 'clamp(140px, 11.3vw, 240px)' : size, aspectRatio: '1', margin: '0 auto', flexShrink: 0 }}>
+    <div {...ringProgress(verified, total)} style={{ position: 'relative', width: fluid ? 'clamp(140px, 11.3vw, 240px)' : size, aspectRatio: '1', margin: '0 auto', flexShrink: 0 }}>
       <svg width="100%" height="100%" viewBox={`0 0 ${size} ${size}`} aria-hidden="true" style={{ display: 'block' }}>
+        <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#e8edf3" strokeWidth={stroke} />
         <circle cx={size / 2} cy={size / 2} r={r} fill="none" stroke="#008d46" strokeWidth={stroke}
           strokeDasharray={`${circ}`} strokeDashoffset={offset}
           transform={`rotate(-135 ${size / 2} ${size / 2})`} style={{ transition: 'stroke-dashoffset 1.2s cubic-bezier(0.22,1,0.36,1)' }} />
       </svg>
-      <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', fontFamily: 'Poppins,sans-serif', opacity: showLabel ? 1 : 0, transition: 'opacity 0.4s' }}>
-        <div style={{ fontSize: fluid ? 'clamp(26px, 2.22vw, 48px)' : 32, fontWeight: 700, color: '#2e3137', lineHeight: 1.06 }}>{centerValue}</div>
+      <div style={{ position: 'absolute', inset: 0, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', fontFamily: 'Poppins,sans-serif' }}>
+        <div style={{ fontSize: fluid ? 'clamp(26px, 2.22vw, 48px)' : 32, fontWeight: 700, color: '#2e3137', lineHeight: 1.06 }}>{verified}/{total}</div>
         <div style={{ fontSize: 11, fontWeight: 500, color: '#64748b', letterSpacing: '0.02em', lineHeight: '14px' }}>{caption}</div>
       </div>
     </div>
@@ -629,7 +630,7 @@ export default function Dashboard() {
 
             <motion.div custom={1} variants={fadeRise} initial="hidden" animate="visible" style={{ background: 'linear-gradient(135deg, #1f3151 0%, #1c4b6e 100%)', borderRadius: 20, padding: 20, color: '#fff', marginBottom: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, gap: 8, flexWrap: 'wrap' }}>
-                <span style={{ background: '#111827', borderRadius: 999, padding: '5px 12px', fontSize: 11, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase' }}>Surveillance Cycle: {card.cycleYear}</span>
+                <h2 style={{ margin: 0, fontFamily: 'Public Sans,sans-serif', background: '#111827', borderRadius: 999, padding: '5px 12px', fontSize: 11, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase' }}>Surveillance Cycle: {card.cycleYear}</h2>
                 <StatusChip card={card} />
               </div>
               <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#cbd5e0', marginBottom: 6 }}>{card.dateLabel}</div>
@@ -645,23 +646,24 @@ export default function Dashboard() {
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
               <motion.div custom={2} variants={fadeRise} initial="hidden" animate="visible" style={{ background: '#fff', borderRadius: 16, padding: 16, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
                 <ShieldCheck size={18} color="#4299e1" />
-                <div style={{ fontSize: 12, color: '#5f6b7d', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', marginTop: 8 }}>Unit Compliance</div>
+                <h2 style={{ margin: '8px 0 0', fontFamily: 'Public Sans,sans-serif', fontSize: 12, color: '#5f6b7d', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase' }}>Unit Compliance</h2>
                 <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 22, fontWeight: 800, color: '#2b6cb0', marginTop: 4 }}>{staffData?.department.complianceRate ?? 0}%</div>
               </motion.div>
               <motion.div custom={3} variants={fadeRise} initial="hidden" animate="visible" style={{ background: '#fff', borderRadius: 16, padding: 16, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
                 <Clock size={18} color="#e53e3e" />
-                <div style={{ fontSize: 12, color: '#5f6b7d', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', marginTop: 8 }}>Pending X-Rays</div>
+                <h2 style={{ margin: '8px 0 0', fontFamily: 'Public Sans,sans-serif', fontSize: 12, color: '#5f6b7d', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase' }}>Pending X-Rays</h2>
                 <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 22, fontWeight: 800, color: '#e53e3e', marginTop: 4 }}>{String(staffData?.department.pendingStaffCount ?? 0).padStart(2, '0')}</div>
               </motion.div>
             </div>
             )}
 
             <motion.div custom={4} variants={fadeRise} initial="hidden" animate="visible" style={{ background: '#fff', borderRadius: 20, border: '1px solid #e2e8f0', padding: 20, boxShadow: '0 2px 4px rgba(0,0,0,0.02)', marginBottom: 16 }}>
-              <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 15, fontWeight: 800, color: '#1f3151', marginBottom: 12 }}>My Screening Progress</div>
+              <h2 style={{ margin: '0 0 12px', fontFamily: 'Poppins,sans-serif', fontSize: 15, fontWeight: 800, color: '#1f3151' }}>My Screening Progress</h2>
               <AnimatedRing
                 size={140}
                 percent={staffData?.screeningProgress.percent ?? 0}
-                centerValue={`${staffData?.screeningProgress.verifiedCount ?? 0}/${staffData?.screeningProgress.total ?? 3}`}
+                verified={staffData?.screeningProgress.verifiedCount ?? 0}
+                total={staffData?.screeningProgress.total ?? 3}
                 caption={ringCaption}
               />
               <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -793,9 +795,9 @@ export default function Dashboard() {
                 style={{ borderRadius: 18, padding: 'clamp(22px, 2vw, 32px) clamp(20px, 2.8vw, 40px)', color: '#fff', display: 'flex', flexDirection: 'column', background: 'radial-gradient(farthest-side at 100% 0%, #0c6246 0%, #134747 50%, #1b2a47 92%) #1b2a47' }}
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', height: 28, padding: '0 16px', borderRadius: 999, background: '#121c2e', fontSize: 11, fontWeight: 700, letterSpacing: '0.02em', textTransform: 'uppercase' }}>
+                  <h2 style={{ margin: 0, display: 'inline-flex', alignItems: 'center', height: 28, padding: '0 16px', borderRadius: 999, background: '#121c2e', fontSize: 11, fontWeight: 700, letterSpacing: '0.02em', textTransform: 'uppercase' }}>
                     Surveillance Cycle: {card.cycleYear}
-                  </span>
+                  </h2>
                   <StatusChip card={card} />
                 </div>
                 <div style={{ marginTop: 'clamp(24px, 3vw, 44px)', fontSize: 12, fontWeight: 500, letterSpacing: '0.03em', textTransform: 'uppercase', color: '#8aa1b3' }}>{card.dateLabel}</div>
@@ -815,12 +817,13 @@ export default function Dashboard() {
               <motion.div custom={3} variants={fadeRise} initial="hidden" animate="visible"
                 style={{ background: '#fff', borderRadius: 20, border: '1px solid #edf0f3', padding: '22px 22px 30px', boxShadow: '0 1px 3px rgba(16,24,40,0.05)', display: 'flex', flexDirection: 'column' }}
               >
-                <div style={{ fontSize: 17, fontWeight: 700, color: '#111827' }}>My Screening Progress</div>
+                <h2 style={{ margin: 0, fontSize: 17, fontWeight: 700, color: '#111827' }}>My Screening Progress</h2>
                 <div style={{ height: 1, background: '#f0f2f5', marginTop: 14, marginBottom: 26 }} />
                 <AnimatedRing
                   fluid
                   percent={staffData?.screeningProgress.percent ?? 0}
-                  centerValue={`${staffData?.screeningProgress.verifiedCount ?? 0}/${staffData?.screeningProgress.total ?? 3}`}
+                  verified={staffData?.screeningProgress.verifiedCount ?? 0}
+                  total={staffData?.screeningProgress.total ?? 3}
                   caption={ringCaption}
                 />
                 <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -829,6 +832,8 @@ export default function Dashboard() {
                 {canSend && (
                   <motion.button onClick={() => router.push('/upload')}
                     whileHover={{ filter: 'brightness(1.25)' }} whileTap={{ scale: 0.98 }}
+                    // The mockup's slim button for a mouse; a full 44px target on tablets and touch screens.
+                    className="max-lg:min-h-11 pointer-coarse:min-h-11"
                     style={{ marginTop: 14, width: '100%', height: 34, background: '#111625', color: '#fff', border: 'none', borderRadius: 7, fontFamily: 'Poppins,sans-serif', fontSize: 14, fontWeight: 500, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}
                   >
                     <Upload size={16} color="#80d4aa" /> Submit Missing Document
