@@ -103,7 +103,7 @@ export default function Login() {
       }
       finishLogin(result)
     } catch (err) {
-      handleApiError(err, 'Invalid Employee ID or password.')
+      handleApiError(err, 'Invalid Employee ID or password. First time here? Create your account first.')
     } finally {
       setSubmitting(false)
     }

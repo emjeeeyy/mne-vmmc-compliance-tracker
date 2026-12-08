@@ -33,6 +33,8 @@ const SERVICE_UNAVAILABLE_MESSAGE = 'The service is temporarily unavailable. Ple
 const RESET_TOKEN_TTL = '5m';
 const RESET_TOKEN_PURPOSE = 'password_reset';
 const DEFAULT_PASSWORD = 'password123';
+/** One message for an unknown ID, a wrong password and a person who has not signed up, so it tells a stranger nothing. */
+const BAD_SIGN_IN = 'Invalid Employee ID or password. First time here? Create your account first.';
 
 interface EmployeeRow {
   id: string;
@@ -81,14 +83,14 @@ export class AuthService {
     const employee = await this.findEmployeeByEmployeeId(employeeId);
     if (!employee) {
       await this.logLoginFailure(null, context, { employeeId, reason: 'employee_not_found' });
-      throw new UnauthorizedException('Invalid Employee ID or password.');
+      throw new UnauthorizedException(BAD_SIGN_IN);
     }
 
     // Tries the contact address as before, and only on a failure asks Auth for its own address (SupabaseService.signInWithPassword).
     const { data, error } = await this.supabaseService.signInWithPassword(employee.auth_user_id, employee.email, password);
     if (error || !data.session) {
       await this.logLoginFailure(employee.id, context, { employeeId, reason: 'invalid_credentials' });
-      throw new UnauthorizedException('Invalid Employee ID or password.');
+      throw new UnauthorizedException(BAD_SIGN_IN);
     }
 
     if (!PORTAL_ROLES[portal].includes(employee.role)) {
@@ -272,7 +274,7 @@ export class AuthService {
     }
 
     const employee = await this.findEmployeeByContact(trimmedEmail);
-    if (!employee) throw new BadRequestException('No employee matches that email. Please contact HR.');
+    if (!employee) throw new BadRequestException('No employee matches that email. Please contact the administrator.');
     if (employee.auth_user_id) throw new BadRequestException('This employee already has an account.');
 
     const currentYear = manilaYear();

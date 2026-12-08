@@ -9,6 +9,7 @@ import { ChainResult, createSupabaseClientMock } from '../test-utils/supabase-ch
 import { AuthService } from './auth.service';
 
 const CONTEXT = { ipAddress: null, userAgent: null };
+const BAD_SIGN_IN = 'Invalid Employee ID or password. First time here? Create your account first.';
 
 const EMPLOYEE_ROW = {
   id: 'employee-1',
@@ -108,7 +109,7 @@ describe('AuthService and people who are not active', () => {
   it('login does not reveal that an account is inactive to someone with the wrong password', async () => {
     const { service } = build([ok(INACTIVE_ROW)], PASSWORD_BAD);
 
-    await expect(service.login('VMMC-24-0009', 'wrong', 'staff', CONTEXT)).rejects.toThrow(new UnauthorizedException('Invalid Employee ID or password.'));
+    await expect(service.login('VMMC-24-0009', 'wrong', 'staff', CONTEXT)).rejects.toThrow(new UnauthorizedException(BAD_SIGN_IN));
   });
 
   it('a status other than exactly ACTIVE (old free text, a missing value) is treated as not active', async () => {
@@ -302,5 +303,33 @@ describe('AuthService checking a sign-in code', () => {
     await expect(service.verifyLoginOtp('VMMC-24-0009', 'staff', CODE, CONTEXT)).resolves.toMatchObject({ accessToken: 'token-1' });
 
     expect(writeSpy(client, 2, 'update')).toHaveBeenCalledWith({ consumed_at: expect.any(String) });
+  });
+});
+
+describe('AuthService sign-up', () => {
+  // Who acts is "the administrator", the words the inactive-account message already uses (project owner, 9 Dec 2026).
+  it('sends someone who is not on the staff list to the administrator, and makes no account', async () => {
+    const { service, calls, emailChannel } = build([ok(null)]);
+
+    await expect(service.signup('stranger@example.test', 'PERMANENT', true)).rejects.toThrow(
+      new BadRequestException('No employee matches that email. Please contact the administrator.'),
+    );
+
+    expect(calls).toEqual(['employees']);
+    expect(emailChannel.send).not.toHaveBeenCalled();
+  });
+});
+
+describe('AuthService a sign-in that does not match', () => {
+  // Someone on the staff list who had not signed up yet was only told the ID or password was invalid (project owner,
+  // 9 Dec 2026). The hint is the same for everyone, so it never says which Employee IDs exist or have an account.
+  it.each([
+    ['an unknown Employee ID', null, PASSWORD_BAD],
+    ['a wrong password', EMPLOYEE_ROW, PASSWORD_BAD],
+    ['someone who has not signed up yet', { ...EMPLOYEE_ROW, auth_user_id: null }, PASSWORD_BAD],
+  ])('says the same thing for %s, with where to start', async (_who, row, password) => {
+    const { service } = build([ok(row)], password);
+
+    await expect(service.login('VMMC-24-0009', 'pw', 'staff', CONTEXT)).rejects.toThrow(new UnauthorizedException(BAD_SIGN_IN));
   });
 });
