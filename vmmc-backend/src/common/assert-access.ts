@@ -1,5 +1,6 @@
 import { BadRequestException, ForbiddenException } from '@nestjs/common';
 import { EmployeeContext } from '../auth/types/role';
+import { manilaYear } from './manila-date';
 
 export type EmploymentType = 'PERMANENT' | 'COS';
 
@@ -12,7 +13,7 @@ export function buildEmployeeId(employmentType: EmploymentType, year: number, se
 export function getNextEmployeeId(
   employmentType: EmploymentType,
   existingEmployeeIds: string[],
-  year = new Date().getFullYear(),
+  year = manilaYear(),
 ): string {
   const yearSuffix = String(year).slice(-2);
   const regex =

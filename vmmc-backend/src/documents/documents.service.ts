@@ -389,7 +389,12 @@ export class DocumentsService {
         .maybeSingle<ComplianceRecordRow>();
 
       if (record) {
-        await this.eventClassifierService.classify(record, new Date());
+        // The approval is already saved. If this follow-up check fails, the nightly scan runs the same check again.
+        try {
+          await this.eventClassifierService.classify(record, new Date());
+        } catch (error) {
+          this.logger.error(`Approved ${documentId}, but the follow-up check of record ${record.id} failed: ${String(error)}`);
+        }
       }
     }
 

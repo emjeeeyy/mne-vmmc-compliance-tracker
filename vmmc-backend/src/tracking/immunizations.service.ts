@@ -3,6 +3,7 @@ import { assertRecordAccess } from '../common/assert-access';
 import { EmployeeContext } from '../auth/types/role';
 import { SupabaseService } from '../supabase/supabase.service';
 import { CreateImmunizationDto } from './dto/create-immunization.dto';
+import { todayInManila } from '../common/manila-date';
 
 export interface ImmunizationRow {
   id: string;
@@ -115,7 +116,7 @@ export class ImmunizationsService {
       if (!latestByEmployeeVaccine.has(key)) latestByEmployeeVaccine.set(key, row);
     }
 
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayInManila();
     return Array.from(latestByEmployeeVaccine.values()).filter((row) => row.next_due_date && row.next_due_date < today);
   }
 }

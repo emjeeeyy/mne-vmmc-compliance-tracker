@@ -43,6 +43,11 @@ class EnvironmentVariables {
   @IsOptional()
   SEED_DEMO_PASSWORD?: string;
 
+  /** "true" only on the hosted server: run a missed compliance scan when the server starts (MonitoringService). */
+  @IsString()
+  @IsOptional()
+  SCAN_CATCH_UP?: string;
+
   @IsString()
   @IsOptional()
   BREVO_API_KEY?: string;

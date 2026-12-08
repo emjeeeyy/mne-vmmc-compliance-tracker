@@ -19,6 +19,8 @@ import {
 } from './registry-builders';
 import type { ApeRegistryRow, ClearanceCertificate, ImmunizationRegistryRow, PepRegistryRow, PreEmploymentRegistryRow } from './types';
 import { ACTIVE_STATUS } from '../common/employment-status';
+import { manilaDayStart, manilaYear } from '../common/manila-date';
+import { earlierOpenCases } from '../common/open-cases';
 
 const SIGNATURE_BUCKET = 'signatures';
 /** Long enough to open the certificate, review it and print it; the page re-fetches on every open. */
@@ -51,9 +53,9 @@ export class RegistryService {
   async getApe(): Promise<ApeRegistryRow[]> {
     await this.complianceRecordService.ensureCurrentCycleRecords();
     const client = this.supabaseService.getClient();
-    const cycleYear = new Date().getUTCFullYear();
+    const cycleYear = manilaYear();
 
-    const [people, records, approved, closures] = await Promise.all([
+    const [people, records, approved, closures, openFromBefore] = await Promise.all([
       this.activePeople(true),
       client
         .from('compliance_records')
@@ -71,13 +73,14 @@ export class RegistryService {
         .from('events')
         .select('employee_id, detected_at, payload')
         .eq('event_subtype', 'CRITICAL_CASE_CLOSED')
-        .gte('detected_at', `${cycleYear}-01-01T00:00:00.000Z`)
+        .gte('detected_at', manilaDayStart(`${cycleYear}-01-01`))
         .returns<ClinicalClosureRow[]>(),
+      earlierOpenCases(client, cycleYear),
     ]);
     if (records.error) throw records.error;
     if (approved.error) throw approved.error;
     if (closures.error) throw closures.error;
-    return buildApeRows(people, records.data ?? [], approved.data ?? [], undefined, closures.data ?? []);
+    return buildApeRows(people, records.data ?? [], approved.data ?? [], undefined, closures.data ?? [], openFromBefore);
   }
 
   async getPreEmployment(): Promise<PreEmploymentRegistryRow[]> {
@@ -124,7 +127,7 @@ export class RegistryService {
    * certificate that declares someone fit for duty must not be obtainable for anyone else. */
   async getClearanceCertificate(employeeId: string): Promise<ClearanceCertificate> {
     const client = this.supabaseService.getClient();
-    const cycleYear = new Date().getUTCFullYear();
+    const cycleYear = manilaYear();
 
     const { data: employee } = await client
       .from('employees')
@@ -142,7 +145,7 @@ export class RegistryService {
     if (!record || record.status !== 'COMPLIANT' || !record.approved_document_id) {
       throw new ConflictException('A clearance certificate can only be issued once the annual physical exam has been approved.');
     }
-    if (record.clinical_status === 'CRITICAL') {
+    if (record.clinical_status === 'CRITICAL' || (await earlierOpenCases(client, cycleYear, employeeId)).size > 0) {
       throw new ConflictException('A clearance certificate cannot be issued while a clinical alert is open for this person.');
     }
 

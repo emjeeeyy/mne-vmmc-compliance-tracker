@@ -4,6 +4,7 @@ import { EmployeeContext } from '../auth/types/role';
 import { SupabaseService } from '../supabase/supabase.service';
 import { CreatePepLogDto } from './dto/create-pep-log.dto';
 import { UpdatePepLogDto } from './dto/update-pep-log.dto';
+import { todayInManila } from '../common/manila-date';
 
 export interface PepLogRow {
   id: string;
@@ -75,7 +76,7 @@ export class PepLogsService {
 
   /** Overdue = follow-up date has passed and the log hasn't reached a terminal status. */
   async findOverdueFollowUps(): Promise<PepLogRow[]> {
-    const today = new Date().toISOString().slice(0, 10);
+    const today = todayInManila();
     const { data, error } = await this.supabaseService
       .getClient()
       .from('pep_logs')

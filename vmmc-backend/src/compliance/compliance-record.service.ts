@@ -5,6 +5,8 @@ import { EmployeeContext } from '../auth/types/role';
 import { computeCycleDates, timelineStatus } from './sla-evaluator';
 import { DossierResponse, TrackerEntry } from './types';
 import { ACTIVE_STATUS } from '../common/employment-status';
+import { manilaYear, todayInManila } from '../common/manila-date';
+import { earlierOpenCases } from '../common/open-cases';
 
 interface EmployeeRow {
   id: string;
@@ -87,7 +89,7 @@ export class ComplianceRecordService {
   /** Idempotent: creates this cycle's compliance_records row for every active employee under
    * the APE SLA, but never touches status/clinical_status on a row that already exists.
    * `force` skips the once-per-process cache (the nightly scan uses it, to pick up people added since). */
-  async ensureCurrentCycleRecords(cycleYear = new Date().getUTCFullYear(), options: { force?: boolean } = {}) {
+  async ensureCurrentCycleRecords(cycleYear = manilaYear(), options: { force?: boolean } = {}) {
     if (!options.force && this.ensuredCycleYears.has(cycleYear)) return;
     const client = this.supabaseService.getClient();
 
@@ -119,7 +121,7 @@ export class ComplianceRecordService {
    * yet (a new hire added since the last scan, in a server that has been up a while), it is created now, so their upload
    * links to a real record and its approval changes something, instead of silently doing nothing. Administrators and
    * people who are not active are not screened and get none (null). */
-  async getCurrentCycleRecordId(employeeId: string, cycleYear = new Date().getUTCFullYear()): Promise<string | null> {
+  async getCurrentCycleRecordId(employeeId: string, cycleYear = manilaYear()): Promise<string | null> {
     await this.ensureCurrentCycleRecords(cycleYear);
     const existing = await this.findRecordId(employeeId, cycleYear);
     if (existing) return existing;
@@ -173,7 +175,7 @@ export class ComplianceRecordService {
    *
    * Throws if the database fails, so the approval can say so and be retried (the update is the same each time).
    * Returns true when the record was changed. */
-  async refreshCycleDates(employeeId: string, cycleYear = new Date().getUTCFullYear(), today: Date = new Date()): Promise<boolean> {
+  async refreshCycleDates(employeeId: string, cycleYear = manilaYear(), today: Date = new Date()): Promise<boolean> {
     const client = this.supabaseService.getClient();
 
     const { data: employee, error: employeeError } = await client
@@ -197,7 +199,7 @@ export class ComplianceRecordService {
     if (!apeSla) return false;
 
     const dates = computeCycleDates(new Date(employee.birth_date), cycleYear, apeSla.first_reminder_days_before_birthday);
-    const status = timelineStatus(dates, today.toISOString().slice(0, 10));
+    const status = timelineStatus(dates, todayInManila(today));
     if (
       dates.birthdayDate === record.birthday_date &&
       dates.windowOpenDate === record.window_open_date &&
@@ -223,7 +225,7 @@ export class ComplianceRecordService {
 
   async getTracker(currentUser: EmployeeContext, search?: string, department?: string): Promise<TrackerEntry[]> {
     await this.ensureCurrentCycleRecords();
-    const cycleYear = new Date().getUTCFullYear();
+    const cycleYear = manilaYear();
     const client = this.supabaseService.getClient();
 
     let query = client
@@ -256,13 +258,16 @@ export class ComplianceRecordService {
     const { data, error } = await query.returns<EmployeeRow[]>();
     if (error) throw error;
 
-    const documentsById = await this.fetchApprovedDocuments(data ?? []);
-    return (data ?? []).map((row) => this.toTrackerEntry(row, documentsById));
+    const [documentsById, openFromBefore] = await Promise.all([
+      this.fetchApprovedDocuments(data ?? []),
+      earlierOpenCases(client, cycleYear),
+    ]);
+    return (data ?? []).map((row) => this.toTrackerEntry(row, documentsById, openFromBefore));
   }
 
   async getDossier(currentUser: EmployeeContext, employeeId: string): Promise<DossierResponse> {
     await this.ensureCurrentCycleRecords();
-    const cycleYear = new Date().getUTCFullYear();
+    const cycleYear = manilaYear();
     const client = this.supabaseService.getClient();
 
     const { data, error } = await client
@@ -280,8 +285,11 @@ export class ComplianceRecordService {
 
     this.assertDossierAccess(currentUser, data.department_id, data.id);
 
-    const documentsById = await this.fetchApprovedDocuments([data]);
-    const entry = this.toTrackerEntry(data, documentsById);
+    const [documentsById, openFromBefore] = await Promise.all([
+      this.fetchApprovedDocuments([data]),
+      earlierOpenCases(client, cycleYear, employeeId),
+    ]);
+    const entry = this.toTrackerEntry(data, documentsById, openFromBefore);
     const record = data.compliance_records[0];
 
     return {
@@ -319,7 +327,7 @@ export class ComplianceRecordService {
     throw new ForbiddenException('You do not have permission to view this record.');
   }
 
-  private toTrackerEntry(row: EmployeeRow, documentsById: Map<string, ApprovedDocumentRow>): TrackerEntry {
+  private toTrackerEntry(row: EmployeeRow, documentsById: Map<string, ApprovedDocumentRow>, openFromBefore: Map<string, number>): TrackerEntry {
     const dept = firstDept(row.departments);
     const record = row.compliance_records[0];
     const approvedDoc = record.approved_document_id ? documentsById.get(record.approved_document_id) : undefined;
@@ -330,7 +338,8 @@ export class ComplianceRecordService {
       jobTitle: row.job_title,
       department: dept,
       status: record.status,
-      clinicalStatus: record.clinical_status,
+      // A case still open from an earlier year makes the person Critical today (common/open-cases.ts).
+      clinicalStatus: openFromBefore.has(row.id) ? 'CRITICAL' : record.clinical_status,
       dueDate: record.due_date,
       cxrResult: approvedDoc?.cxr_result ?? 'NOT_APPLICABLE',
       genexpertResult: approvedDoc?.genexpert_result ?? 'NOT_APPLICABLE',

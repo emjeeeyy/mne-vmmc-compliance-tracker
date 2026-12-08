@@ -1,4 +1,5 @@
 import { BadRequestException, ConflictException, Injectable, Logger, NotFoundException } from '@nestjs/common';
+import { daysFromTo, manilaYear, todayInManila } from '../common/manila-date';
 import { SlaSettingsService } from '../compliance/sla-settings.service';
 import { NotificationDispatcherService } from '../notifications/notification-dispatcher.service';
 import { SupabaseService } from '../supabase/supabase.service';
@@ -29,9 +30,14 @@ export interface CriticalCaseClosure {
   recordedById: string;
 }
 
-function daysBetween(a: Date, b: Date) {
-  return Math.floor((a.getTime() - b.getTime()) / 86_400_000);
+/** The database client answers with an error instead of throwing. Inside the engine that must stop this record, not read as
+ * "nothing there": the scan counts it, carries on with the others, and the next scan tries again. */
+function assertOk(error: { message: string } | null, doing: string) {
+  if (error) throw new Error(`Could not ${doing}: ${error.message}`);
 }
+
+/** What happened to a notice: recorded (and dispatched) here, already recorded by another run, or not recorded at all. */
+type EmitOutcome = 'sent' | 'duplicate' | 'failed';
 
 /**
  * The only thing in the system that writes to `events` or mutates
@@ -92,7 +98,7 @@ export class EventClassifierService {
       1,
       'Manual reminder sent by TB DOTS: annual clearance overdue.',
     );
-    if (!sent) throw new BadRequestException('The reminder could not be recorded. Please try again.');
+    if (sent !== 'sent') throw new BadRequestException('The reminder could not be recorded. Please try again.');
     return { sentAt: new Date().toISOString() };
   }
 
@@ -100,11 +106,12 @@ export class EventClassifierService {
     const client = this.supabaseService.getClient();
     const emitted: EventSubtype[] = [];
 
-    const { data: existingEvents } = await client
+    const { data: existingEvents, error: eventsError } = await client
       .from('events')
       .select('event_subtype, detected_at, payload')
       .eq('compliance_record_id', record.id)
       .order('detected_at', { ascending: false });
+    assertOk(eventsError, "read the record's earlier notices");
 
     const subtypesSeen = new Set((existingEvents ?? []).map((e) => e.event_subtype));
 
@@ -118,20 +125,22 @@ export class EventClassifierService {
     // or not. Every positive approved document of this cycle gets exactly one alert. This used to stop at "already
     // COMPLIANT" and to alert once per record, so a positive result approved after clearance (a repeat X-ray, a
     // follow-up GeneXpert) raised nothing, and neither did a new positive after an earlier alert had been dealt with.
-    const { data: approvedRows } = await client
+    const { data: approvedRows, error: documentsError } = await client
       .from('documents')
       .select('id, cxr_result, genexpert_result, reviewed_at')
       .eq('compliance_record_id', record.id)
       .eq('review_status', 'APPROVED')
       .order('reviewed_at', { ascending: true })
       .returns<ApprovedDocument[]>();
+    assertOk(documentsError, "read the record's approved documents");
     const approvedDocs = approvedRows ?? [];
 
     const alerts = (existingEvents ?? []).filter((e) => e.event_subtype === 'CLINICAL_ALERT') as ClinicalAlertEvent[];
     const needAlert = documentsNeedingClinicalAlert(approvedDocs, alerts);
     if (needAlert.length > 0) {
-      await client.from('compliance_records').update({ clinical_status: 'CRITICAL' }).eq('id', record.id);
-      const sent = await this.emit(
+      await this.updateRecord(record.id, { clinical_status: 'CRITICAL' });
+      await this.send(
+        emitted,
         record,
         'EXCEPTION',
         'CLINICAL_ALERT',
@@ -139,7 +148,6 @@ export class EventClassifierService {
         'Approved result is positive — restricted pending clinical review.',
         { sourceId: needAlert[needAlert.length - 1].id, sourceIds: needAlert.map((doc) => doc.id) },
       );
-      if (sent) emitted.push('CLINICAL_ALERT');
     }
 
     // Once cleared there is no deadline left to track; only the clinical check above still applies.
@@ -152,13 +160,9 @@ export class EventClassifierService {
       const critical = record.clinical_status === 'CRITICAL' || needAlert.length > 0;
       const clinicalUpdate = critical ? {} : { clinical_status: 'COMPLIANT' };
       // Positive lead time = cleared before the deadline; negative = cleared after (late clearance).
-      const leadTimeDays = daysBetween(new Date(record.due_date), today);
-      await client
-        .from('compliance_records')
-        .update({ status: 'COMPLIANT', cleared_at: today.toISOString(), lead_time_days: leadTimeDays, ...clinicalUpdate })
-        .eq('id', record.id);
-      await this.emit(record, 'INFORMATIONAL', 'CLEARANCE_RECORDED', 0, 'Negative clearance approved and signed.');
-      emitted.push('CLEARANCE_RECORDED');
+      const leadTimeDays = daysFromTo(todayInManila(today), record.due_date);
+      await this.updateRecord(record.id, { status: 'COMPLIANT', cleared_at: today.toISOString(), lead_time_days: leadTimeDays, ...clinicalUpdate });
+      await this.send(emitted, record, 'INFORMATIONAL', 'CLEARANCE_RECORDED', 0, 'Negative clearance approved and signed.');
       return emitted; // resolved — no timeline events needed once cleared
     }
 
@@ -173,49 +177,43 @@ export class EventClassifierService {
     // missed, and the on-time rate must count it. So that breach is still recorded (once). An approval on or before the
     // deadline means it was met, and nothing more is sent. The three-month notice ("still no approved clearance") never
     // applies once something is approved.
+    // Both timelines compare calendar days in Manila: a date begins at Manila midnight, and the deadline day itself still counts.
+    const day = todayInManila(today);
     if (latest) {
-      const due = new Date(record.due_date);
-      const firstApprovedAt = approvedDocs[0]?.reviewed_at ? Date.parse(approvedDocs[0].reviewed_at) : null;
-      const approvedAfterDeadline = firstApprovedAt !== null && firstApprovedAt > due.getTime();
-      if (approvedAfterDeadline && today > due && !subtypesSeen.has('SLA_BREACH')) {
-        await client.from('compliance_records').update({ status: 'OVERDUE' }).eq('id', record.id);
-        await this.emit(record, 'EXCEPTION', 'SLA_BREACH', 2, 'Birth-month deadline passed with no approved clearance.');
-        emitted.push('SLA_BREACH');
+      const firstApprovedAt = approvedDocs[0]?.reviewed_at;
+      const approvedAfterDeadline = Boolean(firstApprovedAt) && todayInManila(new Date(firstApprovedAt as string)) > record.due_date;
+      if (approvedAfterDeadline && day > record.due_date && !subtypesSeen.has('SLA_BREACH')) {
+        await this.updateRecord(record.id, { status: 'OVERDUE' });
+        await this.send(emitted, record, 'EXCEPTION', 'SLA_BREACH', 2, 'Birth-month deadline passed with no approved clearance.');
       }
       return emitted;
     }
 
     // Timeline dimension.
-    const due = new Date(record.due_date);
-    const birthday = new Date(record.birthday_date);
-    const windowOpen = new Date(record.window_open_date);
-
-    if (today > due) {
+    if (day > record.due_date) {
       if (!subtypesSeen.has('SLA_BREACH')) {
-        await client.from('compliance_records').update({ status: 'OVERDUE' }).eq('id', record.id);
-        await this.emit(record, 'EXCEPTION', 'SLA_BREACH', 2, 'Birth-month deadline passed with no approved clearance.');
-        emitted.push('SLA_BREACH');
+        await this.updateRecord(record.id, { status: 'OVERDUE' });
+        await this.send(emitted, record, 'EXCEPTION', 'SLA_BREACH', 2, 'Birth-month deadline passed with no approved clearance.');
       }
 
       // EXCEPTION (not WARNING) — the most severe non-clinical state in the system, and
       // bumping it here also routes it into the escalations queue via the same
       // EXCEPTION handling everything else gets (see NotificationDispatcherService).
-      const daysAfterBirthday = daysBetween(today, new Date(record.birthday_date));
+      const daysAfterBirthday = daysFromTo(record.birthday_date, day);
       if (daysAfterBirthday >= 90 && !subtypesSeen.has('THREE_MONTH_HR_NOTICE')) {
-        await this.emit(
+        await this.send(
+          emitted,
           record,
           'EXCEPTION',
           'THREE_MONTH_HR_NOTICE',
           2,
           'Three months after birthday with no approved clearance — HR follow-up required.',
         );
-        emitted.push('THREE_MONTH_HR_NOTICE');
       }
-    } else if (today >= birthday) {
+    } else if (day >= record.birthday_date) {
       if (!subtypesSeen.has('BIRTHDAY_DUE')) {
-        await client.from('compliance_records').update({ status: 'NON_COMPLIANT' }).eq('id', record.id);
-        await this.emit(record, 'WARNING', 'BIRTHDAY_DUE', 1, 'Birthday reached with no submission yet.');
-        emitted.push('BIRTHDAY_DUE');
+        await this.updateRecord(record.id, { status: 'NON_COMPLIANT' });
+        await this.send(emitted, record, 'WARNING', 'BIRTHDAY_DUE', 1, 'Birthday reached with no submission yet.');
       } else {
         // Whether weekly reminders go out at all, and how many days apart, come from the APE SLA row (they used to be a
         // hard-coded 7). The birthday-day and overdue notices do not depend on this.
@@ -223,29 +221,27 @@ export class EventClassifierService {
         const lastReminder = existingEvents?.find(
           (e) => e.event_subtype === 'BIRTHDAY_DUE' || e.event_subtype === 'WEEKLY_REMINDER',
         );
-        const daysSince = lastReminder ? daysBetween(today, new Date(lastReminder.detected_at)) : Infinity;
+        const daysSince = lastReminder ? daysFromTo(todayInManila(new Date(lastReminder.detected_at)), day) : Infinity;
         if (sla.weeklyReminderEnabled && daysSince >= sla.weeklyReminderIntervalDays) {
-          await this.emit(record, 'WARNING', 'WEEKLY_REMINDER', 1, 'Weekly reminder — still no submission.');
-          emitted.push('WEEKLY_REMINDER');
+          await this.send(emitted, record, 'WARNING', 'WEEKLY_REMINDER', 1, 'Weekly reminder — still no submission.');
         }
       }
 
-      const daysAfterBirthday = daysBetween(today, new Date(record.birthday_date));
+      const daysAfterBirthday = daysFromTo(record.birthday_date, day);
       if (daysAfterBirthday >= 90 && !subtypesSeen.has('THREE_MONTH_HR_NOTICE')) {
-        await this.emit(
+        await this.send(
+          emitted,
           record,
           'EXCEPTION',
           'THREE_MONTH_HR_NOTICE',
           2,
           'Three months after birthday with no approved clearance — HR follow-up required.',
         );
-        emitted.push('THREE_MONTH_HR_NOTICE');
       }
-    } else if (today >= windowOpen) {
+    } else if (day >= record.window_open_date) {
       if (!subtypesSeen.has('FIRST_REMINDER')) {
-        await client.from('compliance_records').update({ status: 'NON_COMPLIANT' }).eq('id', record.id);
-        await this.emit(record, 'WARNING', 'FIRST_REMINDER', 1, 'First reminder — clearance window is now open.');
-        emitted.push('FIRST_REMINDER');
+        await this.updateRecord(record.id, { status: 'NON_COMPLIANT' });
+        await this.send(emitted, record, 'WARNING', 'FIRST_REMINDER', 1, 'First reminder — clearance window is now open.');
       }
     }
 
@@ -278,7 +274,7 @@ export class EventClassifierService {
       Object.assign(patch, {
         status: 'COMPLIANT',
         cleared_at: now.toISOString(),
-        lead_time_days: daysBetween(new Date(record.due_date), submittedAt),
+        lead_time_days: daysFromTo(todayInManila(submittedAt), record.due_date),
       });
     }
     const { data, error } = await this.supabaseService
@@ -296,7 +292,10 @@ export class EventClassifierService {
       'INFORMATIONAL',
       'CRITICAL_CASE_CLOSED',
       0,
-      'Your clinical follow-up is complete. Your annual TB clearance is now recorded as cleared.',
+      // Closing an earlier year's case says nothing about this year's exam, so the notice must not either.
+      record.cycle_year < manilaYear(now)
+        ? `Your clinical follow-up from ${record.cycle_year} is complete.`
+        : 'Your clinical follow-up is complete. Your annual TB clearance is now recorded as cleared.',
       {
         physicianName: closure.physicianName,
         clearanceDate: closure.clearanceDate,
@@ -309,10 +308,10 @@ export class EventClassifierService {
 
   /** PEP logs aren't compliance_records — de-dup is by payload.sourceId instead of compliance_record_id. */
   async classifyPepFollowUp(log: PepLogRow): Promise<boolean> {
-    const already = await this.hasSourceEvent(log.id);
+    const already = await this.hasSourceEvent(log.id, { failOnError: true });
     if (already) return false;
 
-    await this.emitOther(
+    const recorded = await this.emitOther(
       log.employee_id,
       'WARNING',
       'PEP_FOLLOWUP_MISSED',
@@ -320,14 +319,15 @@ export class EventClassifierService {
       `Post-exposure prophylaxis follow-up for "${log.exposure_type}" (exposed ${log.exposure_date}) is overdue.`,
       log.id,
     );
+    if (!recorded) throw new Error('The overdue follow-up notice could not be recorded.');
     return true;
   }
 
   async classifyImmunizationOverdue(dose: ImmunizationRow): Promise<boolean> {
-    const already = await this.hasSourceEvent(dose.id);
+    const already = await this.hasSourceEvent(dose.id, { failOnError: true });
     if (already) return false;
 
-    await this.emitOther(
+    const recorded = await this.emitOther(
       dose.employee_id,
       'WARNING',
       'IMMUNIZATION_OVERDUE',
@@ -335,6 +335,7 @@ export class EventClassifierService {
       `Next ${dose.vaccine_type} dose (after dose ${dose.dose}, administered ${dose.administered_date}) is overdue.`,
       dose.id,
     );
+    if (!recorded) throw new Error('The overdue dose notice could not be recorded.');
     return true;
   }
 
@@ -402,15 +403,40 @@ export class EventClassifierService {
     return true;
   }
 
-  private async hasSourceEvent(sourceId: string): Promise<boolean> {
-    const { data } = await this.supabaseService
+  /** `failOnError` is for the scan: a lookup that fails must not read as "not sent yet" and send the notice again. The
+   * reviewer-action notices keep going as before, because the decision they report is already saved. */
+  private async hasSourceEvent(sourceId: string, options: { failOnError?: boolean } = {}): Promise<boolean> {
+    const { data, error } = await this.supabaseService
       .getClient()
       .from('events')
       .select('id')
       .eq('payload->>sourceId', sourceId)
       .limit(1)
       .maybeSingle();
+    if (options.failOnError) assertOk(error, 'look up the earlier notice');
     return Boolean(data);
+  }
+
+  /** A status change made by the engine. It is saved before its notice is recorded: if the change fails nothing is recorded,
+   * so the next scan does both again (a recorded notice is never repeated, so the other order left the status wrong for good). */
+  private async updateRecord(recordId: string, patch: Record<string, unknown>) {
+    const { error } = await this.supabaseService.getClient().from('compliance_records').update(patch).eq('id', recordId);
+    assertOk(error, "save the record's status");
+  }
+
+  /** Records a notice from classify(): counted only when this run recorded it, and a failure stops the record. */
+  private async send(
+    emitted: EventSubtype[],
+    record: ComplianceRecordRow,
+    eventType: EventType,
+    subtype: EventSubtype,
+    severity: number,
+    message: string,
+    payload?: Record<string, unknown>,
+  ) {
+    const outcome = await this.emit(record, eventType, subtype, severity, message, payload);
+    if (outcome === 'failed') throw new Error(`The ${subtype} notice could not be recorded.`);
+    if (outcome === 'sent') emitted.push(subtype);
   }
 
   private async emitOther(
@@ -420,7 +446,7 @@ export class EventClassifierService {
     severity: number,
     message: string,
     sourceId: string,
-  ) {
+  ): Promise<boolean> {
     const { data, error } = await this.supabaseService
       .getClient()
       .from('events')
@@ -439,10 +465,11 @@ export class EventClassifierService {
 
     if (error) {
       this.logger.error(`Failed to emit ${subtype} for source ${sourceId}: ${error.message}`);
-      return;
+      return false;
     }
 
     await this.notificationDispatcherService.handleEvent(data);
+    return true;
   }
 
   private async emit(
@@ -452,7 +479,7 @@ export class EventClassifierService {
     severity: number,
     message: string,
     payload?: Record<string, unknown>,
-  ) {
+  ): Promise<EmitOutcome> {
     const { data, error } = await this.supabaseService
       .getClient()
       .from('events')
@@ -476,13 +503,13 @@ export class EventClassifierService {
       // de-dup rule working, not a failure: nothing is dispatched a second time, and it is not logged as an error.
       if (error.code === '23505') {
         this.logger.log(`${subtype} for record ${record.id} was already recorded by another run; nothing sent twice.`);
-        return false;
+        return 'duplicate';
       }
       this.logger.error(`Failed to emit ${subtype} for record ${record.id}: ${error.message}`);
-      return false;
+      return 'failed';
     }
 
     await this.notificationDispatcherService.handleEvent(data);
-    return true;
+    return 'sent';
   }
 }

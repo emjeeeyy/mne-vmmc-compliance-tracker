@@ -442,6 +442,21 @@ describe('DocumentsService.review — compliance_records is only ever touched fo
     expect(calls).toEqual(['documents', 'documents']);
     expect(eventClassifierService.classify).not.toHaveBeenCalled();
   });
+
+  it('a failed follow-up check does not turn a saved approval into an error (the nightly scan runs it again)', async () => {
+    const logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { service, eventClassifierService } = buildService([
+      { data: pendingDoc({ compliance_record_id: 'record-9' }), error: null },
+      { data: null, error: null }, // update review_status -> APPROVED
+      { data: null, error: null }, // compliance_records.approved_document_id
+      { data: { id: 'record-9', employee_id: EMPLOYEE.id }, error: null }, // re-select the record
+    ]);
+    (eventClassifierService.classify as jest.Mock).mockRejectedValueOnce(new Error('database blip'));
+
+    await expect(service.review(ADMIN, 'doc-1', { action: 'approve', signatureId: 'sig-1', cxrResult: 'CLEARED' })).resolves.toMatchObject({ message: 'Document approved.' });
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining('database blip'));
+    logged.mockRestore();
+  });
 });
 
 describe('DocumentsService.review - nobody reviews their own document', () => {

@@ -15,6 +15,7 @@ import {
   type ApeRow, type ImmunizationRow, type PepRow, type PreEmploymentRow, type RegistryBucket, type RegistryPerson, type StatusFilter,
 } from '@/lib/registry'
 import { kindForTab, tabForKind, type ImportKind } from '@/lib/import-check'
+import { describeLastScan, describeScanResult, readLastScan, type LastScan } from '@/lib/scan-status'
 import { ImportModal } from './ImportModal'
 import { CertificateModal, CloseCaseModal, PreEmploymentPrintModal, RecordModal, type RecordKind } from './RegistryModals'
 
@@ -393,6 +394,8 @@ function PassportCard({ row, index, onOpen }: { row: ApeRow; index: number; onOp
           </button>
         ) : row.clinicalClearance ? (
           <span style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, fontSize: 13, color: '#00643a', fontWeight: 600, textAlign: 'right' }}>{clinicalClearanceText(row.clinicalClearance)}</span>
+        ) : row.earlierCaseYear ? (
+          <span style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, fontSize: 13, color: '#b42318', fontWeight: 600, textAlign: 'right' }}>Open case from {row.earlierCaseYear}</span>
         ) : (
           <span style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, fontSize: 13, color: '#5f6b7d', fontWeight: 500 }}>Not yet cleared</span>
         )}
@@ -423,6 +426,9 @@ export default function ModulesRegistry() {
   const [modal, setModal] = useState<ModalState | null>(null)
   const [scanning, setScanning] = useState(false)
   const [scanMessage, setScanMessage] = useState<{ text: string; ok: boolean } | null>(null)
+  // undefined: not loaded, or the server cannot say (then the line is left out); null: no scan recorded yet.
+  const [lastScan, setLastScan] = useState<LastScan | null | undefined>(undefined)
+  const [lastScanKey, setLastScanKey] = useState(0)
   const searchId = useId()
 
   const ape = useRegistry<ApeRow>('/registry/ape', true, versions.ape)
@@ -438,22 +444,31 @@ export default function ModulesRegistry() {
     setPage(0)
   }
 
+  useEffect(() => {
+    let cancelled = false
+    api.get<unknown>('/monitoring/last-scan')
+      .then((raw) => { if (!cancelled) setLastScan(readLastScan(raw)) })
+      .catch(() => { if (!cancelled) setLastScan(undefined) })
+    return () => { cancelled = true }
+  }, [lastScanKey])
+
   const runScan = async () => {
     setScanning(true)
     setScanMessage(null)
     try {
-      const result = await api.post<{ recordsProcessed: number; eventsEmitted: Record<string, number> }>('/monitoring/run-scan')
-      const events = Object.values(result.eventsEmitted).reduce((a, b) => a + b, 0)
-      setScanMessage({ text: `Scanned ${result.recordsProcessed} records — ${events} new event${events === 1 ? '' : 's'}.`, ok: true })
+      const result = await api.post<Parameters<typeof describeScanResult>[0]>('/monitoring/run-scan')
+      setScanMessage(describeScanResult(result))
       ;(Object.keys(versions) as TabKey[]).forEach(refresh)
     } catch (err) {
       setScanMessage({ text: apiMessage(err, 'Scan failed. Please try again.'), ok: false })
     } finally {
       setScanning(false)
+      setLastScanKey((k) => k + 1) // a scan that failed is recorded too
     }
   }
 
   const printedBy = getUser()?.fullName ?? ''
+  const lastScanLine = lastScan === undefined ? null : describeLastScan(lastScan)
   const people: RegistryPerson[] = ape.rows
   const filters = TAB_FILTERS[tab]
 
@@ -475,7 +490,16 @@ export default function ModulesRegistry() {
     { key: 'gx', label: 'GeneXpert / Sputum', width: '12%', icon: headIcon(<Microscope size={17} aria-hidden="true" />), render: (r) => <span style={{ color: isDangerFinding(r.genexpertResult) ? '#b42318' : undefined, fontWeight: isDangerFinding(r.genexpertResult) ? 600 : 400 }}>{genexpertText(r.genexpertResult, Boolean(r.lastExamDate))}</span> },
     { key: 'last', label: 'Last APE Date', width: '10%', icon: headIcon(<CalendarDays size={17} aria-hidden="true" />), render: (r) => isoDay(r.lastExamDate) },
     { key: 'next', label: 'Next Due', width: '10%', icon: headIcon(<CalendarClock size={17} aria-hidden="true" />), render: (r) => isoDay(r.nextDueDate) },
-    statusCol<ApeRow>('Overall Clearance', '17%'),
+    {
+      ...statusCol<ApeRow>('Overall Clearance', '17%'),
+      // Says why someone is Critical when this year's exam is not the reason.
+      render: (r) => (
+        <span style={{ display: 'inline-flex', flexDirection: 'column', alignItems: 'center', gap: 4 }}>
+          <StatusPill bucket={r.bucket} />
+          {r.earlierCaseYear ? <span style={{ fontSize: 13, fontWeight: 600, color: '#b42318' }}>Open case from {r.earlierCaseYear}</span> : null}
+        </span>
+      ),
+    },
     {
       key: 'action', label: 'Action', width: '9%', align: 'center', role: 'action',
       render: (r) => {
@@ -573,6 +597,7 @@ export default function ModulesRegistry() {
         </div>
         <h1 style={{ fontSize: 22, fontWeight: 700, color: '#111827', lineHeight: 1.25, margin: '14px 0 0' }}>Occupational Health Screening Modules</h1>
         <p style={{ fontSize: 13, color: '#55667e', lineHeight: 1.5, margin: '4px 0 0' }}>Access and manage staff medical records across all four mandated health tracking modules. Switch tabs below to view detailed logs.</p>
+        {lastScanLine && <p style={{ fontSize: 13, color: lastScanLine.tone === 'warning' ? '#764000' : '#55667e', fontWeight: lastScanLine.tone === 'warning' ? 600 : 400, lineHeight: 1.5, margin: '8px 0 0' }}>{lastScanLine.text}</p>}
         {scanMessage && <p role={scanMessage.ok ? 'status' : 'alert'} style={{ fontSize: 13, fontWeight: 600, color: scanMessage.ok ? '#00643a' : '#b42318', margin: '10px 0 0' }}>{scanMessage.text}</p>}
         <TabStrip active={tab} onChange={changeTab} />
       </motion.div>

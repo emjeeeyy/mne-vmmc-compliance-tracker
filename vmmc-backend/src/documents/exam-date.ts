@@ -1,12 +1,7 @@
 import { BadRequestException } from '@nestjs/common';
+import { todayInManila } from '../common/manila-date';
 
-const MANILA_OFFSET_MS = 8 * 60 * 60 * 1000;
-
-/** Today's date (YYYY-MM-DD) in the Philippines, where the hospital is. The server clock runs on UTC, which is still
- * "yesterday" until 8 a.m. in Manila, so a person entering today's exam in the early morning must not be refused. */
-export function todayInManila(now: Date = new Date()): string {
-  return new Date(now.getTime() + MANILA_OFFSET_MS).toISOString().slice(0, 10);
-}
+export { todayInManila };
 
 /**
  * An exam cannot have been taken on a day that has not happened yet.

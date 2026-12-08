@@ -22,6 +22,7 @@ import { buildOtpEmail } from '../notifications/email-templates/otp.template';
 import { SupabaseService } from '../supabase/supabase.service';
 import { decideLoginOtpIssue, LOGIN_OTP_ISSUE_WINDOW_MS } from './login-otp-limits';
 import { Role } from './types/role';
+import { manilaYear } from '../common/manila-date';
 
 const OTP_TTL_MINUTES = 10;
 const LOGIN_OTP_TTL_MINUTES = 10;
@@ -274,7 +275,7 @@ export class AuthService {
     if (!employee) throw new BadRequestException('No employee matches that email. Please contact HR.');
     if (employee.auth_user_id) throw new BadRequestException('This employee already has an account.');
 
-    const currentYear = new Date().getFullYear();
+    const currentYear = manilaYear();
     const existingEmployeeIds = await this.listEmployeeIdsByType(normalizedType);
     const existingEmployeeId = employee.employee_id?.trim();
 

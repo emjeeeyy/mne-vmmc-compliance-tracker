@@ -992,6 +992,25 @@
         ]
       }
     },
+    "/api/monitoring/last-scan": {
+      "get": {
+        "operationId": "MonitoringController_lastScan",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "monitoring"
+        ]
+      }
+    },
     "/api/monitoring/records/{id}/remind": {
       "post": {
         "operationId": "MonitoringController_sendReminder",

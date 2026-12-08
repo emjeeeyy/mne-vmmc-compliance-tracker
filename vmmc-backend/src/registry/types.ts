@@ -30,6 +30,9 @@ export interface ApeRegistryRow extends RegistryPerson {
   /** Set when the person is cleared only because a physician cleared them after a positive result (their Critical case was
    * closed). The name and day come from the closure on file and are null if it cannot be found. Null for everyone else. */
   clinicalClearance: ClinicalClearance | null;
+  /** Set when the person is Critical only because a case from that earlier year is still open: this year's exam is not the
+   * one that raised it. Null otherwise. */
+  earlierCaseYear: number | null;
 }
 
 export interface ClinicalClearance {

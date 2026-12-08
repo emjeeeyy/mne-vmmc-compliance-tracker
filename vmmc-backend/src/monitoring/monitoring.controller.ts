@@ -1,4 +1,4 @@
-import { Controller, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
+import { Controller, Get, Param, ParseUUIDPipe, Post, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -20,7 +20,14 @@ export class MonitoringController {
   @Post('run-scan')
   @Roles('ADMIN')
   runScan() {
-    return this.monitoringService.runScan();
+    return this.monitoringService.runScan('manual');
+  }
+
+  /** "Last scan" on the Modules Registry: when it last ran, how it was started and anything it could not check. ADMIN only. */
+  @Get('last-scan')
+  @Roles('ADMIN')
+  async lastScan() {
+    return { lastScan: await this.monitoringService.lastScan() };
   }
 
   /** "Send Reminder" on the admin dashboard's follow-up table. ADMIN only; one per record per 24h. */

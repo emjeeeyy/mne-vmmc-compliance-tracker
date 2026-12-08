@@ -82,6 +82,7 @@ export function describe(action: string, entityType: string | null): string {
   if (action === 'PASSWORD_RESET_OTP_FAILED') return 'Failed Password Reset Code Attempt';
   if (action === 'PASSWORD_CHANGE_FAILED') return 'Failed Password Change Attempt';
   if (action === 'CRITICAL_CASE_CLOSED') return 'Closed a Critical Case';
+  if (action === 'COMPLIANCE_SCAN') return 'Compliance Scan Run';
   // Checking an import file saves nothing; "Created ... Entry" would say it did.
   if (entityType === 'imports-check' && action === 'CREATE') return 'Checked a Health Record Import File';
   if (entityType === 'imports-commit' && action === 'CREATE') return 'Imported Health Records from a File';

@@ -5,6 +5,8 @@ import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { SupabaseService } from '../supabase/supabase.service';
 import { AcknowledgmentStats, AdminOverview, ClearanceBucket, DepartmentClearance, FollowUpEntry, MonthlyPoint, ScreeningChecklistItem, ScreeningProgress, StaffOverview } from './types';
 import { ACTIVE_STATUS } from '../common/employment-status';
+import { manilaDayStart, manilaYear, todayInManila } from '../common/manila-date';
+import { earlierOpenCases } from '../common/open-cases';
 
 const MONTH_LABELS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
@@ -18,8 +20,9 @@ interface RecordRow {
   employee_id: string;
 }
 
-function endOfMonth(year: number, monthIndex: number) {
-  return new Date(Date.UTC(year, monthIndex + 1, 0, 23, 59, 59));
+/** The last date of a month (YYYY-MM-DD). */
+function lastDayOfMonth(year: number, monthIndex: number): string {
+  return new Date(Date.UTC(year, monthIndex + 1, 0)).toISOString().slice(0, 10);
 }
 
 export const DUE_SOON_DAYS = 15;
@@ -44,7 +47,7 @@ export interface AdminEmployeeRow {
 export function buildAdminBreakdown(
   records: { id: string; employee_id: string; status: string; due_date: string }[],
   employees: AdminEmployeeRow[],
-  today: string = new Date().toISOString().slice(0, 10),
+  today: string = todayInManila(),
 ): { clearanceCounts: AdminOverview['clearanceCounts']; departmentClearance: DepartmentClearance[]; followUps: Omit<FollowUpEntry, 'lastReminderAt'>[]; followUpTotal: number } {
   const byId = new Map(employees.map((e) => [e.id, e]));
   const departments = new Map<string, DepartmentClearance>();
@@ -155,7 +158,7 @@ export interface DoseRow {
  * vaccine's latest dose is past its next-due date the most overdue one decides the row. Otherwise the newest dose
  * overall labels it. Before, the single newest dose of ANY vaccine was used, so a flu shot last week hid an overdue
  * Hep B booster. A dose with no next-due date is a finished series and never overdue (same rule as the nightly job). */
-export function pickImmunization(rows: DoseRow[], today: string = new Date().toISOString().slice(0, 10)): DoseRow | null {
+export function pickImmunization(rows: DoseRow[], today: string = todayInManila()): DoseRow | null {
   if (rows.length === 0) return null;
   const newestFirst = [...rows].sort(
     (a, b) => (b.administered_date ?? '').localeCompare(a.administered_date ?? '') || (b.dose ?? 0) - (a.dose ?? 0),
@@ -182,7 +185,7 @@ export function buildScreeningProgress(
   own: Pick<RecordRow, 'status' | 'due_date'> | null,
   latestTiter: TiterRow | null,
   latestImmunization: DoseRow | null,
-  today: string = new Date().toISOString().slice(0, 10),
+  today: string = todayInManila(),
   immunizationUpload: TiterRow | null = null,
 ): ScreeningProgress {
   const apeItem: ScreeningChecklistItem = own
@@ -242,14 +245,14 @@ export class DashboardService {
   }
 
   async getTrend(currentUser: EmployeeContext, scope: 'dept' | 'hospital'): Promise<MonthlyPoint[]> {
-    const cycleYear = new Date().getUTCFullYear();
+    const cycleYear = manilaYear();
     const departmentId = scope === 'dept' ? currentUser.departmentId : undefined;
     return this.computeMonthlyTrend(cycleYear, departmentId);
   }
 
   private async getStaffOverview(currentUser: EmployeeContext): Promise<StaffOverview> {
     const client = this.supabaseService.getClient();
-    const cycleYear = new Date().getUTCFullYear();
+    const cycleYear = manilaYear();
 
     // Independent of each other — run in parallel rather than paying round trips in sequence.
     const [
@@ -302,15 +305,14 @@ export class DashboardService {
     // Filtering embedded-relation columns directly is fragile (see ComplianceRecordService) —
     // resolve the department's employee ids first, then filter documents on the plain column.
     const deptEmployeeIds = deptRecords.map((r) => r.employee_id);
-    const todayStart = new Date();
-    todayStart.setUTCHours(0, 0, 0, 0);
+    const todayStart = manilaDayStart(todayInManila());
     const { count: reportsVerifiedToday } = deptEmployeeIds.length
       ? await client
           .from('documents')
           .select('id', { count: 'exact', head: true })
           .in('employee_id', deptEmployeeIds)
           .in('review_status', ['APPROVED', 'REJECTED'])
-          .gte('reviewed_at', todayStart.toISOString())
+          .gte('reviewed_at', todayStart)
       : { count: 0 };
 
     const own = deptRecords.find((r) => r.employee_id === currentUser.id) ?? null;
@@ -358,10 +360,10 @@ export class DashboardService {
   }
 
   private async getAdminOverview(): Promise<AdminOverview> {
-    const cycleYear = new Date().getUTCFullYear();
+    const cycleYear = manilaYear();
     const client = this.supabaseService.getClient();
 
-    const [{ data: employeeRows }, { data: recordRows, error }, { data: previousRows }, acknowledgment] = await Promise.all([
+    const [{ data: employeeRows }, { data: recordRows, error }, { data: previousRows }, acknowledgment, openFromBefore] = await Promise.all([
       client
         .from('employees')
         .select('id, employee_id, full_name, departments!employees_department_id_fkey ( name, code )')
@@ -375,6 +377,7 @@ export class DashboardService {
         .returns<(RecordRow & { id: string })[]>(),
       client.from('compliance_records').select('status, employee_id').eq('cycle_year', cycleYear - 1).returns<{ status: string; employee_id: string }[]>(),
       this.getAcknowledgmentStats(cycleYear),
+      earlierOpenCases(client, cycleYear),
     ]);
     if (error) throw error;
     const sla = await this.slaSettingsService.getApe();
@@ -386,7 +389,11 @@ export class DashboardService {
     const totalPersonnel = employees.length;
     const compliant = records.filter((r) => r.status === 'COMPLIANT').length;
     const rate = records.length > 0 ? Math.round((compliant / records.length) * 100) : 0;
-    const criticalCases = records.filter((r) => r.clinical_status === 'CRITICAL').length;
+    // People, not records: a case still open from an earlier year counts too (common/open-cases.ts).
+    const criticalCases = new Set([
+      ...records.filter((r) => r.clinical_status === 'CRITICAL').map((r) => r.employee_id),
+      ...[...openFromBefore.keys()].filter((id) => activeIds.has(id)),
+    ]).size;
 
     const monthlyBreakdown = this.buildMonthlyTrend(cycleYear, records);
     const trendDelta =
@@ -461,13 +468,13 @@ export class DashboardService {
   /** Cumulative "% of this cycle's records that are COMPLIANT as of month-end", Jan → current month. */
   private buildMonthlyTrend(cycleYear: number, records: RecordRow[]): MonthlyPoint[] {
     const total = records.length;
-    const now = new Date();
-    const lastMonthIndex = now.getUTCFullYear() === cycleYear ? now.getUTCMonth() : 11;
+    const today = todayInManila();
+    const lastMonthIndex = Number(today.slice(0, 4)) === cycleYear ? Number(today.slice(5, 7)) - 1 : 11;
 
     const points: MonthlyPoint[] = [];
     for (let month = 0; month <= lastMonthIndex; month++) {
-      const cutoff = endOfMonth(cycleYear, month);
-      const clearedByThen = records.filter((r) => r.cleared_at && new Date(r.cleared_at) <= cutoff).length;
+      const monthEnd = lastDayOfMonth(cycleYear, month);
+      const clearedByThen = records.filter((r) => r.cleared_at && todayInManila(new Date(r.cleared_at)) <= monthEnd).length;
       points.push({ label: MONTH_LABELS[month], value: total > 0 ? Math.round((clearedByThen / total) * 100) : 0 });
     }
     return points;

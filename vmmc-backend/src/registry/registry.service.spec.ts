@@ -22,10 +22,11 @@ function build(chainResults: { data: unknown; error: unknown }[], signedUrl: { d
   return { service: new RegistryService(supabaseService, complianceRecordService), calls, createSignedUrl, client };
 }
 
-/** Queue order follows getClearanceCertificate top to bottom: employee, record, document, reviewer, signature row. */
+/** Queue order follows getClearanceCertificate top to bottom: employee, record, open cases from earlier years, document, reviewer, signature row. */
 const clearedChain = (overrides: { record?: object; document?: object } = {}) => [
   { data: EMPLOYEE, error: null },
   { data: { status: 'COMPLIANT', clinical_status: 'COMPLIANT', due_date: '2026-09-30', approved_document_id: 'doc-1', ...overrides.record }, error: null },
+  { data: [], error: null }, // no case left open from an earlier year
   { data: { ...DOCUMENT, ...overrides.document }, error: null },
   { data: { full_name: 'Dr. Maria Teresa Ramos', job_title: 'TB DOTS Lead' }, error: null },
   { data: { signature_path: 'admin-1/sig.png' }, error: null },
@@ -49,7 +50,7 @@ describe('RegistryService.getClearanceCertificate — only ever issued to someon
 
   it('falls back to the program name, not an office, when the approving reviewer can no longer be read', async () => {
     const chain: { data: unknown; error: unknown }[] = clearedChain();
-    chain[3] = { data: null, error: null }; // the reviewer's row
+    chain[4] = { data: null, error: null }; // the reviewer's row
     const cert = await build(chain).service.getClearanceCertificate('emp-1');
     expect(cert.signatory).toMatchObject({ fullName: 'TB DOTS', jobTitle: null });
   });
@@ -93,7 +94,7 @@ describe('RegistryService.getClearanceCertificate — only ever issued to someon
   });
 
   it('no signature on the approval at all -> typed signatory only', async () => {
-    const { service, createSignedUrl } = build(clearedChain({ document: { signature_id: null } }).slice(0, 4));
+    const { service, createSignedUrl } = build(clearedChain({ document: { signature_id: null } }).slice(0, 5));
     const cert = await service.getClearanceCertificate('emp-1');
     expect(cert.signatory.signatureUrl).toBeNull();
     expect(createSignedUrl).not.toHaveBeenCalled();
@@ -107,7 +108,7 @@ describe('RegistryService - administrators are not monitored for the exam or pre
   const neqOnPeopleQuery = (client: unknown) => ((client as { from: jest.Mock }).from.mock.results[0].value as { neq: jest.Mock }).neq;
 
   it.each([
-    ['annual exam', (s: RegistryService) => s.getApe(), 4],
+    ['annual exam', (s: RegistryService) => s.getApe(), 5],
     ['pre-employment', (s: RegistryService) => s.getPreEmployment(), 2],
   ])('the %s tab asks for everyone except administrators', async (_name, call, answers) => {
     const { service, client } = build(Array.from({ length: answers }, () => ({ data: [], error: null })));

@@ -33,6 +33,8 @@ export interface ApeRow extends RegistryPerson {
   certificateAvailable: boolean
   /** Optional on purpose: a new frontend can meet an old backend for a while after a deploy, which does not send it. */
   clinicalClearance?: ClinicalClearance | null
+  /** Set when the person is Critical only because a case from that earlier year is still open. Optional for the same reason. */
+  earlierCaseYear?: number | null
 }
 
 export interface PreEmploymentRow extends RegistryPerson {
@@ -157,6 +159,23 @@ export const isoDay = (iso: string | null | undefined) => (iso ? iso.slice(0, 10
 export function clinicalClearanceText(clearance: ClinicalClearance): string {
   const who = clearance.physicianName?.trim() ? `Cleared by ${clearance.physicianName.trim()}` : 'Cleared by a physician'
   return clearance.clearanceDate ? `${who} on ${longDate(clearance.clearanceDate)}` : who
+}
+
+/** The Close case window's three sentences. A case left open from an earlier year closes that year's case only, so the
+ * window must not promise that this year is cleared. */
+export function closeCaseText(name: string, earlierYear: number | null | undefined): { found: string; effect: string; done: string } {
+  if (!earlierYear) {
+    return {
+      found: 'An approved result for this person was positive.',
+      effect: 'They will count as cleared for this year and will be told in the app.',
+      done: `${name} now counts as cleared and has been told in the app. Their clinical alert is resolved.`,
+    }
+  }
+  return {
+    found: `An approved result for this person in ${earlierYear} was positive, and the case is still open.`,
+    effect: `This closes the case from ${earlierYear} and they will be told in the app. It does not change this year’s exam.`,
+    done: `The case from ${earlierYear} for ${name} is closed and they have been told in the app. Their clinical alert is resolved.`,
+  }
 }
 
 /** One person's row of the unit head's Tracker (GET /compliance/tracker): everything the printable staff record may say.

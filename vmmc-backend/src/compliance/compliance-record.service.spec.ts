@@ -38,6 +38,7 @@ describe('ComplianceRecordService.getTracker - administrators are not listed', (
       { data: { id: 'sla-1', first_reminder_days_before_birthday: 14 }, error: null },
       { data: [], error: null }, // no employees, so nothing is created
       { data: [], error: null }, // the tracker rows
+      { data: [], error: null }, // cases left open from earlier years
     ]);
 
     await service.getTracker({ id: 'admin-1', role: 'ADMIN', departmentId: 'd1' } as never);
@@ -135,6 +136,15 @@ describe('ComplianceRecordService.refreshCycleDates - an approved birth-date cha
     const past = build([person('1990-11-10'), oldRecord(), SLA, OK]);
     await past.service.refreshCycleDates('staff-1', 2026, TODAY);
     expect(spyOn(past.client, 3, 'update')).toHaveBeenCalledWith(expect.objectContaining({ due_date: '2026-11-30', status: 'OVERDUE' }));
+  });
+
+  it('judges the new deadline by the date in Manila, not by the UTC date on the server', async () => {
+    const { service, client } = build([person('1990-11-10'), oldRecord(), SLA, OK]);
+
+    // 00:30 on 1 December in Manila is still 30 November in UTC: the 30 November deadline has passed.
+    await service.refreshCycleDates('staff-1', 2026, new Date('2026-11-30T16:30:00Z'));
+
+    expect(spyOn(client, 3, 'update')).toHaveBeenCalledWith(expect.objectContaining({ due_date: '2026-11-30', status: 'OVERDUE' }));
   });
 
   it('leaves a record that is already cleared alone: this year\'s clearance stands', async () => {

@@ -8,6 +8,7 @@ import {
 import { SupabaseService } from '../supabase/supabase.service';
 import { EmployeeContext } from '../auth/types/role';
 import { ACTIVE_STATUS } from '../common/employment-status';
+import { daysFromTo, todayInManila } from '../common/manila-date';
 
 interface EventRow {
   id: string;
@@ -224,12 +225,7 @@ export class EscalationsService {
       .eq('id', event.compliance_record_id)
       .maybeSingle<{ due_date: string }>();
     if (!record) return { dueDate: null, breachDurationDays: null };
-    const lateDays = Math.max(
-      0,
-      Math.floor(
-        (Date.now() - new Date(record.due_date).getTime()) / 86_400_000,
-      ),
-    );
+    const lateDays = Math.max(0, daysFromTo(record.due_date, todayInManila()));
     return {
       dueDate: record.due_date,
       breachDurationDays:

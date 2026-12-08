@@ -551,7 +551,8 @@ describe('EventClassifierService.classify — a clinical alert for every positiv
       { data: null, error: null },
       { data: null, error: { message: 'insert failed' } }, // emit(CLINICAL_ALERT) fails
     ]);
-    expect(await classifier.classify(cleared(), new Date('2026-06-21'))).toEqual([]);
+    // It fails the record (the scan counts it) instead of passing as "nothing to send".
+    await expect(classifier.classify(cleared(), new Date('2026-06-21'))).rejects.toThrow('CLINICAL_ALERT notice could not be recorded');
   });
 
   it('a cleared person with only negative results is left completely alone, however many documents they have', async () => {
@@ -596,7 +597,7 @@ describe('EventClassifierService.classify — two runners at the same moment', (
       reminderQueue({ code: '42501', message: 'permission denied for table events' }),
     );
     const logs = quietLogger(classifier);
-    await classifier.classify(makeRecord(), new Date('2026-06-02'));
+    await expect(classifier.classify(makeRecord(), new Date('2026-06-02'))).rejects.toThrow('notice could not be recorded');
     expect(notificationDispatcherService.handleEvent).not.toHaveBeenCalled();
     expect(logs.error).toHaveBeenCalledTimes(1);
   });
@@ -746,5 +747,143 @@ describe('EventClassifierService.classifyImmunizationApproved: telling the perso
 
     expect(calls).toEqual(['events']); // the look for an earlier notice only
     expect(notificationDispatcherService.handleEvent).not.toHaveBeenCalled();
+  });
+});
+
+/** A moment written in Manila time. */
+const manila = (local: string) => new Date(`${local}+08:00`);
+
+describe('EventClassifierService - every date is a Manila calendar day', () => {
+  // Found while building Phase 2 (8 Dec 2026): the dates were compared with moments in time, so a date "began" at 8 a.m.
+  // Manila. The nightly scan runs at midnight Manila, so the window-open, birthday and three-month notices went out a day
+  // late, "weekly" meant every eight days, and clearing on the deadline day after 8 a.m. counted as late.
+  const ok = { data: null, error: null };
+  const sent = { data: EVENT_ROW, error: null };
+  const none = { data: [], error: null };
+  const seen = (...subtypes: [string, string][]) => ({ data: subtypes.map(([event_subtype, at]) => ({ event_subtype, detected_at: manila(at).toISOString() })), error: null });
+
+  it('sends the first reminder on the day the window opens, at the midnight scan', async () => {
+    const { classifier } = buildClassifier([none, none, ok, sent]);
+    expect(await classifier.classify(makeRecord(), manila('2026-06-01T00:00:00'))).toEqual(['FIRST_REMINDER']);
+  });
+
+  it('sends the birthday notice on the birthday, not the day after', async () => {
+    const { classifier } = buildClassifier([seen(['FIRST_REMINDER', '2026-06-01T00:00:05']), none, ok, sent]);
+    expect(await classifier.classify(makeRecord(), manila('2026-06-15T00:00:00'))).toEqual(['BIRTHDAY_DUE']);
+  });
+
+  it('does not call anyone overdue during the deadline day itself', async () => {
+    const { classifier, notificationDispatcherService } = buildClassifier([seen(['BIRTHDAY_DUE', '2026-06-29T00:00:05']), none]);
+    expect(await classifier.classify(makeRecord(), manila('2026-06-30T10:00:00'))).toEqual([]);
+    expect(notificationDispatcherService.handleEvent).not.toHaveBeenCalled();
+  });
+
+  it('calls it overdue from the midnight after the deadline', async () => {
+    const { classifier } = buildClassifier([seen(['BIRTHDAY_DUE', '2026-06-29T00:00:05']), none, ok, sent]);
+    expect(await classifier.classify(makeRecord(), manila('2026-07-01T00:00:00'))).toEqual(['SLA_BREACH']);
+  });
+
+  it('sends the weekly reminder after seven calendar days, even a few seconds short of 168 hours', async () => {
+    const last = seen(['BIRTHDAY_DUE', '2026-06-15T00:00:07']);
+    const sixth = buildClassifier([last, none]);
+    expect(await sixth.classifier.classify(makeRecord(), manila('2026-06-21T00:00:01'))).toEqual([]);
+    const seventh = buildClassifier([last, none, sent]);
+    expect(await seventh.classifier.classify(makeRecord(), manila('2026-06-22T00:00:01'))).toEqual(['WEEKLY_REMINDER']);
+  });
+
+  it('raises the three-month notice on the ninetieth day after the birthday', async () => {
+    const { classifier } = buildClassifier([seen(['BIRTHDAY_DUE', '2026-06-15T00:00:05'], ['SLA_BREACH', '2026-07-01T00:00:05']), none, sent]);
+    expect(await classifier.classify(makeRecord(), manila('2026-09-13T00:00:00'))).toEqual(['THREE_MONTH_HR_NOTICE']);
+  });
+
+  it('records a clearance on the deadline day as on time (0 days), not one day late', async () => {
+    const { client } = createSupabaseClientMock([none, { data: [APPROVED_NEGATIVE], error: null }, ok, sent]);
+    const classifier = new EventClassifierService(
+      { getClient: () => client } as unknown as SupabaseService,
+      { handleEvent: jest.fn() } as unknown as NotificationDispatcherService,
+      slaSettings(),
+    );
+    await classifier.classify(makeRecord(), manila('2026-06-30T10:00:00'));
+    expect((client.from.mock.results[2].value as { update: jest.Mock }).update.mock.calls[0][0].lead_time_days).toBe(0);
+  });
+
+  it('counts a positive result approved on the deadline day as meeting the deadline', async () => {
+    const positive = { id: 'doc-1', cxr_result: 'INFILTRATE', genexpert_result: 'NOT_DETECTED', reviewed_at: manila('2026-06-30T15:00:00').toISOString() };
+    const alerted = { data: [{ event_subtype: 'CLINICAL_ALERT', detected_at: manila('2026-06-30T15:00:10').toISOString(), payload: { sourceIds: ['doc-1'] } }], error: null };
+    const { classifier, notificationDispatcherService } = buildClassifier([alerted, { data: [positive], error: null }]);
+    expect(await classifier.classify(makeRecord({ clinical_status: 'CRITICAL' }), manila('2026-07-02T00:00:00'))).toEqual([]);
+    expect(notificationDispatcherService.handleEvent).not.toHaveBeenCalled();
+  });
+
+  it('measures a closed critical case from the Manila day the result was approved', async () => {
+    const { client } = createSupabaseClientMock([{ data: [{ id: 'record-1' }], error: null }, sent]);
+    const classifier = new EventClassifierService(
+      { getClient: () => client } as unknown as SupabaseService,
+      { handleEvent: jest.fn() } as unknown as NotificationDispatcherService,
+      slaSettings(),
+    );
+    await classifier.closeCriticalCase(
+      makeRecord({ clinical_status: 'CRITICAL' }),
+      { physicianName: 'Dr. A', clearanceDate: '2026-07-10', note: null, recordedById: 'admin-1' },
+      manila('2026-06-30T15:00:00').toISOString(),
+      manila('2026-07-10T09:00:00'),
+    );
+    expect((client.from.mock.results[0].value as { update: jest.Mock }).update.mock.calls[0][0].lead_time_days).toBe(0);
+  });
+});
+
+describe('EventClassifierService - a database failure is reported, never mistaken for "nothing there"', () => {
+  // The database client answers with an error instead of throwing, and the engine ignored it: an unreadable list of
+  // approved documents looked like "no submission", and a status that failed to save was never tried again once its
+  // notice had been recorded. The nightly scan needs the failure to count it and carry on.
+  const ok = { data: null, error: null };
+  const none = { data: [], error: null };
+  const sent = { data: EVENT_ROW, error: null };
+  const broken = (message: string, code?: string) => ({ data: null, error: { message, code } });
+  const birthday = () => manila('2026-06-15T00:00:00');
+  afterEach(() => jest.restoreAllMocks());
+
+  it.each([
+    ['the record\'s past notices cannot be read', [broken('events unreadable')], 'events unreadable'],
+    ['the approved documents cannot be read', [none, broken('documents unreadable')], 'documents unreadable'],
+    ['the status cannot be saved', [none, none, broken('status refused')], 'status refused'],
+    ['the notice cannot be recorded', [none, none, ok, broken('insert refused')], 'notice could not be recorded'],
+  ])('fails, and sends nothing, when %s', async (_name, queue, message) => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { classifier, notificationDispatcherService } = buildClassifier(queue);
+    await expect(classifier.classify(makeRecord(), birthday())).rejects.toThrow(message);
+    expect(notificationDispatcherService.handleEvent).not.toHaveBeenCalled();
+  });
+
+  it('does not record "cleared" when the clearance itself cannot be saved, so the next scan tries again', async () => {
+    const { classifier, calls } = buildClassifier([none, { data: [APPROVED_NEGATIVE], error: null }, broken('clearance refused')]);
+    await expect(classifier.classify(makeRecord(), birthday())).rejects.toThrow('clearance refused');
+    expect(calls).toEqual(['events', 'documents', 'compliance_records']);
+  });
+
+  it('treats a notice another run already recorded as normal: no failure, and not counted again', async () => {
+    const { classifier } = buildClassifier([none, none, ok, broken('duplicate', '23505')]);
+    expect(await classifier.classify(makeRecord(), birthday())).toEqual([]);
+  });
+
+  const pepLog = { id: 'pep-1', employee_id: 'employee-1', exposure_date: '2026-05-01', exposure_type: 'Needlestick', prophylaxis_status: 'ONGOING', follow_up_date: '2026-05-15', notes: null };
+  const dose = { id: 'dose-1', employee_id: 'employee-1', vaccine_type: 'Hepatitis B', dose: 1, administered_date: '2026-01-01', next_due_date: '2026-02-01', quarter: null };
+
+  it.each([
+    ['exposure follow-up', (c: EventClassifierService) => c.classifyPepFollowUp(pepLog)],
+    ['vaccine dose', (c: EventClassifierService) => c.classifyImmunizationOverdue(dose)],
+  ])('does not send an overdue %s notice again just because the earlier one cannot be looked up', async (_name, run) => {
+    const { classifier, calls } = buildClassifier([broken('lookup failed'), sent]);
+    await expect(run(classifier)).rejects.toThrow('lookup failed');
+    expect(calls).toEqual(['events']);
+  });
+
+  it.each([
+    ['exposure follow-up', (c: EventClassifierService) => c.classifyPepFollowUp(pepLog)],
+    ['vaccine dose', (c: EventClassifierService) => c.classifyImmunizationOverdue(dose)],
+  ])('fails when the overdue %s notice cannot be recorded', async (_name, run) => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    const { classifier } = buildClassifier([{ data: null, error: null }, broken('insert refused')]);
+    await expect(run(classifier)).rejects.toThrow();
   });
 });

@@ -11,6 +11,7 @@ import type {
   RegistryBucket,
   RegistryPerson,
 } from './types';
+import { todayInManila } from '../common/manila-date';
 
 /** An active employee as selected from `employees` with its department embedded. */
 export interface PersonRow {
@@ -71,7 +72,7 @@ export interface ImmunizationRow {
 const BUCKET_RANK: Record<RegistryBucket, number> = { OVERDUE: 0, DUE_SOON: 1, NO_RECORD: 2, UP_TO_DATE: 3 };
 const PEP_TERMINAL = ['COMPLETED', 'DECLINED'];
 
-const today = () => new Date().toISOString().slice(0, 10);
+const today = () => todayInManila();
 
 function toPerson(row: PersonRow): RegistryPerson {
   const department = (Array.isArray(row.departments) ? row.departments[0] : row.departments) ?? { name: 'Unassigned', code: '—' };
@@ -118,6 +119,7 @@ export function buildApeRows(
   approved: ApprovedApeRow[],
   todayIso = today(),
   closures: ClinicalClosureRow[] = [],
+  openFromBefore: Map<string, number> = new Map(),
 ): ApeRegistryRow[] {
   const recordByEmployee = new Map(records.map((r) => [r.employee_id, r]));
   // Newest exam first, so the first doc seen per employee is their latest.
@@ -135,8 +137,11 @@ export function buildApeRows(
 
   const rows: ApeRegistryRow[] = [];
   for (const person of people) {
-    const record = recordByEmployee.get(person.id);
-    if (!record) continue;
+    const stored = recordByEmployee.get(person.id);
+    if (!stored) continue;
+    // A case still open from an earlier year makes the person Critical today (common/open-cases.ts).
+    const openYear = openFromBefore.get(person.id);
+    const record: CycleRecordRow = openYear ? { ...stored, clinical_status: 'CRITICAL' } : stored;
     const latest = latestByEmployee.get(person.id);
     const approvedDoc = record.approved_document_id ? approvedById.get(record.approved_document_id) : undefined;
     const cleared = record.status === 'COMPLIANT' && record.clinical_status !== 'CRITICAL' && record.approved_document_id !== null;
@@ -160,6 +165,7 @@ export function buildApeRows(
             clearanceDate: typeof closure?.payload?.clearanceDate === 'string' ? closure.payload.clearanceDate : null,
           }
         : null,
+      earlierCaseYear: stored.clinical_status !== 'CRITICAL' ? (openYear ?? null) : null,
     });
   }
   return sortRegistryRows(rows);

@@ -182,8 +182,42 @@ describe('ClinicalCaseService.close: the physician has cleared the person', () =
       clinical_status: 'COMPLIANT',
       status: 'COMPLIANT',
       cleared_at: NOW.toISOString(),
-      // Due 30 June, first approved 10 June at 08:00: 19 whole days before the deadline, as the normal route measures it.
-      lead_time_days: 19,
+      // Due 30 June, first approved 10 June: 20 calendar days before the deadline, as the normal route measures it. (It
+      // read 19 while the two were compared as moments in time, which dropped a day for any approval after 8 a.m. Manila.)
+      lead_time_days: 20,
+    });
+  });
+
+  it('decides which notice is for this year by the year in Manila, not the year on the server', async () => {
+    const { db, service } = build();
+    db.seed('compliance_records', {
+      id: 'rec-ana-2027',
+      employee_id: 'emp-ana',
+      sla_definition_id: 'sla-ape',
+      cycle_year: 2027,
+      birthday_date: '2027-06-20',
+      window_open_date: '2027-06-06',
+      due_date: '2027-06-30',
+      status: 'NON_COMPLIANT',
+      clinical_status: 'CRITICAL',
+    });
+
+    // 00:30 on 1 January in Manila is still 31 December in UTC.
+    await service.close(
+      admin,
+      'emp-ana',
+      dto({ clearanceDate: '2027-01-01' }),
+      new Date('2026-12-31T16:30:00.000Z'),
+    );
+
+    expect(
+      Object.fromEntries(
+        closures(db).map((e) => [e.compliance_record_id, e.message]),
+      ),
+    ).toEqual({
+      'rec-ana-2027':
+        'Your clinical follow-up is complete. Your annual TB clearance is now recorded as cleared.',
+      'rec-ana': 'Your clinical follow-up from 2026 is complete.',
     });
   });
 
@@ -540,33 +574,28 @@ describe('ClinicalCaseService.close: refusals change nothing', () => {
     ).rejects.toMatchObject({ status: 404 });
   });
 
-  it("works on this year's record only: last year's open case is left alone, and a person with only last year's record has nothing to close", async () => {
-    const { db, service } = build();
-    for (const id of ['emp-ana', 'emp-head']) {
-      db.seed('compliance_records', {
-        id: `rec-${id}-2025`,
-        employee_id: id,
-        sla_definition_id: 'sla-ape',
-        cycle_year: 2025,
-        birthday_date: '2025-06-20',
-        window_open_date: '2025-06-06',
-        due_date: '2025-06-30',
-        status: 'OVERDUE',
-        clinical_status: 'CRITICAL',
-      });
-    }
+  it('refuses when the exams cannot be read, rather than skipping the date rule', async () => {
+    const { db, service, handleEvent, log } = build();
+    const from = db.client.from.bind(db.client);
+    jest.spyOn(db.client, 'from').mockImplementation((table: string) => {
+      const query = from(table);
+      if (table === 'documents') {
+        jest
+          .spyOn(query, 'then')
+          .mockImplementation(((resolve: (value: unknown) => unknown) =>
+            Promise.resolve({
+              data: null,
+              error: { message: 'db down' },
+            }).then(resolve)) as never);
+      }
+      return query;
+    });
 
     await expect(
-      service.close(admin, 'emp-head', dto(), NOW),
-    ).rejects.toMatchObject({ status: 404 });
-    await service.close(admin, 'emp-ana', dto(), NOW);
+      service.close(admin, 'emp-ana', dto(), NOW),
+    ).rejects.toMatchObject({ message: 'db down' });
 
-    const byId = Object.fromEntries(
-      db.all('compliance_records').map((r) => [r.id as string, r]),
-    );
-    expect(byId['rec-ana'].clinical_status).toBe('COMPLIANT');
-    expect(byId['rec-emp-ana-2025'].clinical_status).toBe('CRITICAL');
-    expect(byId['rec-emp-head-2025'].clinical_status).toBe('CRITICAL');
+    untouched(db, handleEvent, log);
   });
 
   it('409s when another administrator closed the case between the check and the update, and then does nothing more', async () => {

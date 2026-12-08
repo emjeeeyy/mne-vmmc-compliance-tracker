@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clampPage, clinicalClearanceText, cxrText, exposureDay, filterRows, genexpertText, longDate, matchesSearch, monthYear, registryTitle, staffRecordFacts, type RegistryBucket, type RegistryPerson, type StaffRecordSheet } from './registry'
+import { clampPage, clinicalClearanceText, closeCaseText, cxrText, exposureDay, filterRows, genexpertText, longDate, matchesSearch, monthYear, registryTitle, staffRecordFacts, type RegistryBucket, type RegistryPerson, type StaffRecordSheet } from './registry'
 
 const person = (over: Partial<RegistryPerson> & { bucket?: RegistryBucket } = {}) => ({
   id: 'e1',
@@ -144,6 +144,26 @@ describe('clinicalClearanceText', () => {
     expect(clinicalClearanceText({ physicianName: null, clearanceDate: null })).toBe('Cleared by a physician')
     expect(clinicalClearanceText({ physicianName: '  ', clearanceDate: '2026-06-19' })).toBe('Cleared by a physician on June 19, 2026')
     expect(clinicalClearanceText({ physicianName: 'Dr. Cruz', clearanceDate: null })).toBe('Cleared by Dr. Cruz')
+  })
+})
+
+describe('closeCaseText: what closing a Critical case will do', () => {
+  it("this year's case clears the person for the year", () => {
+    for (const none of [null, undefined]) {
+      expect(closeCaseText('Ana Reyes', none)).toEqual({
+        found: 'An approved result for this person was positive.',
+        effect: 'They will count as cleared for this year and will be told in the app.',
+        done: 'Ana Reyes now counts as cleared and has been told in the app. Their clinical alert is resolved.',
+      })
+    }
+  })
+
+  it("an earlier year's case never claims to clear this year", () => {
+    expect(closeCaseText('Ana Reyes', 2026)).toEqual({
+      found: 'An approved result for this person in 2026 was positive, and the case is still open.',
+      effect: 'This closes the case from 2026 and they will be told in the app. It does not change this year’s exam.',
+      done: 'The case from 2026 for Ana Reyes is closed and they have been told in the app. Their clinical alert is resolved.',
+    })
   })
 })
 

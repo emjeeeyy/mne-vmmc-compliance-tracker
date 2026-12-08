@@ -17,6 +17,7 @@ import {
   longDate,
   matchesSearch,
   PEP_STATUS_LABEL,
+  closeCaseText,
   staffRecordFacts,
   type ApeRow,
   type ClearanceCertificate,
@@ -323,7 +324,7 @@ interface PreEmploymentApi { screening_result: string | null; fit_for_duty: bool
 export const fieldLabel: CSSProperties = { display: 'block', fontSize: 13, fontWeight: 500, color: '#454545', marginBottom: 6 }
 export const inputStyle: CSSProperties = { width: '100%', border: '1px solid #cfd6df', borderRadius: 10, background: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 13, color: '#1f2937', boxSizing: 'border-box', minHeight: 44, padding: '0 14px' }
 export const focusRing = 'outline-none placeholder:text-[#767676] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#006042]'
-const today = () => new Date().toISOString().slice(0, 10)
+const today = () => todayInManila()
 
 export function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {
   return <div><label htmlFor={htmlFor} style={fieldLabel}>{label}</label>{children}</div>
@@ -650,6 +651,7 @@ export function CloseCaseModal({ row, onClose, onClosed }: { row: ApeRow; onClos
   const [error, setError] = useState('')
   const [done, setDone] = useState(false)
   const todayIso = todayInManila()
+  const text = closeCaseText(row.fullName, row.earlierCaseYear)
 
   const submit = async (e: FormEvent) => {
     e.preventDefault()
@@ -684,7 +686,7 @@ export function CloseCaseModal({ row, onClose, onClosed }: { row: ApeRow; onClos
         <div>
           <p role="status" style={{ display: 'flex', alignItems: 'flex-start', gap: 8, fontSize: 14, color: '#00643a', fontWeight: 600, lineHeight: 1.5, margin: '18px 0 0' }}>
             <Check size={18} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
-            <span>{row.fullName} now counts as cleared and has been told in the app. Their clinical alert is resolved.</span>
+            <span>{text.done}</span>
           </p>
           <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 22 }}>
             <button type="button" onClick={onClose} style={primaryButton}>Done</button>
@@ -693,10 +695,10 @@ export function CloseCaseModal({ row, onClose, onClosed }: { row: ApeRow; onClos
       ) : (
         <form onSubmit={submit} noValidate aria-describedby={error ? errorId : undefined}>
           <p style={{ fontSize: 13, color: '#374151', lineHeight: 1.55, margin: '16px 0 0' }}>
-            An approved result for this person was positive. Close the case only once a physician has cleared them, and record who did and when. You are not deciding anything clinical: this keeps the physician&rsquo;s clearance on record, with your name beside it.
+            {text.found} Close the case only once a physician has cleared them, and record who did and when. You are not deciding anything clinical: this keeps the physician&rsquo;s clearance on record, with your name beside it.
           </p>
           <ul style={{ margin: '10px 0 0', paddingLeft: 20, listStyle: 'disc', fontSize: 13, color: '#55667e', lineHeight: 1.55 }}>
-            <li>They will count as cleared for this year and will be told in the app.</li>
+            <li>{text.effect}</li>
             <li>Their open clinical alert will be marked resolved.</li>
             <li>No clearance certificate is issued for a positive result.</li>
           </ul>

@@ -1,3 +1,6 @@
+import { Logger } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { AuditService } from '../audit/audit.service';
 import { ComplianceRecordService } from '../compliance/compliance-record.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { ChainResult, createSupabaseClientMock } from '../test-utils/supabase-chain-mock';
@@ -12,7 +15,7 @@ const RECORD = { id: 'record-1', employee_id: 'staff-1', cycle_year: 2026, birth
 const admin = (id: string) => ({ id, role: 'ADMIN', employment_status: 'ACTIVE' });
 const inactive = (id: string, role = 'STAFF') => ({ id, role, employment_status: 'INACTIVE' });
 
-function build(chain: ChainResult[], overdue: { pep?: unknown[]; doses?: unknown[] } = {}) {
+function build(chain: ChainResult[], overdue: { pep?: unknown[]; doses?: unknown[] } = {}, env: Record<string, string> = {}) {
   const { client, calls } = createSupabaseClientMock(chain);
   const supabaseService = { getClient: jest.fn(() => client) } as unknown as SupabaseService;
   const ensureCurrentCycleRecords = jest.fn().mockResolvedValue(undefined);
@@ -21,10 +24,15 @@ function build(chain: ChainResult[], overdue: { pep?: unknown[]; doses?: unknown
   const classifyPepFollowUp = jest.fn().mockResolvedValue(true);
   const classifyImmunizationOverdue = jest.fn().mockResolvedValue(true);
   const eventClassifier = { classify, classifyPepFollowUp, classifyImmunizationOverdue } as unknown as EventClassifierService;
-  const pepLogs = { findOverdueFollowUps: jest.fn().mockResolvedValue(overdue.pep ?? []) } as unknown as PepLogsService;
-  const immunizations = { findOverdueDoses: jest.fn().mockResolvedValue(overdue.doses ?? []) } as unknown as ImmunizationsService;
-  const service = new MonitoringService(supabaseService, complianceRecordService, eventClassifier, pepLogs, immunizations);
-  return { service, client, calls, classify, classifyPepFollowUp, classifyImmunizationOverdue, ensureCurrentCycleRecords };
+  const findOverdueFollowUps = jest.fn().mockResolvedValue(overdue.pep ?? []);
+  const findOverdueDoses = jest.fn().mockResolvedValue(overdue.doses ?? []);
+  const pepLogs = { findOverdueFollowUps } as unknown as PepLogsService;
+  const immunizations = { findOverdueDoses } as unknown as ImmunizationsService;
+  const log = jest.fn().mockResolvedValue(undefined);
+  const audit = { log } as unknown as AuditService;
+  const config = { get: jest.fn((key: string) => env[key]) } as unknown as ConfigService;
+  const service = new MonitoringService(supabaseService, complianceRecordService, eventClassifier, pepLogs, immunizations, audit, config);
+  return { service, client, calls, classify, classifyPepFollowUp, classifyImmunizationOverdue, ensureCurrentCycleRecords, findOverdueFollowUps, log };
 }
 
 /** The `.not` spy of the compliance_records query (the second `.from()` call). */
@@ -147,5 +155,188 @@ describe('MonitoringService.runScan - new hires', () => {
     await service.runScan();
 
     expect(ensureCurrentCycleRecords).toHaveBeenCalledWith(undefined, { force: true });
+  });
+});
+
+/** The two reads every scan starts with: who is left out, and the records to check. */
+const scanReads = (records: unknown[] = [RECORD]): ChainResult[] => [{ data: [], error: null }, { data: records, error: null }];
+const records = (...ids: string[]) => ids.map((id) => ({ ...RECORD, id }));
+const stored = (log: jest.Mock) => log.mock.calls[0][0].after;
+
+describe('MonitoringService.runScan - one failure never stops the rest', () => {
+  // The loop had no error handling: one record that threw ended it, and everyone after that person was skipped that night.
+  let logged: jest.SpyInstance;
+  beforeEach(() => (logged = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined)));
+  afterEach(() => jest.restoreAllMocks());
+
+  it('checks everyone after a record that fails, and counts the failure', async () => {
+    const { service, classify } = build(scanReads(records('r1', 'r2', 'r3')));
+    classify.mockImplementation(async (record: { id: string }) => {
+      if (record.id === 'r2') throw new Error('database blip');
+      return ['BIRTHDAY_DUE'];
+    });
+
+    const summary = await service.runScan();
+
+    expect(classify).toHaveBeenCalledTimes(3);
+    expect(summary).toEqual({ recordsProcessed: 2, failed: 1, skipped: [], eventsEmitted: { BIRTHDAY_DUE: 2 } });
+    expect(logged).toHaveBeenCalledWith(expect.stringContaining('r2'));
+  });
+
+  it('does the same for exposure follow-ups and vaccine doses', async () => {
+    const { service, classifyPepFollowUp, classifyImmunizationOverdue } = build(scanReads([]), {
+      pep: [{ id: 'p1', employee_id: 's' }, { id: 'p2', employee_id: 's' }],
+      doses: [{ id: 'd1', employee_id: 's' }, { id: 'd2', employee_id: 's' }],
+    });
+    classifyPepFollowUp.mockRejectedValueOnce(new Error('blip'));
+    classifyImmunizationOverdue.mockRejectedValueOnce(new Error('blip'));
+
+    const summary = await service.runScan();
+
+    expect(classifyPepFollowUp).toHaveBeenCalledTimes(2);
+    expect(classifyImmunizationOverdue).toHaveBeenCalledTimes(2);
+    expect(summary.failed).toBe(2);
+    expect(summary.eventsEmitted).toEqual({ PEP_FOLLOWUP_MISSED: 1, IMMUNIZATION_OVERDUE: 1 });
+  });
+
+  it('still checks the vaccine doses when the exposure list cannot be read, and says which part was missed', async () => {
+    const { service, findOverdueFollowUps, classifyImmunizationOverdue } = build(scanReads(), { doses: [{ id: 'd1', employee_id: 's' }] });
+    findOverdueFollowUps.mockRejectedValueOnce(new Error('pep_logs unreadable'));
+
+    const summary = await service.runScan();
+
+    expect(classifyImmunizationOverdue).toHaveBeenCalledTimes(1);
+    expect(summary.skipped).toEqual(['exposure follow-ups']);
+  });
+});
+
+describe('MonitoringService.runScan - each run is written down', () => {
+  beforeEach(() => jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined));
+  afterEach(() => jest.restoreAllMocks());
+
+  it('records how it was started and what happened, in the audit log, with no person\'s details', async () => {
+    const { service, classify, log } = build(scanReads());
+    classify.mockResolvedValue(['FIRST_REMINDER']);
+
+    await service.runScan();
+
+    expect(log).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledWith({
+      actorId: null,
+      action: 'COMPLIANCE_SCAN',
+      entityType: 'monitoring',
+      after: { trigger: 'manual', completed: true, recordsProcessed: 1, failed: 0, skipped: [], newEvents: 1 },
+    });
+  });
+
+  it('marks the midnight run as nightly', async () => {
+    const { service, log } = build(scanReads());
+    await service.scheduledScan();
+    expect(stored(log)).toMatchObject({ trigger: 'nightly', completed: true });
+  });
+
+  it('records a scan that could not even start as not finished, and still reports the error', async () => {
+    const { service, log } = build([{ data: null, error: { message: 'db down' } }]);
+    await expect(service.runScan()).rejects.toMatchObject({ message: 'db down' });
+    expect(stored(log)).toMatchObject({ completed: false, recordsProcessed: 0 });
+  });
+
+  it('the midnight run never crashes the server when the scan cannot start', async () => {
+    const { service } = build([{ data: null, error: { message: 'db down' } }]);
+    await expect(service.scheduledScan()).resolves.toBeUndefined();
+  });
+
+  it('runs one scan at a time: asking again while it runs gets the same run', async () => {
+    const { service, classify, log } = build([...scanReads(), ...scanReads()]);
+
+    const [first, second] = await Promise.all([service.runScan('nightly'), service.runScan('manual')]);
+
+    expect(second).toBe(first);
+    expect(classify).toHaveBeenCalledTimes(1);
+    expect(log).toHaveBeenCalledTimes(1);
+    await service.runScan(); // once it has finished, the next request scans again
+    expect(classify).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('MonitoringService.lastScan', () => {
+  it('is empty before any scan has been recorded', async () => {
+    const { service } = build([{ data: null, error: null }]);
+    expect(await service.lastScan()).toBeNull();
+  });
+
+  it('gives the latest run with the time it was recorded', async () => {
+    const after = { trigger: 'nightly', completed: true, recordsProcessed: 23, failed: 1, skipped: [], newEvents: 4 };
+    const { service, calls } = build([{ data: { timestamp: '2026-12-07T16:00:09Z', after }, error: null }]);
+    expect(await service.lastScan()).toEqual({ finishedAt: '2026-12-07T16:00:09Z', trigger: 'nightly', completed: true, recordsProcessed: 23, failed: 1, skipped: [] });
+    expect(calls).toEqual(['audit_logs']);
+  });
+
+  it('says so when the log cannot be read, rather than showing "never"', async () => {
+    const { service } = build([{ data: null, error: { message: 'unreadable' } }]);
+    await expect(service.lastScan()).rejects.toMatchObject({ message: 'unreadable' });
+  });
+});
+
+describe('MonitoringService - catching up after a restart', () => {
+  const finishedAt = (timestamp: string): ChainResult => ({ data: { timestamp, after: { trigger: 'nightly', completed: true, recordsProcessed: 1, failed: 0, skipped: [] } }, error: null });
+  const NOW = new Date('2026-12-08T10:00:00+08:00');
+  beforeEach(() => {
+    jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+  });
+  afterEach(() => jest.restoreAllMocks());
+
+  it('is off unless switched on, so starting a developer copy on the same database sends nothing', () => {
+    for (const env of [{}, { SCAN_CATCH_UP: 'false' }]) {
+      const { service, calls } = build([], {}, env as Record<string, string>);
+      service.onApplicationBootstrap();
+      expect(calls).toEqual([]);
+    }
+  });
+
+  it('when switched on, looks for a finished scan at start-up', () => {
+    const { service, calls } = build([finishedAt(new Date().toISOString())], {}, { SCAN_CATCH_UP: 'true' });
+    service.onApplicationBootstrap();
+    expect(calls).toEqual(['audit_logs']);
+  });
+
+  it.each([
+    ['nothing has ever been recorded', { data: null, error: null }],
+    ['the last finished scan was yesterday in Manila (11:59 p.m.)', finishedAt('2026-12-07T15:59:00Z')],
+  ])('runs one when %s', async (_name, last) => {
+    const { service, log } = build([last, ...scanReads()]);
+    await service.catchUpIfMissed(NOW);
+    expect(stored(log)).toMatchObject({ trigger: 'catch-up', completed: true });
+  });
+
+  it('does nothing when a scan already finished today in Manila, even at 00:00 (still the 7th in UTC)', async () => {
+    const { service, log, classify } = build([finishedAt('2026-12-07T16:00:09Z')]);
+    await service.catchUpIfMissed(NOW);
+    expect(classify).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('looks only at scans that finished, so a failed one is tried again', async () => {
+    const { service, client } = build([finishedAt('2026-12-08T00:00:00Z')]);
+    await service.catchUpIfMissed(NOW);
+    expect(((client.from as jest.Mock).mock.results[0].value as { eq: jest.Mock }).eq).toHaveBeenCalledWith('after->>completed', 'true');
+  });
+
+  it('does not scan blind when the log cannot be read', async () => {
+    const { service, classify } = build([{ data: null, error: { message: 'unreadable' } }]);
+    await expect(service.catchUpIfMissed(NOW)).resolves.toBeUndefined();
+    expect(classify).not.toHaveBeenCalled();
+  });
+});
+
+describe('MonitoringService.runScan - the new year starts at Manila midnight', () => {
+  afterEach(() => jest.useRealTimers());
+
+  it('scans the new year\'s records in the midnight run of 1 January (16:00 on 31 December in UTC)', async () => {
+    jest.useFakeTimers({ now: new Date('2026-12-31T16:00:00Z') });
+    const { service, client } = build(scanReads([]));
+    await service.runScan('nightly');
+    expect(((client.from as jest.Mock).mock.results[1].value as { eq: jest.Mock }).eq).toHaveBeenCalledWith('cycle_year', 2027);
   });
 });

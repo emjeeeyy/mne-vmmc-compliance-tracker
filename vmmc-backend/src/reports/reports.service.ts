@@ -5,10 +5,7 @@ import { SupabaseService } from '../supabase/supabase.service';
 import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { BiologicalMatrixRow, ClearanceSummaryRow, DelinquencyRow, PiiIndexRow } from './types';
 import { ACTIVE_STATUS } from '../common/employment-status';
-
-function daysBetween(a: Date, b: Date) {
-  return Math.floor((a.getTime() - b.getTime()) / 86_400_000);
-}
+import { daysFromTo, manilaYear, todayInManila } from '../common/manila-date';
 
 @Injectable()
 export class ReportsService {
@@ -17,7 +14,7 @@ export class ReportsService {
   async getDelinquencyLog(currentUser: EmployeeContext, department?: string): Promise<DelinquencyRow[]> {
     const departmentId = await this.resolveScopedDepartmentId(currentUser, department);
     const client = this.supabaseService.getClient();
-    const cycleYear = new Date().getUTCFullYear();
+    const cycleYear = manilaYear();
 
     let employeeQuery = client
       .from('employees')
@@ -37,7 +34,7 @@ export class ReportsService {
       .in('status', ['NON_COMPLIANT', 'OVERDUE']);
     if (error) throw error;
 
-    const today = new Date();
+    const today = todayInManila();
     const employeesById = new Map(employees.map((e) => [e.id, e]));
 
     return (records ?? []).map((r) => {
@@ -49,7 +46,7 @@ export class ReportsService {
         department: dept?.name ?? '',
         status: r.status as DelinquencyRow['status'],
         dueDate: r.due_date,
-        daysOverdue: Math.max(0, daysBetween(today, new Date(r.due_date))),
+        daysOverdue: Math.max(0, daysFromTo(r.due_date, today)),
       };
     });
   }
@@ -57,7 +54,7 @@ export class ReportsService {
   async getClearanceSummary(currentUser: EmployeeContext, department?: string): Promise<ClearanceSummaryRow[]> {
     const departmentId = await this.resolveScopedDepartmentId(currentUser, department);
     const client = this.supabaseService.getClient();
-    const cycleYear = new Date().getUTCFullYear();
+    const cycleYear = manilaYear();
 
     let deptQuery = client.from('departments').select('id, name, code');
     if (departmentId) deptQuery = deptQuery.eq('id', departmentId);
