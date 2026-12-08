@@ -2,6 +2,7 @@ import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { isScanPaused } from '../common/scan-pause';
 import { EmployeeContext } from '../auth/types/role';
+import { ComplianceRecordService } from '../compliance/compliance-record.service';
 import { SlaSettingsService } from '../compliance/sla-settings.service';
 import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { SupabaseService } from '../supabase/supabase.service';
@@ -270,6 +271,7 @@ export class DashboardService {
     private readonly supabaseService: SupabaseService,
     private readonly slaSettingsService: SlaSettingsService,
     @Optional() private readonly configService?: ConfigService,
+    @Optional() private readonly complianceRecordService?: ComplianceRecordService,
   ) {}
 
   async getOverview(currentUser: EmployeeContext): Promise<StaffOverview | AdminOverview> {
@@ -290,7 +292,7 @@ export class DashboardService {
     // Independent of each other — run in parallel rather than paying round trips in sequence.
     const [
       { data: department },
-      deptRecords,
+      storedRecords,
       { data: titers, error: titersError },
       { data: doses, error: dosesError },
       { data: immunizationUploads, error: immunizationUploadsError },
@@ -335,6 +337,13 @@ export class DashboardService {
     // A failed read must not be shown as "you have not sent anything", "none on file" or "nothing coming up".
     const failedRead = apeUploadsError ?? titersError ?? immunizationUploadsError ?? dosesError ?? exposuresError;
     if (failedRead) throw failedRead;
+
+    // Someone added since the last daily check has no exam on record yet, and saw "No schedule yet" until the next morning.
+    // Theirs is made now, by the same rule the daily check uses (an administrator and an inactive person still get none).
+    let deptRecords = storedRecords;
+    if (!storedRecords.some((r) => r.employee_id === currentUser.id) && (await this.complianceRecordService?.getCurrentCycleRecordId(currentUser.id, today))) {
+      deptRecords = await this.fetchRecords(examYears(today), currentUser.departmentId);
+    }
 
     // The department figures are the unit head's view; plain staff see only their own record (paper p.15).
     const figures =

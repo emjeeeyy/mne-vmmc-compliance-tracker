@@ -60,7 +60,7 @@ function build(env: Record<string, string> = {}) {
     config,
   );
   const registry = new RegistryService(supabase, records);
-  const dashboard = new DashboardService(supabase, sla, config);
+  const dashboard = new DashboardService(supabase, sla, config, records);
   const reports = new ReportsService(supabase);
 
   db.seed('departments', { id: 'dept-pul', name: 'Pulmonary Medicine', code: 'PUL' });
@@ -233,6 +233,34 @@ describe('a new employee\'s first exam', () => {
 
     expect(await uploadGoesTo(newcomer)).toBe(2027);
     expect(yearsOf(newcomer)).toEqual([2027]);
+  });
+});
+
+// Found on the first real sign-up (9 December 2026): the new person's dashboard said "No schedule yet. Please speak with
+// an administrator" until the next daily check, because only that check or an upload made their exam record.
+describe('their own dashboard, before any daily check has made the record', () => {
+  it('shows the first exam at once, and sends nothing', async () => {
+    const { mine, yearsOf, noticesOf } = ward();
+
+    expect((await mine(newcomer)).clearance).toMatchObject({ state: 'NOT_DUE', cycleYear: 2027, windowOpenDate: '2027-03-06' });
+    expect(yearsOf(newcomer)).toEqual([2027]);
+    expect(noticesOf(newcomer)).toEqual([]);
+  });
+
+  it('does so for someone added after today\'s check had already run', async () => {
+    const { hire, scan, mine } = build();
+    hire(veteran, '1988-03-20', '2015-06-01');
+    await scan();
+
+    hire(newcomer, '1990-03-20', '2026-12-09');
+
+    expect((await mine(newcomer)).clearance).toMatchObject({ state: 'NOT_DUE', cycleYear: 2027 });
+  });
+
+  it('shows an older employee the exam they really owe', async () => {
+    const { mine } = ward();
+
+    expect((await mine(veteran)).clearance).toMatchObject({ state: 'OVERDUE', cycleYear: 2026 });
   });
 });
 
