@@ -1,5 +1,6 @@
 import { Injectable, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
+import { emailLinkAddress } from '../common/web-address';
 import {
   EscalationRecipient,
   EscalationsService,
@@ -272,9 +273,10 @@ export class NotificationDispatcherService {
           message: body,
           detectedAt: new Date(event.detected_at),
           dueDate,
-          appBaseUrl:
-            this.configService.get<string>('CORS_ORIGIN') ??
-            'http://localhost:3000',
+          appBaseUrl: emailLinkAddress(
+            this.configService.get<string>('APP_URL'),
+            this.configService.get<string>('CORS_ORIGIN'),
+          ),
           escalation,
         });
         result = await this.emailChannel.send(

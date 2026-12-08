@@ -23,6 +23,11 @@ class EnvironmentVariables {
   @IsOptional()
   CORS_ORIGIN = 'http://localhost:3000';
 
+  // The website that email buttons open. Unset, CORS_ORIGIN is used (see common/web-address.ts).
+  @IsString()
+  @IsOptional()
+  APP_URL?: string;
+
   @IsString()
   @IsOptional()
   SUPABASE_URL?: string;

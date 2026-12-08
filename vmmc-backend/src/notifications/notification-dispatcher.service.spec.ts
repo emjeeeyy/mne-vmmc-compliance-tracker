@@ -580,3 +580,52 @@ describe('NotificationDispatcherService: a text carries no health details', () =
     expect(w.texted()).toBe('You have a new notice. Please open the VMMC app.');
   });
 });
+
+describe('NotificationDispatcherService: where an email button leads', () => {
+  const LIVE = 'https://live.example.test';
+
+  async function emailSentWith(settings: Record<string, string>) {
+    const db = new InMemoryDatabase();
+    db.seed('employees', {
+      id: 'emp-ana',
+      employee_id: 'VMMC-ana',
+      full_name: 'Ana Reyes',
+      email: 'ana@example.test',
+    });
+    const sent = { status: 'SENT', providerRef: null, retryCount: 0 };
+    const email = { send: jest.fn().mockResolvedValue(sent) };
+    const service = new NotificationDispatcherService(
+      { getClient: () => db.client } as never,
+      { send: jest.fn().mockResolvedValue(sent) } as never,
+      email as never,
+      { createForEvent: jest.fn().mockResolvedValue(null) } as never,
+      { get: (name: string) => settings[name] } as never,
+    );
+    await service.handleEvent({
+      id: 'evt-1',
+      employee_id: 'emp-ana',
+      compliance_record_id: null,
+      event_type: 'WARNING',
+      event_subtype: 'DOCUMENT_REJECTED',
+      severity: 1,
+      message: 'Your submitted document was not approved.',
+      detected_at: '2026-12-09T00:00:00.000Z',
+    });
+    const [, , text, html] = email.send.mock.calls[0] as string[];
+    return { text, html };
+  }
+
+  it.each<[string, Record<string, string>, string]>([
+    ['APP_URL wins over CORS_ORIGIN', { APP_URL: LIVE, CORS_ORIGIN: 'http://localhost:3000' }, LIVE],
+    ['without APP_URL, CORS_ORIGIN is used', { CORS_ORIGIN: LIVE }, LIVE],
+    ['a blank APP_URL counts as not set', { APP_URL: '  ', CORS_ORIGIN: LIVE }, LIVE],
+    ['a line break pasted into the setting is dropped', { CORS_ORIGIN: `${LIVE}\n` }, LIVE],
+    ['spaces and slashes on the end are dropped', { APP_URL: ` ${LIVE}// \r\n` }, LIVE],
+    ['with nothing set, the local website', {}, 'http://localhost:3000'],
+  ])('%s', async (_case, settings, address) => {
+    const { text, html } = await emailSentWith(settings);
+
+    expect(html).toContain(`href="${address}/upload"`);
+    expect(text).toContain(`Open VMMC Surveillance: ${address}/upload`);
+  });
+});
