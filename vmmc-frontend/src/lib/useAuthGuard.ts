@@ -3,6 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { isAuthenticated, requiresPasswordChange } from './auth'
+import { rememberPage } from './return-to'
 
 /**
  * Auth is sessionStorage-based (client-only), so the check can't run on the
@@ -15,6 +16,7 @@ export function useAuthGuard(mode: 'auth' | 'guest' | 'first-login') {
   useEffect(() => {
     const authed = isAuthenticated()
     if ((mode === 'auth' || mode === 'first-login') && !authed) {
+      rememberPage(window.location.pathname)
       router.replace('/login')
       return
     }

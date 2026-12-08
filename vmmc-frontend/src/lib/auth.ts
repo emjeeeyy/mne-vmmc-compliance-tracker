@@ -1,3 +1,5 @@
+import { forgetPage } from './return-to'
+
 export type UserRole = 'staff' | 'admin'
 export type PreciseRole = 'STAFF' | 'UNIT_HEAD' | 'ADMIN'
 
@@ -114,6 +116,7 @@ export function logout() {
   const token = getToken()
   sessionStorage.removeItem(STORAGE_KEY)
   sessionStorage.removeItem(TOKEN_KEY)
+  forgetPage()
 
   if (session) {
     // In the split-site mode the server only knows who is logging out from the header, so send it.

@@ -7,6 +7,7 @@ import { Eye, EyeOff, ShieldCheck } from 'lucide-react'
 import VmmcSeal from '@/components/VmmcSeal'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { getUser, logout, setPasswordChangeRequired } from '@/lib/auth'
+import { pageAfterLogin } from '@/lib/return-to'
 
 export default function FirstLoginReset() {
   const router = useRouter()
@@ -44,7 +45,7 @@ export default function FirstLoginReset() {
         newPassword,
       })
       setPasswordChangeRequired(false)
-      router.push('/dashboard')
+      router.push(pageAfterLogin())
     } catch (err) {
       if (err instanceof ApiError) {
         setApiError(err.message || 'Could not update your password.')

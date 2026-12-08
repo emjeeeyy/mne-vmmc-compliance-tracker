@@ -10,6 +10,7 @@ import OtpInput from '@/components/OtpInput'
 import { fadeRise } from '@/lib/motion'
 import { login, type AuthSession, setPasswordChangeRequired } from '@/lib/auth'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
+import { pageAfterLogin } from '@/lib/return-to'
 
 interface MfaRequiredResponse {
   mfaRequired: true
@@ -70,7 +71,7 @@ export default function Login() {
       router.push('/first-login')
       return
     }
-    router.push('/dashboard')
+    router.push(pageAfterLogin())
   }
 
   const handleApiError = (err: unknown, fallback: string) => {
