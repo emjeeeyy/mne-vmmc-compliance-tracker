@@ -17,7 +17,7 @@ async function sleep(ms: number) {
  * reliably reach Gmail's SMTP port at all (confirmed live — ENETUNREACH on a random
  * IPv6 pick, then a straight connection timeout even forcing IPv4), while a plain
  * HTTPS POST has none of that risk — same reasoning SmsChannel already applies to
- * Semaphore, now mirrored here instead of nodemailer owning a raw socket.
+ * its SMS gateway, now mirrored here instead of nodemailer owning a raw socket.
  */
 @Injectable()
 export class EmailChannel {

@@ -35,7 +35,7 @@ export default function PrivacyPage() {
 
         <section style={sectionStyle}>
           <h2 style={headingStyle}>Access and service providers</h2>
-          <p style={paragraphStyle}>Access is role-restricted: employees can access their own information, unit heads have department-scoped access, and administrators have broader authorized system access. Supabase provides authentication, database, and storage services. Brevo handles configured email delivery; Semaphore may handle configured SMS delivery. Those providers process information needed to provide their respective services.</p>
+          <p style={paragraphStyle}>Access is role-restricted: employees can access their own information, unit heads have department-scoped access, and administrators have broader authorized system access. Supabase provides authentication, database, and storage services. Brevo handles configured email delivery; iProg SMS may handle configured SMS delivery. Those providers process information needed to provide their respective services.</p>
         </section>
 
         <section id="cookies" style={sectionStyle}>

@@ -58,11 +58,12 @@ class EnvironmentVariables {
 
   @IsString()
   @IsOptional()
-  SEMAPHORE_API_KEY?: string;
+  IPROG_API_TOKEN?: string;
 
+  /** Who may receive a real text: comma-separated mobile numbers, or "*" for everyone. Empty: texts are only logged. */
   @IsString()
   @IsOptional()
-  SEMAPHORE_SENDER_NAME?: string;
+  SMS_ALLOWED_NUMBERS?: string;
 }
 
 /** Decodes a Supabase JWT's payload (no signature check) just to read its `role` claim. */

@@ -105,7 +105,7 @@ Escalations appear on the unit head's dashboard and on the administrator's Notif
 | Server (API) | NestJS (REST API) |
 | Database, sign-in and file storage | Supabase (PostgreSQL) |
 | Email | Brevo (HTTPS API) |
-| Text messages | Semaphore (when switched on; see [Known limitations](#45-known-limitations)) |
+| Text messages | iProg SMS (when switched on; see [Known limitations](#45-known-limitations)) |
 | Hosting | Vercel (web app) and Railway (server) |
 | Automated tests | 223 server unit tests, 128 web unit tests, 20 end-to-end tests |
 
@@ -498,7 +498,7 @@ These are known and being tracked. Please do not log them as new faults, but do 
 2. **Data Privacy Settings** (Profile) switches are saved but do not yet change how the system behaves. They should not be read as active protection. The decision to reword, wire up or remove them is open. (They are not on the administrator's phone screen for this reason.)
 3. **Sessions end after 60 minutes** without a warning. You may only notice when a button stops working; sign in again.
 4. **Approving a birth-date change** updates the person's profile, but **this year's already-calculated deadline dates do not move**.
-5. **Text messages (SMS):** the system builds and records every text, but a real SMS leaves the system only when the SMS provider is switched on. Check the **Notification Dispatch Log**: a text shown as "logged only" was recorded, not delivered. Email is delivered for real.
+5. **Text messages (SMS):** the system builds and records every text, but a real SMS leaves the system only when the SMS provider is switched on, and only to numbers on its allowed list. Check the **Notification Dispatch Log**: a text shown as "logged only" was recorded, not delivered. Email is delivered for real.
 6. **Annual physical exams cannot be added by hand** in the registry. They come from verified uploads.
 7. **The Hepatitis B Titer is one-time**: it has no deadline and no reminders. Immunization reminders follow each dose's own due date.
 8. **Download Data Log** reads the history in batches and can take a while for a very long history (a test account with about 2,000 entries took roughly 40 seconds).
