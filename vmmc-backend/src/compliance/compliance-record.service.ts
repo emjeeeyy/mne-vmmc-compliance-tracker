@@ -3,10 +3,11 @@ import { SupabaseService } from '../supabase/supabase.service';
 import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { EmployeeContext } from '../auth/types/role';
 import { computeCycleDates, timelineStatus } from './sla-evaluator';
+import { currentExam, examForUpload, examYears } from './current-exam';
 import { DossierResponse, TrackerEntry } from './types';
 import { ACTIVE_STATUS } from '../common/employment-status';
-import { manilaYear, todayInManila } from '../common/manila-date';
-import { earlierOpenCases } from '../common/open-cases';
+import { todayInManila } from '../common/manila-date';
+import { openCases } from '../common/open-cases';
 
 interface EmployeeRow {
   id: string;
@@ -50,13 +51,13 @@ export class ComplianceRecordService {
 
   // This was previously re-checked (SLA lookup + full active-employee fetch + upsert) on every
   // single tracker/dossier read, which measurably slowed those endpoints down for no benefit,
-  // so once a cycle year has been provisioned in this process's lifetime, re-checking it again on a
-  // read is pure overhead. Cached per cycle year, but ONLY after the upsert really succeeded (it used to be
-  // marked done even when the write failed, so one dropped connection meant no records for the whole
-  // process lifetime). Two things keep the cache from hiding a new hire:
-  //  - the nightly scan passes `force`, so everyone added since the last scan gets a record that night;
+  // so once the records have been checked today, re-checking them again on a read is pure overhead.
+  // Remembered per day (next year's record appears on the day its window opens), and ONLY after the upsert
+  // really succeeded (it used to be marked done even when the write failed, so one dropped connection meant
+  // no records for the whole process lifetime). Two things keep the cache from hiding a new hire:
+  //  - the daily scan passes `force`, so everyone added since the last scan gets a record that day;
   //  - `getCurrentCycleRecordId` creates a person's own record on the spot if it is missing (below).
-  private readonly ensuredCycleYears = new Set<number>();
+  private ensuredDay: string | null = null;
   private readonly logger = new Logger(ComplianceRecordService.name);
 
   private async loadApeSla() {
@@ -86,11 +87,23 @@ export class ComplianceRecordService {
     };
   }
 
-  /** Idempotent: creates this cycle's compliance_records row for every active employee under
+  /** This year's row, and next year's too once its window has opened (a birthday in early January opens it in December). */
+  private buildDueRows(
+    employee: { id: string; birth_date: string },
+    apeSla: { id: string; first_reminder_days_before_birthday: number },
+    today: string,
+  ) {
+    const [, thisYear, nextYear] = examYears(today);
+    const next = this.buildRecordRow(employee, apeSla, nextYear);
+    const current = this.buildRecordRow(employee, apeSla, thisYear);
+    return next.window_open_date <= today ? [current, next] : [current];
+  }
+
+  /** Idempotent: creates the compliance_records rows due today for every active employee under
    * the APE SLA, but never touches status/clinical_status on a row that already exists.
-   * `force` skips the once-per-process cache (the nightly scan uses it, to pick up people added since). */
-  async ensureCurrentCycleRecords(cycleYear = manilaYear(), options: { force?: boolean } = {}) {
-    if (!options.force && this.ensuredCycleYears.has(cycleYear)) return;
+   * `force` skips the once-a-day cache (the daily scan uses it, to pick up people added since). */
+  async ensureCurrentCycleRecords(today: string = todayInManila(), options: { force?: boolean } = {}) {
+    if (!options.force && this.ensuredDay === today) return;
     const client = this.supabaseService.getClient();
 
     const apeSla = await this.loadApeSla();
@@ -103,43 +116,43 @@ export class ComplianceRecordService {
       .neq('role', SCREENING_EXEMPT_ROLE); // administrators are not screened (common/screened.ts)
     if (!employees || employees.length === 0) return;
 
-    const rows = employees.map((employee) => this.buildRecordRow(employee, apeSla, cycleYear));
+    const rows = employees.flatMap((employee) => this.buildDueRows(employee, apeSla, today));
 
     const { error } = await client
       .from('compliance_records')
       .upsert(rows, { onConflict: 'employee_id,sla_definition_id,cycle_year', ignoreDuplicates: true });
     if (error) {
       // Not cached, so the next call tries again.
-      this.logger.error(`Could not create the ${cycleYear} compliance records: ${error.message}`);
+      this.logger.error(`Could not create the compliance records due on ${today}: ${error.message}`);
       return;
     }
 
-    this.ensuredCycleYears.add(cycleYear);
+    this.ensuredDay = today;
   }
 
-  /** The current cycle's compliance_records row id for an employee — documents link to this. If the person has no record
-   * yet (a new hire added since the last scan, in a server that has been up a while), it is created now, so their upload
-   * links to a real record and its approval changes something, instead of silently doing nothing. Administrators and
-   * people who are not active are not screened and get none (null). */
-  async getCurrentCycleRecordId(employeeId: string, cycleYear = manilaYear()): Promise<string | null> {
-    await this.ensureCurrentCycleRecords(cycleYear);
-    const existing = await this.findRecordId(employeeId, cycleYear);
+  /** The id of the compliance record a file sent today counts for (current-exam.ts) — documents link to this. If the person
+   * has no record yet (a new hire added since the last scan, in a server that has been up a while), it is created now, so
+   * their upload links to a real record and its approval changes something, instead of silently doing nothing.
+   * Administrators and people who are not active are not screened and get none (null). */
+  async getCurrentCycleRecordId(employeeId: string, today: string = todayInManila()): Promise<string | null> {
+    await this.ensureCurrentCycleRecords(today);
+    const existing = await this.findUploadRecordId(employeeId, today);
     if (existing) return existing;
-    return this.createRecordFor(employeeId, cycleYear);
+    return this.createRecordFor(employeeId, today);
   }
 
-  private async findRecordId(employeeId: string, cycleYear: number): Promise<string | null> {
+  private async findUploadRecordId(employeeId: string, today: string): Promise<string | null> {
     const { data } = await this.supabaseService
       .getClient()
       .from('compliance_records')
-      .select('id')
+      .select('id, cycle_year, status, window_open_date')
       .eq('employee_id', employeeId)
-      .eq('cycle_year', cycleYear)
-      .maybeSingle();
-    return data?.id ?? null;
+      .in('cycle_year', examYears(today))
+      .returns<{ id: string; cycle_year: number; status: string; window_open_date: string }[]>();
+    return examForUpload(data ?? [], today)?.id ?? null;
   }
 
-  private async createRecordFor(employeeId: string, cycleYear: number): Promise<string | null> {
+  private async createRecordFor(employeeId: string, today: string): Promise<string | null> {
     const client = this.supabaseService.getClient();
     const { data: employee } = await client
       .from('employees')
@@ -154,28 +167,29 @@ export class ComplianceRecordService {
 
     const { error } = await client
       .from('compliance_records')
-      .upsert(this.buildRecordRow(employee, apeSla, cycleYear), { onConflict: 'employee_id,sla_definition_id,cycle_year', ignoreDuplicates: true });
+      .upsert(this.buildDueRows(employee, apeSla, today), { onConflict: 'employee_id,sla_definition_id,cycle_year', ignoreDuplicates: true });
     if (error) {
-      this.logger.error(`Could not create a ${cycleYear} compliance record on demand: ${error.message}`);
+      this.logger.error(`Could not create a compliance record on demand: ${error.message}`);
       return null;
     }
-    return this.findRecordId(employeeId, cycleYear);
+    return this.findUploadRecordId(employeeId, today);
   }
 
-  /** An approved birth-date change: moves this year's birthday, window and deadline to the person's stored birth date.
+  /** An approved birth-date change: moves the birthday, window and deadline of the exam the person is on, and of any after
+   * it, to the person's stored birth date.
    *
    * The three dates are written once, when the record is created, so before this an approved change updated only the
    * employee row and the exam deadline stayed on the old birth month (found in the 5 Dec 2026 paper check). Left alone:
-   *  - a record that is already cleared (COMPLIANT): this year's clearance stands, and next year's record is created from the
-   *    new birth date;
-   *  - earlier years' records (history), and a person with no record yet (theirs is created from the new date).
+   *  - a record that is already cleared (COMPLIANT): that clearance stands, and the next record is made from the new date;
+   *  - exams before the one the person is on (history), and a person with no record yet (theirs is created from the new date).
    * The timeline status is re-derived from the new dates (timelineStatus), so a person who was OVERDUE against the old month is
    * not left OVERDUE with a deadline that is still ahead. Events already sent against the old dates are append-only and stay;
    * the scan does not repeat a reminder type it has already sent for the record.
    *
    * Throws if the database fails, so the approval can say so and be retried (the update is the same each time).
-   * Returns true when the record was changed. */
-  async refreshCycleDates(employeeId: string, cycleYear = manilaYear(), today: Date = new Date()): Promise<boolean> {
+   * Returns true when a record was changed. */
+  async refreshCycleDates(employeeId: string, now: Date = new Date()): Promise<boolean> {
+    const today = todayInManila(now);
     const client = this.supabaseService.getClient();
 
     const { data: employee, error: employeeError } = await client
@@ -186,46 +200,52 @@ export class ComplianceRecordService {
     if (employeeError) throw new Error(employeeError.message);
     if (!employee) return false;
 
-    const { data: record, error: recordError } = await client
+    const { data: records, error: recordError } = await client
       .from('compliance_records')
-      .select('id, status, birthday_date, window_open_date, due_date')
+      .select('id, cycle_year, status, birthday_date, window_open_date, due_date')
       .eq('employee_id', employeeId)
-      .eq('cycle_year', cycleYear)
-      .maybeSingle<{ id: string; status: TrackerEntry['status']; birthday_date: string; window_open_date: string; due_date: string }>();
+      .in('cycle_year', examYears(today))
+      .returns<{ id: string; cycle_year: number; status: TrackerEntry['status']; birthday_date: string; window_open_date: string; due_date: string }[]>();
     if (recordError) throw new Error(recordError.message);
-    if (!record || record.status === 'COMPLIANT') return false;
+    const onNow = currentExam(records ?? [], today);
+    const open = (records ?? []).filter((r) => onNow && r.cycle_year >= onNow.cycle_year && r.status !== 'COMPLIANT');
+    if (open.length === 0) return false;
 
     const apeSla = await this.loadApeSla();
     if (!apeSla) return false;
 
-    const dates = computeCycleDates(new Date(employee.birth_date), cycleYear, apeSla.first_reminder_days_before_birthday);
-    const status = timelineStatus(dates, todayInManila(today));
-    if (
-      dates.birthdayDate === record.birthday_date &&
-      dates.windowOpenDate === record.window_open_date &&
-      dates.dueDate === record.due_date &&
-      status === record.status
-    ) {
-      return false;
-    }
+    let changed = false;
+    for (const record of open) {
+      const dates = computeCycleDates(new Date(employee.birth_date), record.cycle_year, apeSla.first_reminder_days_before_birthday);
+      const status = timelineStatus(dates, today);
+      if (
+        dates.birthdayDate === record.birthday_date &&
+        dates.windowOpenDate === record.window_open_date &&
+        dates.dueDate === record.due_date &&
+        status === record.status
+      ) {
+        continue;
+      }
 
-    const { error } = await client
-      .from('compliance_records')
-      .update({
-        birthday_date: dates.birthdayDate,
-        window_open_date: dates.windowOpenDate,
-        due_date: dates.dueDate,
-        status,
-        updated_at: today.toISOString(),
-      })
-      .eq('id', record.id);
-    if (error) throw new Error(error.message);
-    return true;
+      const { error } = await client
+        .from('compliance_records')
+        .update({
+          birthday_date: dates.birthdayDate,
+          window_open_date: dates.windowOpenDate,
+          due_date: dates.dueDate,
+          status,
+          updated_at: now.toISOString(),
+        })
+        .eq('id', record.id);
+      if (error) throw new Error(error.message);
+      changed = true;
+    }
+    return changed;
   }
 
   async getTracker(currentUser: EmployeeContext, search?: string, department?: string): Promise<TrackerEntry[]> {
-    await this.ensureCurrentCycleRecords();
-    const cycleYear = manilaYear();
+    const today = todayInManila();
+    await this.ensureCurrentCycleRecords(today);
     const client = this.supabaseService.getClient();
 
     let query = client
@@ -237,7 +257,7 @@ export class ComplianceRecordService {
       )
       .eq('employment_status', ACTIVE_STATUS)
       .neq('role', SCREENING_EXEMPT_ROLE)
-      .eq('compliance_records.cycle_year', cycleYear)
+      .in('compliance_records.cycle_year', examYears(today))
       .order('full_name');
 
     if (currentUser.role === 'UNIT_HEAD') {
@@ -258,16 +278,20 @@ export class ComplianceRecordService {
     const { data, error } = await query.returns<EmployeeRow[]>();
     if (error) throw error;
 
-    const [documentsById, openFromBefore] = await Promise.all([
-      this.fetchApprovedDocuments(data ?? []),
-      earlierOpenCases(client, cycleYear),
-    ]);
-    return (data ?? []).map((row) => this.toTrackerEntry(row, documentsById, openFromBefore));
+    const rows = (data ?? []).flatMap((row) => this.onCurrentExam(row, today) ?? []);
+    const [documentsById, open] = await Promise.all([this.fetchApprovedDocuments(rows), openCases(client)]);
+    return rows.map((row) => this.toTrackerEntry(row, documentsById, open));
+  }
+
+  /** The person with only the record of the exam they are on, or null when they have none. */
+  private onCurrentExam(row: EmployeeRow, today: string): EmployeeRow | null {
+    const exam = currentExam(row.compliance_records, today);
+    return exam ? { ...row, compliance_records: [exam] } : null;
   }
 
   async getDossier(currentUser: EmployeeContext, employeeId: string): Promise<DossierResponse> {
-    await this.ensureCurrentCycleRecords();
-    const cycleYear = manilaYear();
+    const today = todayInManila();
+    await this.ensureCurrentCycleRecords(today);
     const client = this.supabaseService.getClient();
 
     const { data, error } = await client
@@ -278,19 +302,20 @@ export class ComplianceRecordService {
          compliance_records!inner ( ${RECORD_SELECT} )`,
       )
       .eq('id', employeeId)
-      .eq('compliance_records.cycle_year', cycleYear)
+      .in('compliance_records.cycle_year', examYears(today))
       .maybeSingle<EmployeeRow>();
     if (error) throw error;
-    if (!data) throw new NotFoundException('Employee not found.');
+    const person = data ? this.onCurrentExam(data, today) : null;
+    if (!data || !person) throw new NotFoundException('Employee not found.');
 
     this.assertDossierAccess(currentUser, data.department_id, data.id);
 
-    const [documentsById, openFromBefore] = await Promise.all([
-      this.fetchApprovedDocuments([data]),
-      earlierOpenCases(client, cycleYear, employeeId),
+    const [documentsById, open] = await Promise.all([
+      this.fetchApprovedDocuments([person]),
+      openCases(client, employeeId),
     ]);
-    const entry = this.toTrackerEntry(data, documentsById, openFromBefore);
-    const record = data.compliance_records[0];
+    const entry = this.toTrackerEntry(person, documentsById, open);
+    const record = person.compliance_records[0];
 
     return {
       ...entry,
@@ -327,7 +352,7 @@ export class ComplianceRecordService {
     throw new ForbiddenException('You do not have permission to view this record.');
   }
 
-  private toTrackerEntry(row: EmployeeRow, documentsById: Map<string, ApprovedDocumentRow>, openFromBefore: Map<string, number>): TrackerEntry {
+  private toTrackerEntry(row: EmployeeRow, documentsById: Map<string, ApprovedDocumentRow>, open: Map<string, number>): TrackerEntry {
     const dept = firstDept(row.departments);
     const record = row.compliance_records[0];
     const approvedDoc = record.approved_document_id ? documentsById.get(record.approved_document_id) : undefined;
@@ -338,8 +363,8 @@ export class ComplianceRecordService {
       jobTitle: row.job_title,
       department: dept,
       status: record.status,
-      // A case still open from an earlier year makes the person Critical today (common/open-cases.ts).
-      clinicalStatus: openFromBefore.has(row.id) ? 'CRITICAL' : record.clinical_status,
+      // A case still open on any exam makes the person Critical today (common/open-cases.ts).
+      clinicalStatus: open.has(row.id) ? 'CRITICAL' : record.clinical_status,
       dueDate: record.due_date,
       cxrResult: approvedDoc?.cxr_result ?? 'NOT_APPLICABLE',
       genexpertResult: approvedDoc?.genexpert_result ?? 'NOT_APPLICABLE',

@@ -77,6 +77,7 @@ describe('EventClassifierService.classify', () => {
       { data: [], error: null }, // existingEvents (none yet)
       { data: null, error: null }, // approvedDoc (none)
       { data: null, error: null }, // compliance_records update -> NON_COMPLIANT
+      { data: [], error: null }, // their submitted files: none
       { data: EVENT_ROW, error: null }, // emit(FIRST_REMINDER)
     ]);
     const emitted = await classifier.classify(makeRecord(), new Date('2026-06-02')); // window opened Jun 1, birthday Jun 15
@@ -89,6 +90,7 @@ describe('EventClassifierService.classify', () => {
       { data: [{ event_subtype: 'WINDOW_OPENED', detected_at: '2026-06-01T00:00:00Z' }], error: null },
       { data: null, error: null }, // approvedDoc
       { data: null, error: null }, // compliance_records update -> NON_COMPLIANT
+      { data: [], error: null }, // their submitted files: none
       { data: EVENT_ROW, error: null }, // emit(FIRST_REMINDER)
     ]);
     const emitted = await classifier.classify(makeRecord(), new Date('2026-06-10')); // window open, before birthday
@@ -100,6 +102,7 @@ describe('EventClassifierService.classify', () => {
       { data: [{ event_subtype: 'WINDOW_OPENED', detected_at: '2026-06-01T00:00:00Z' }], error: null },
       { data: null, error: null },
       { data: null, error: null }, // update -> NON_COMPLIANT
+      { data: [], error: null }, // their submitted files: none
       { data: EVENT_ROW, error: null }, // emit(BIRTHDAY_DUE)
     ]);
     const emitted = await classifier.classify(makeRecord(), new Date('2026-06-15')); // exactly the birthday
@@ -273,6 +276,7 @@ describe('EventClassifierService.classify', () => {
     const dueForReminder = buildClassifier([
       { data: existingEvents, error: null },
       { data: null, error: null },
+      { data: [], error: null }, // their submitted files: none
       { data: EVENT_ROW, error: null }, // emit(WEEKLY_REMINDER)
     ]);
     const emitted = await dueForReminder.classifier.classify(makeRecord(), new Date('2026-06-23'));
@@ -289,7 +293,7 @@ describe('EventClassifierService.classify', () => {
       expect(await day2.classifier.classify(makeRecord(), new Date('2026-06-17'))).toEqual([]);
 
       const day3 = buildClassifier(
-        [{ data: afterBirthday, error: null }, { data: null, error: null }, { data: EVENT_ROW, error: null }],
+        [{ data: afterBirthday, error: null }, { data: null, error: null }, { data: [], error: null }, { data: EVENT_ROW, error: null }],
         { weeklyReminderIntervalDays: 3 },
       );
       expect(await day3.classifier.classify(makeRecord(), new Date('2026-06-18'))).toEqual(['WEEKLY_REMINDER']);
@@ -312,6 +316,7 @@ describe('EventClassifierService.classify', () => {
           { data: [], error: null },
           { data: null, error: null },
           { data: null, error: null }, // update -> NON_COMPLIANT
+          { data: [], error: null }, // their submitted files: none
           { data: EVENT_ROW, error: null }, // emit(BIRTHDAY_DUE)
         ],
         { weeklyReminderEnabled: false },
@@ -578,6 +583,7 @@ describe('EventClassifierService.classify — two runners at the same moment', (
     { data: [], error: null }, // existingEvents: none yet (the other runner has not inserted when this one looked)
     { data: null, error: null }, // approvedDoc
     { data: null, error: null }, // update -> NON_COMPLIANT
+    { data: [], error: null }, // their submitted files: none
     { data: null, error: insertError }, // emit(FIRST_REMINDER): the database says another run got there first
   ];
 
@@ -763,12 +769,12 @@ describe('EventClassifierService - every date is a Manila calendar day', () => {
   const seen = (...subtypes: [string, string][]) => ({ data: subtypes.map(([event_subtype, at]) => ({ event_subtype, detected_at: manila(at).toISOString() })), error: null });
 
   it('sends the first reminder on the day the window opens, at the midnight scan', async () => {
-    const { classifier } = buildClassifier([none, none, ok, sent]);
+    const { classifier } = buildClassifier([none, none, ok, none, sent]);
     expect(await classifier.classify(makeRecord(), manila('2026-06-01T00:00:00'))).toEqual(['FIRST_REMINDER']);
   });
 
   it('sends the birthday notice on the birthday, not the day after', async () => {
-    const { classifier } = buildClassifier([seen(['FIRST_REMINDER', '2026-06-01T00:00:05']), none, ok, sent]);
+    const { classifier } = buildClassifier([seen(['FIRST_REMINDER', '2026-06-01T00:00:05']), none, ok, none, sent]);
     expect(await classifier.classify(makeRecord(), manila('2026-06-15T00:00:00'))).toEqual(['BIRTHDAY_DUE']);
   });
 
@@ -787,7 +793,7 @@ describe('EventClassifierService - every date is a Manila calendar day', () => {
     const last = seen(['BIRTHDAY_DUE', '2026-06-15T00:00:07']);
     const sixth = buildClassifier([last, none]);
     expect(await sixth.classifier.classify(makeRecord(), manila('2026-06-21T00:00:01'))).toEqual([]);
-    const seventh = buildClassifier([last, none, sent]);
+    const seventh = buildClassifier([last, none, none, sent]);
     expect(await seventh.classifier.classify(makeRecord(), manila('2026-06-22T00:00:01'))).toEqual(['WEEKLY_REMINDER']);
   });
 
@@ -847,7 +853,7 @@ describe('EventClassifierService - a database failure is reported, never mistake
     ['the record\'s past notices cannot be read', [broken('events unreadable')], 'events unreadable'],
     ['the approved documents cannot be read', [none, broken('documents unreadable')], 'documents unreadable'],
     ['the status cannot be saved', [none, none, broken('status refused')], 'status refused'],
-    ['the notice cannot be recorded', [none, none, ok, broken('insert refused')], 'notice could not be recorded'],
+    ['the notice cannot be recorded', [none, none, ok, none, broken('insert refused')], 'notice could not be recorded'],
   ])('fails, and sends nothing, when %s', async (_name, queue, message) => {
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const { classifier, notificationDispatcherService } = buildClassifier(queue);
@@ -862,7 +868,7 @@ describe('EventClassifierService - a database failure is reported, never mistake
   });
 
   it('treats a notice another run already recorded as normal: no failure, and not counted again', async () => {
-    const { classifier } = buildClassifier([none, none, ok, broken('duplicate', '23505')]);
+    const { classifier } = buildClassifier([none, none, ok, none, broken('duplicate', '23505')]);
     expect(await classifier.classify(makeRecord(), birthday())).toEqual([]);
   });
 
@@ -885,5 +891,134 @@ describe('EventClassifierService - a database failure is reported, never mistake
     jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
     const { classifier } = buildClassifier([{ data: null, error: null }, broken('insert refused')]);
     await expect(run(classifier)).rejects.toThrow();
+  });
+});
+
+// Three gaps found on 9 December 2026: the weekly reminders stopped when the birth month ended (an overdue person then heard
+// nothing until the three-month notice), "please submit" went to people whose file was already waiting for review, and
+// someone whose file was turned down days after the birthday would have been sent the birthday notice.
+const NO_ROWS = { data: [], error: null };
+const SAVED = { data: null, error: null };
+const SENT = { data: EVENT_ROW, error: null };
+const WAITING = { data: [{ review_status: 'PENDING' }], error: null };
+const TURNED_DOWN = { data: [{ review_status: 'REJECTED' }], error: null };
+/** Earlier notices as the database returns them: newest first, each sent by the 8 a.m. check of its day. */
+const earlier = (...rows: [string, string][]) => ({
+  data: rows.map(([event_subtype, day]) => ({ event_subtype, detected_at: manila(`${day}T08:00:05`).toISOString() })),
+  error: null,
+});
+const onDay = (day: string) => manila(`${day}T08:00:00`);
+
+describe('EventClassifierService - the weekly reminders carry on after the deadline, saying "overdue"', () => {
+  const breached = () => earlier(['SLA_BREACH', '2026-07-01'], ['BIRTHDAY_DUE', '2026-06-15']);
+  const overdue = () => makeRecord({ status: 'OVERDUE' });
+
+  it('sends one a week after the overdue notice, as a warning (so by app, text and email)', async () => {
+    const { client, calls } = createSupabaseClientMock([breached(), NO_ROWS, NO_ROWS, SENT]);
+    const classifier = new EventClassifierService(
+      { getClient: () => client } as unknown as SupabaseService,
+      { handleEvent: jest.fn() } as unknown as NotificationDispatcherService,
+      slaSettings(),
+    );
+
+    expect(await classifier.classify(overdue(), onDay('2026-07-08'))).toEqual(['OVERDUE_REMINDER']);
+
+    expect(calls).toEqual(['events', 'documents', 'documents', 'events']);
+    expect((client.from.mock.results[3].value as { insert: jest.Mock }).insert.mock.calls[0][0]).toMatchObject({
+      event_type: 'WARNING',
+      event_subtype: 'OVERDUE_REMINDER',
+      severity: 1,
+    });
+  });
+
+  it('waits the full week: nothing on the sixth day', async () => {
+    const { classifier, calls } = buildClassifier([breached(), NO_ROWS]);
+    expect(await classifier.classify(overdue(), onDay('2026-07-07'))).toEqual([]);
+    expect(calls).toEqual(['events', 'documents']);
+  });
+
+  it('counts from the last overdue reminder, not from the overdue notice', async () => {
+    const reminded = () => earlier(['OVERDUE_REMINDER', '2026-07-08'], ['SLA_BREACH', '2026-07-01']);
+    const sixth = buildClassifier([reminded(), NO_ROWS]);
+    expect(await sixth.classifier.classify(overdue(), onDay('2026-07-14'))).toEqual([]);
+    const seventh = buildClassifier([reminded(), NO_ROWS, NO_ROWS, SENT]);
+    expect(await seventh.classifier.classify(overdue(), onDay('2026-07-15'))).toEqual(['OVERDUE_REMINDER']);
+  });
+
+  it('adds none in the same check as the overdue notice itself', async () => {
+    const { classifier, calls } = buildClassifier([earlier(['BIRTHDAY_DUE', '2026-06-15']), NO_ROWS, SAVED, SENT]);
+    expect(await classifier.classify(makeRecord({ status: 'NON_COMPLIANT' }), onDay('2026-07-05'))).toEqual(['SLA_BREACH']);
+    expect(calls).toHaveLength(4);
+  });
+
+  it('stops at the three-month notice (the 90th day after the birthday, here 13 September)', async () => {
+    const lastly = () => earlier(['OVERDUE_REMINDER', '2026-09-05'], ['SLA_BREACH', '2026-07-01']);
+    const day89 = buildClassifier([lastly(), NO_ROWS, NO_ROWS, SENT]);
+    expect(await day89.classifier.classify(overdue(), onDay('2026-09-12'))).toEqual(['OVERDUE_REMINDER']);
+
+    const day90 = buildClassifier([lastly(), NO_ROWS, SENT]);
+    expect(await day90.classifier.classify(overdue(), onDay('2026-09-13'))).toEqual(['THREE_MONTH_HR_NOTICE']);
+
+    const later = buildClassifier([earlier(['THREE_MONTH_HR_NOTICE', '2026-09-13'], ['SLA_BREACH', '2026-07-01']), NO_ROWS]);
+    expect(await later.classifier.classify(overdue(), onDay('2026-09-30'))).toEqual([]);
+    expect(later.calls).toEqual(['events', 'documents']);
+  });
+
+  it('follows the stored settings: a shorter gap sends sooner, and switched off sends nothing', async () => {
+    const sooner = buildClassifier([breached(), NO_ROWS, NO_ROWS, SENT], { weeklyReminderIntervalDays: 3 });
+    expect(await sooner.classifier.classify(overdue(), onDay('2026-07-04'))).toEqual(['OVERDUE_REMINDER']);
+    const off = buildClassifier([breached(), NO_ROWS], { weeklyReminderEnabled: false });
+    expect(await off.classifier.classify(overdue(), onDay('2026-08-01'))).toEqual([]);
+  });
+});
+
+describe('EventClassifierService - no "please submit" reminder while a file waits for review', () => {
+  it.each([
+    ['the first reminder', [NO_ROWS, NO_ROWS, SAVED, WAITING], '2026-06-02'],
+    ['the birthday reminder', [earlier(['FIRST_REMINDER', '2026-06-01']), NO_ROWS, SAVED, WAITING], '2026-06-15'],
+    ['the weekly reminder', [earlier(['BIRTHDAY_DUE', '2026-06-15']), NO_ROWS, WAITING], '2026-06-22'],
+    ['the overdue reminder', [earlier(['SLA_BREACH', '2026-07-01']), NO_ROWS, WAITING], '2026-07-08'],
+  ])('holds back %s', async (_name, queue, day) => {
+    const { classifier, calls, notificationDispatcherService } = buildClassifier(queue);
+    expect(await classifier.classify(makeRecord(), onDay(day))).toEqual([]);
+    expect(notificationDispatcherService.handleEvent).not.toHaveBeenCalled();
+    expect(calls).toHaveLength(queue.length); // the look at their files is the last thing that happens
+  });
+
+  it('still marks them non-compliant while the file waits: waiting is not cleared', async () => {
+    const { client } = createSupabaseClientMock([NO_ROWS, NO_ROWS, SAVED, WAITING]);
+    const classifier = new EventClassifierService(
+      { getClient: () => client } as unknown as SupabaseService,
+      { handleEvent: jest.fn() } as unknown as NotificationDispatcherService,
+      slaSettings(),
+    );
+    await classifier.classify(makeRecord(), onDay('2026-06-15'));
+    expect((client.from.mock.results[2].value as { update: jest.Mock }).update).toHaveBeenCalledWith({ status: 'NON_COMPLIANT' });
+  });
+
+  it('a file that was turned down holds nothing back', async () => {
+    const { classifier } = buildClassifier([earlier(['BIRTHDAY_DUE', '2026-06-15']), NO_ROWS, TURNED_DOWN, SENT]);
+    expect(await classifier.classify(makeRecord(), onDay('2026-06-22'))).toEqual(['WEEKLY_REMINDER']);
+  });
+
+  it('days after the birthday, someone whose file was turned down gets the weekly one, not the birthday notice', async () => {
+    const { classifier } = buildClassifier([earlier(['FIRST_REMINDER', '2026-06-01']), NO_ROWS, SAVED, TURNED_DOWN, SENT]);
+    expect(await classifier.classify(makeRecord(), onDay('2026-06-18'))).toEqual(['WEEKLY_REMINDER']);
+  });
+
+  it('on the birthday itself the birthday notice goes, whatever was turned down before', async () => {
+    const { classifier } = buildClassifier([earlier(['FIRST_REMINDER', '2026-06-01']), NO_ROWS, SAVED, TURNED_DOWN, SENT]);
+    expect(await classifier.classify(makeRecord(), onDay('2026-06-15'))).toEqual(['BIRTHDAY_DUE']);
+  });
+
+  it('a check that missed the birthday still sends the birthday notice to someone who has sent nothing', async () => {
+    const { classifier } = buildClassifier([earlier(['FIRST_REMINDER', '2026-06-01']), NO_ROWS, SAVED, NO_ROWS, SENT]);
+    expect(await classifier.classify(makeRecord(), onDay('2026-06-16'))).toEqual(['BIRTHDAY_DUE']);
+  });
+
+  it('fails rather than guesses when their files cannot be read', async () => {
+    const { classifier, notificationDispatcherService } = buildClassifier([NO_ROWS, NO_ROWS, SAVED, { data: null, error: { message: 'files unreadable' } }]);
+    await expect(classifier.classify(makeRecord(), onDay('2026-06-15'))).rejects.toThrow('files unreadable');
+    expect(notificationDispatcherService.handleEvent).not.toHaveBeenCalled();
   });
 });

@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';
-import { daysFromTo, manilaDayStart, manilaYear, todayInManila } from './manila-date';
+import { daysFromTo, manilaDayStart, manilaHour, manilaYear, todayInManila } from './manila-date';
 
 describe('Manila calendar days', () => {
   it('is already the next day at 16:00 UTC, which is midnight in Manila', () => {
@@ -18,6 +18,13 @@ describe('Manila calendar days', () => {
     expect(daysFromTo('2026-06-20', '2026-06-30')).toBe(10);
     expect(daysFromTo('2026-07-01', '2026-06-30')).toBe(-1);
     expect(daysFromTo('2028-02-28', '2028-03-01')).toBe(2);
+  });
+
+  it('gives the hour of the day in Manila', () => {
+    expect(manilaHour(new Date('2026-12-07T16:00:00Z'))).toBe(0);
+    expect(manilaHour(new Date('2026-12-07T23:59:00Z'))).toBe(7);
+    expect(manilaHour(new Date('2026-12-08T00:00:00Z'))).toBe(8);
+    expect(manilaHour(new Date('2026-12-08T15:00:00Z'))).toBe(23);
   });
 
   it('gives the moment a Manila day starts, for filtering stored times', () => {

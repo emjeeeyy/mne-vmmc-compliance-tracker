@@ -5,6 +5,7 @@ import {
 } from '@nestjs/common';
 import type { AuditService } from './audit/audit.service';
 import { EmployeeContext } from './auth/types/role';
+import { todayInManila } from './common/manila-date';
 import { EscalationsService } from './escalations/escalations.service';
 import { ComplianceRecordService } from './compliance/compliance-record.service';
 import { SlaSettingsService } from './compliance/sla-settings.service';
@@ -218,7 +219,9 @@ function buildWorld(
 
   /** What the midnight scan does: make sure everyone has this year's record, then judge each record against today. */
   async function nightlyScan(today = new Date()) {
-    await compliance.ensureCurrentCycleRecords(CYCLE_YEAR, { force: true });
+    await compliance.ensureCurrentCycleRecords(todayInManila(today), {
+      force: true,
+    });
     for (const record of db.all('compliance_records')) {
       await classifier.classify(record as never, today);
     }
@@ -1073,7 +1076,7 @@ describe('Golden path: upload -> approve -> cleared -> certificate', () => {
     // The new-hire fix of Phase 1 item 5. The server has already created everyone's record for the year (that is remembered
     // for as long as it runs), and only then is Ana added: nothing but the on-the-spot creation can give her one.
     const w = buildWorld({ lateHires: [ana] });
-    await w.compliance.ensureCurrentCycleRecords(CYCLE_YEAR);
+    await w.compliance.ensureCurrentCycleRecords();
     expect(w.db.all('compliance_records').map((r) => r.employee_id)).toEqual([
       ben.id,
     ]);
@@ -1260,5 +1263,55 @@ describe('Golden path: upload -> approve -> cleared -> certificate', () => {
     ).rejects.toBeInstanceOf(ForbiddenException);
     await w.escalations.resolve(admin, String(escalation.id));
     expect(w.db.all('escalations')[0].status).toBe('RESOLVED');
+  });
+});
+
+describe('Golden path: the reminders, from the open window to the three-month notice', () => {
+  it('waits while her file is being reviewed, comes back when it is turned down, and goes on weekly after the deadline until the three-month notice', async () => {
+    const w = buildWorld();
+    /** The 8 a.m. check of one day in Manila, and what it newly sent her. */
+    const check = async (day: string) => {
+      jest.setSystemTime(new Date(`${day}T08:00:00+08:00`));
+      const before = w.eventsOf(ana).length;
+      await w.nightlyScan(new Date());
+      return w.eventsOf(ana).slice(before).map((e) => e.event_subtype as string);
+    };
+
+    // Her window opened on 6 June, her birthday is the 20th and her deadline the 30th.
+    expect(await check('2026-06-10')).toEqual(['FIRST_REMINDER']);
+    const uploaded = await w.documents.upload(
+      ana,
+      exam(),
+      { category: 'APE', examDate: '2026-06-09' },
+      'upload-key-waiting',
+    );
+    expect(await check('2026-06-20')).toEqual([]); // her birthday, but the file is waiting
+    expect(await check('2026-06-21')).toEqual([]);
+
+    jest.setSystemTime(new Date('2026-06-22T10:00:00+08:00'));
+    await w.documents.review(admin, uploaded.id, {
+      action: 'reject',
+      reason: 'The image is blurry.',
+    });
+    expect(await check('2026-06-23')).toEqual(['WEEKLY_REMINDER']); // not the birthday notice, three days late
+    expect(await check('2026-06-30')).toEqual(['WEEKLY_REMINDER']);
+    expect(await check('2026-07-01')).toEqual(['SLA_BREACH']);
+
+    // Then every single day for three months.
+    const later: [string, string][] = [];
+    for (
+      let date = new Date('2026-07-02T00:00:00Z');
+      date <= new Date('2026-09-30T00:00:00Z');
+      date.setUTCDate(date.getUTCDate() + 1)
+    ) {
+      const day = date.toISOString().slice(0, 10);
+      for (const subtype of await check(day)) later.push([day, subtype]);
+    }
+
+    const weekly = ['07-08', '07-15', '07-22', '07-29', '08-05', '08-12', '08-19', '08-26', '09-02', '09-09', '09-16'];
+    expect(later).toEqual([
+      ...weekly.map((day) => [`2026-${day}`, 'OVERDUE_REMINDER']),
+      ['2026-09-18', 'THREE_MONTH_HR_NOTICE'], // 90 days after her birthday, and nothing after it
+    ]);
   });
 });

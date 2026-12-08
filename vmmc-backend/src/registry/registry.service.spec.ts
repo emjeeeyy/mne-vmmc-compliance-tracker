@@ -1,3 +1,4 @@
+import { manilaYear } from '../common/manila-date';
 import { createSupabaseClientMock } from '../test-utils/supabase-chain-mock';
 import { ComplianceRecordService } from '../compliance/compliance-record.service';
 import { SupabaseService } from '../supabase/supabase.service';
@@ -22,11 +23,14 @@ function build(chainResults: { data: unknown; error: unknown }[], signedUrl: { d
   return { service: new RegistryService(supabaseService, complianceRecordService), calls, createSignedUrl, client };
 }
 
-/** Queue order follows getClearanceCertificate top to bottom: employee, record, open cases from earlier years, document, reviewer, signature row. */
+/** The record belongs to this year, whatever year the tests are run in. */
+const YEAR = manilaYear();
+
+/** Queue order follows getClearanceCertificate top to bottom: employee, records, open cases, document, reviewer, signature row. */
 const clearedChain = (overrides: { record?: object; document?: object } = {}) => [
   { data: EMPLOYEE, error: null },
-  { data: { status: 'COMPLIANT', clinical_status: 'COMPLIANT', due_date: '2026-09-30', approved_document_id: 'doc-1', ...overrides.record }, error: null },
-  { data: [], error: null }, // no case left open from an earlier year
+  { data: [{ cycle_year: YEAR, window_open_date: `${YEAR}-09-01`, status: 'COMPLIANT', clinical_status: 'COMPLIANT', due_date: '2026-09-30', approved_document_id: 'doc-1', ...overrides.record }], error: null },
+  { data: [], error: null }, // no case left open on any exam
   { data: { ...DOCUMENT, ...overrides.document }, error: null },
   { data: { full_name: 'Dr. Maria Teresa Ramos', job_title: 'TB DOTS Lead' }, error: null },
   { data: { signature_path: 'admin-1/sig.png' }, error: null },

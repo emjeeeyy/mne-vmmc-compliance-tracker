@@ -8,7 +8,9 @@ import { ApeUploadRow, buildClearanceStatus } from './clearance-status';
 import { exposureFollowUp, FollowUpRow, latestPerVaccine, nextDose } from './upcoming';
 import { ACTIVE_STATUS } from '../common/employment-status';
 import { manilaDayStart, manilaYear, todayInManila } from '../common/manila-date';
-import { earlierOpenCases } from '../common/open-cases';
+import { openCases } from '../common/open-cases';
+import { readPages } from '../common/read-pages';
+import { currentExam, currentExams, examForUpload, examYears } from '../compliance/current-exam';
 
 const MONTH_LABELS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
@@ -21,7 +23,10 @@ interface RecordRow {
   birthday_date: string;
   window_open_date: string;
   employee_id: string;
+  cycle_year: number;
 }
+
+const RECORD_COLUMNS = 'id, cycle_year, status, clinical_status, cleared_at, due_date, birthday_date, window_open_date, employee_id';
 
 /** The last date of a month (YYYY-MM-DD). */
 function lastDayOfMonth(year: number, monthIndex: number): string {
@@ -276,6 +281,7 @@ export class DashboardService {
 
   private async getStaffOverview(currentUser: EmployeeContext): Promise<StaffOverview> {
     const client = this.supabaseService.getClient();
+    const today = todayInManila();
     const cycleYear = manilaYear();
 
     // Independent of each other — run in parallel rather than paying round trips in sequence.
@@ -286,11 +292,11 @@ export class DashboardService {
       { data: doses, error: dosesError },
       { data: immunizationUploads, error: immunizationUploadsError },
       { data: apeUploads, error: apeUploadsError },
-      openFromBefore,
+      open,
       { data: exposures, error: exposuresError },
     ] = await Promise.all([
       client.from('departments').select('name, code').eq('id', currentUser.departmentId).maybeSingle(),
-      this.fetchRecords(cycleYear, currentUser.departmentId),
+      this.fetchRecords(examYears(today), currentUser.departmentId),
       // Everything this person has on file for these two categories (a handful of rows each), newest first:
       // `pickTiter` / `pickImmunization` decide which row speaks for the category.
       client
@@ -319,7 +325,7 @@ export class DashboardService {
         .eq('doc_type', 'APE')
         .order('uploaded_at', { ascending: false })
         .returns<ApeUploadRow[]>(),
-      earlierOpenCases(client, cycleYear, currentUser.id),
+      openCases(client, currentUser.id),
       // The person's own exposures, only for the follow-up date.
       client.from('pep_logs').select('prophylaxis_status, follow_up_date').eq('employee_id', currentUser.id).returns<FollowUpRow[]>(),
     ]);
@@ -328,9 +334,15 @@ export class DashboardService {
     if (failedRead) throw failedRead;
 
     // The department figures are the unit head's view; plain staff see only their own record (paper p.15).
-    const figures = currentUser.role === 'UNIT_HEAD' ? await this.departmentFigures(cycleYear, deptRecords) : null;
+    const figures =
+      currentUser.role === 'UNIT_HEAD'
+        ? await this.departmentFigures(cycleYear, deptRecords.filter((r) => r.cycle_year === cycleYear), currentExams(deptRecords, today))
+        : null;
 
-    const own = deptRecords.find((r) => r.employee_id === currentUser.id) ?? null;
+    const mine = deptRecords.filter((r) => r.employee_id === currentUser.id);
+    // A file sent early for the next exam shows at once ("waiting for review"), not hidden behind last year's clearance.
+    const sentEarly = examForUpload(mine, today);
+    const own = sentEarly && apeUploads?.some((u) => u.compliance_record_id === sentEarly.id) ? sentEarly : currentExam(mine, today);
     const nextDue = own
       ? {
           date: own.due_date,
@@ -340,10 +352,10 @@ export class DashboardService {
       : null;
 
     const clearance = buildClearanceStatus({
-      cycleYear,
+      cycleYear: own?.cycle_year ?? cycleYear,
       record: own,
       uploads: apeUploads ?? [],
-      earlierOpenCase: openFromBefore.size > 0,
+      openCase: open.size > 0,
     });
     const screeningProgress = buildScreeningProgress(
       own,
@@ -374,13 +386,14 @@ export class DashboardService {
     };
   }
 
-  /** What a unit head sees about their own section, from this year's records already read. */
-  private async departmentFigures(cycleYear: number, deptRecords: RecordRow[]) {
-    const registryCompliance = deptRecords.filter((r) => r.status === 'COMPLIANT').length;
+  /** What a unit head sees about their own section, from records already read: the rate and trend are this calendar year's
+   * (`yearRecords`), what needs doing is where each person stands today (`standing`). */
+  private async departmentFigures(cycleYear: number, yearRecords: RecordRow[], standing: RecordRow[]) {
+    const registryCompliance = yearRecords.filter((r) => r.status === 'COMPLIANT').length;
 
     // Filtering embedded-relation columns directly is fragile (see ComplianceRecordService) —
     // resolve the department's employee ids first, then filter documents on the plain column.
-    const deptEmployeeIds = deptRecords.map((r) => r.employee_id);
+    const deptEmployeeIds = standing.map((r) => r.employee_id);
     const { count: reportsVerifiedToday } = deptEmployeeIds.length
       ? await this.supabaseService
           .getClient()
@@ -393,53 +406,49 @@ export class DashboardService {
 
     return {
       department: {
-        complianceRate: deptRecords.length > 0 ? Math.round((registryCompliance / deptRecords.length) * 100) : 0,
-        pendingStaffCount: deptRecords.filter((r) => r.status === 'PENDING' || r.status === 'NON_COMPLIANT').length,
+        complianceRate: yearRecords.length > 0 ? Math.round((registryCompliance / yearRecords.length) * 100) : 0,
+        pendingStaffCount: standing.filter((r) => r.status === 'PENDING' || r.status === 'NON_COMPLIANT').length,
       },
       totals: {
-        urgentActiveActions: deptRecords.filter((r) => r.status === 'OVERDUE' || r.clinical_status === 'CRITICAL').length,
+        urgentActiveActions: standing.filter((r) => r.status === 'OVERDUE' || r.clinical_status === 'CRITICAL').length,
         registryCompliance,
         reportsVerifiedToday: reportsVerifiedToday ?? 0,
-        monthlyTrend: this.buildMonthlyTrend(cycleYear, deptRecords),
+        monthlyTrend: this.buildMonthlyTrend(cycleYear, yearRecords),
       },
     };
   }
 
   private async getAdminOverview(): Promise<AdminOverview> {
+    const today = todayInManila();
     const cycleYear = manilaYear();
     const client = this.supabaseService.getClient();
 
-    const [{ data: employeeRows }, { data: recordRows, error }, { data: previousRows }, acknowledgment, openFromBefore] = await Promise.all([
+    const [{ data: employeeRows }, recordRows, acknowledgment, open] = await Promise.all([
       client
         .from('employees')
         .select('id, employee_id, full_name, departments!employees_department_id_fkey ( name, code )')
         .eq('employment_status', ACTIVE_STATUS)
         .neq('role', SCREENING_EXEMPT_ROLE)
         .returns<AdminEmployeeRow[]>(),
-      client
-        .from('compliance_records')
-        .select('id, status, clinical_status, cleared_at, due_date, birthday_date, window_open_date, employee_id')
-        .eq('cycle_year', cycleYear)
-        .returns<(RecordRow & { id: string })[]>(),
-      client.from('compliance_records').select('status, employee_id').eq('cycle_year', cycleYear - 1).returns<{ status: string; employee_id: string }[]>(),
+      readPages<RecordRow>((from, to) =>
+        client.from('compliance_records').select(RECORD_COLUMNS).in('cycle_year', examYears(today)).order('id').range(from, to).returns<RecordRow[]>(),
+      ),
       this.getAcknowledgmentStats(cycleYear),
-      earlierOpenCases(client, cycleYear),
+      openCases(client),
     ]);
-    if (error) throw error;
     const sla = await this.slaSettingsService.getApe();
     const employees = employeeRows ?? [];
     const activeIds = new Set(employees.map((e) => e.id));
     // Same scope as before: only active employees' records count toward any figure on this page.
-    const records = (recordRows ?? []).filter((r) => activeIds.has(r.employee_id));
-    const previous = (previousRows ?? []).filter((r) => activeIds.has(r.employee_id));
+    const active = recordRows.filter((r) => activeIds.has(r.employee_id));
+    // Yearly figures count that calendar year's exams; the buckets and the follow-up list are where people stand today.
+    const records = active.filter((r) => r.cycle_year === cycleYear);
+    const previous = active.filter((r) => r.cycle_year === cycleYear - 1);
     const totalPersonnel = employees.length;
     const compliant = records.filter((r) => r.status === 'COMPLIANT').length;
     const rate = records.length > 0 ? Math.round((compliant / records.length) * 100) : 0;
-    // People, not records: a case still open from an earlier year counts too (common/open-cases.ts).
-    const criticalCases = new Set([
-      ...records.filter((r) => r.clinical_status === 'CRITICAL').map((r) => r.employee_id),
-      ...[...openFromBefore.keys()].filter((id) => activeIds.has(id)),
-    ]).size;
+    // People, not records: a case still open on any exam counts (common/open-cases.ts).
+    const criticalCases = [...open.keys()].filter((id) => activeIds.has(id)).length;
 
     const monthlyBreakdown = this.buildMonthlyTrend(cycleYear, records);
     const trendDelta =
@@ -447,7 +456,7 @@ export class DashboardService {
         ? monthlyBreakdown[monthlyBreakdown.length - 1].value - monthlyBreakdown[monthlyBreakdown.length - 2].value
         : 0;
 
-    const breakdown = buildAdminBreakdown(records, employees);
+    const breakdown = buildAdminBreakdown(currentExams(active, today), employees);
     const previousCycleRate =
       previous.length > 0 ? Math.round((previous.filter((r) => r.status === 'COMPLIANT').length / previous.length) * 100) : null;
 
@@ -507,7 +516,7 @@ export class DashboardService {
    * since they've already fetched the same records for their own stats — fetching twice per
    * request was the main cause of /dashboard/overview's slow response time. */
   private async computeMonthlyTrend(cycleYear: number, departmentId?: string): Promise<MonthlyPoint[]> {
-    const records = await this.fetchRecords(cycleYear, departmentId);
+    const records = await this.fetchRecords([cycleYear], departmentId);
     return this.buildMonthlyTrend(cycleYear, records);
   }
 
@@ -529,7 +538,7 @@ export class DashboardService {
   /** Resolves active employee ids first, then filters compliance_records on the plain
    * employee_id column — filtering an embedded relation's columns directly is fragile
    * (see ComplianceRecordService), so this side-steps that entirely. */
-  private async fetchRecords(cycleYear: number, departmentId?: string): Promise<RecordRow[]> {
+  private async fetchRecords(cycleYears: number[], departmentId?: string): Promise<RecordRow[]> {
     const client = this.supabaseService.getClient();
 
     let employeeQuery = client.from('employees').select('id').eq('employment_status', ACTIVE_STATUS).neq('role', SCREENING_EXEMPT_ROLE);
@@ -540,14 +549,16 @@ export class DashboardService {
     const employeeIds = (employees ?? []).map((e) => e.id);
     if (employeeIds.length === 0) return [];
 
-    const { data, error } = await client
-      .from('compliance_records')
-      .select('id, status, clinical_status, cleared_at, due_date, birthday_date, window_open_date, employee_id')
-      .eq('cycle_year', cycleYear)
-      .in('employee_id', employeeIds)
-      .returns<RecordRow[]>();
-    if (error) throw error;
-    return data ?? [];
+    return readPages<RecordRow>((from, to) =>
+      client
+        .from('compliance_records')
+        .select(RECORD_COLUMNS)
+        .in('cycle_year', cycleYears)
+        .in('employee_id', employeeIds)
+        .order('id')
+        .range(from, to)
+        .returns<RecordRow[]>(),
+    );
   }
 
   private computeProgressPercent(record: RecordRow): number {

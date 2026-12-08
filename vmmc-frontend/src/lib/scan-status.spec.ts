@@ -3,12 +3,12 @@ import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
 import { describeLastScan, describeScanResult, readLastScan, type LastScan } from './scan-status'
 
-const scan = (over: Partial<LastScan> = {}): LastScan => ({ finishedAt: '2026-12-07T16:00:09Z', trigger: 'nightly', completed: true, recordsProcessed: 23, failed: 0, skipped: [], ...over })
+const scan = (over: Partial<LastScan> = {}): LastScan => ({ finishedAt: '2026-12-08T00:00:09Z', trigger: 'nightly', completed: true, recordsProcessed: 23, failed: 0, skipped: [], ...over })
 const SAME_DAY = new Date('2026-12-08T10:00:00+08:00')
 
 describe('describeLastScan', () => {
   it('says when it ran, in Manila time, how it was started and how many records it checked', () => {
-    expect(describeLastScan(scan(), SAME_DAY)).toEqual({ text: 'Last scan: Dec 8, 2026, 12:00 AM (nightly). 23 records checked.', tone: 'ok' })
+    expect(describeLastScan(scan(), SAME_DAY)).toEqual({ text: 'Last scan: Dec 8, 2026, 8:00 AM (daily). 23 records checked.', tone: 'ok' })
   })
 
   it('names the other ways a scan is started', () => {
@@ -23,13 +23,24 @@ describe('describeLastScan', () => {
   })
 
   it('warns when the last scan did not finish', () => {
-    expect(describeLastScan(scan({ completed: false, recordsProcessed: 0 }), SAME_DAY)).toEqual({ text: 'The last scan (Dec 8, 2026, 12:00 AM) did not finish. Run it again.', tone: 'warning' })
+    expect(describeLastScan(scan({ completed: false, recordsProcessed: 0 }), SAME_DAY)).toEqual({ text: 'The last scan (Dec 8, 2026, 8:00 AM) did not finish. Run it again.', tone: 'warning' })
   })
 
-  it('warns when no scan has run today in Manila', () => {
-    const line = describeLastScan(scan(), new Date('2026-12-09T00:30:00+08:00'))
+  it('warns when no scan has run today in Manila, once the 8 a.m. check is behind us', () => {
+    const line = describeLastScan(scan(), new Date('2026-12-09T08:30:00+08:00'))
     expect(line.tone).toBe('warning')
     expect(line.text).toContain('No scan has run today.')
+  })
+
+  // The server checks at 8 a.m.: from midnight until then, yesterday's check is the latest there can be.
+  it('does not warn in the night or early morning that today has no scan yet', () => {
+    for (const time of ['00:30', '07:59']) {
+      expect(describeLastScan(scan(), new Date(`2026-12-09T${time}:00+08:00`)).tone).toBe('ok')
+    }
+  })
+
+  it('does warn before 8 a.m. when yesterday had no scan either', () => {
+    expect(describeLastScan(scan(), new Date('2026-12-10T07:00:00+08:00')).text).toContain('No scan has run today.')
   })
 
   it('says so when nothing has ever been recorded', () => {

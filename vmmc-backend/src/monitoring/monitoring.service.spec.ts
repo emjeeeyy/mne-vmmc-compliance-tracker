@@ -1,3 +1,4 @@
+import { manilaYear, todayInManila } from '../common/manila-date';
 import { Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuditService } from '../audit/audit.service';
@@ -9,7 +10,9 @@ import { PepLogsService } from '../tracking/pep-logs.service';
 import { EventClassifierService } from './event-classifier.service';
 import { MonitoringService } from './monitoring.service';
 
-const RECORD = { id: 'record-1', employee_id: 'staff-1', cycle_year: 2026, birthday_date: '2026-06-15', window_open_date: '2026-06-01', due_date: '2026-06-30', status: 'PENDING', clinical_status: 'PENDING' };
+// This year's record, whatever year the tests are run in: the scan works on the exam each person is on today.
+const YEAR = manilaYear();
+const RECORD = { id: 'record-1', employee_id: 'staff-1', cycle_year: YEAR, birthday_date: `${YEAR}-06-15`, window_open_date: `${YEAR}-06-01`, due_date: `${YEAR}-06-30`, status: 'PENDING', clinical_status: 'PENDING' };
 
 /** A row of the "left out of the exam scan" query: an administrator, or anyone who is not active. */
 const admin = (id: string) => ({ id, role: 'ADMIN', employment_status: 'ACTIVE' });
@@ -34,6 +37,9 @@ function build(chain: ChainResult[], overdue: { pep?: unknown[]; doses?: unknown
   const service = new MonitoringService(supabaseService, complianceRecordService, eventClassifier, pepLogs, immunizations, audit, config);
   return { service, client, calls, classify, classifyPepFollowUp, classifyImmunizationOverdue, ensureCurrentCycleRecords, findOverdueFollowUps, log };
 }
+
+/** The settings of the hosted server. */
+const HOSTED = { NODE_ENV: 'production' };
 
 /** The `.not` spy of the compliance_records query (the second `.from()` call). */
 const recordQueryNot = (client: { from: unknown }) => ((client.from as jest.Mock).mock.results[1].value as { not: jest.Mock }).not;
@@ -154,13 +160,13 @@ describe('MonitoringService.runScan - new hires', () => {
 
     await service.runScan();
 
-    expect(ensureCurrentCycleRecords).toHaveBeenCalledWith(undefined, { force: true });
+    expect(ensureCurrentCycleRecords).toHaveBeenCalledWith(todayInManila(), { force: true });
   });
 });
 
 /** The two reads every scan starts with: who is left out, and the records to check. */
 const scanReads = (records: unknown[] = [RECORD]): ChainResult[] => [{ data: [], error: null }, { data: records, error: null }];
-const records = (...ids: string[]) => ids.map((id) => ({ ...RECORD, id }));
+const records = (...ids: string[]) => ids.map((id) => ({ ...RECORD, id, employee_id: `staff-${id}` })); // one person each
 const stored = (log: jest.Mock) => log.mock.calls[0][0].after;
 
 describe('MonitoringService.runScan - one failure never stops the rest', () => {
@@ -229,8 +235,8 @@ describe('MonitoringService.runScan - each run is written down', () => {
     });
   });
 
-  it('marks the midnight run as nightly', async () => {
-    const { service, log } = build(scanReads());
+  it('marks the daily run as "nightly", the name it is stored under', async () => {
+    const { service, log } = build(scanReads(), {}, HOSTED);
     await service.scheduledScan();
     expect(stored(log)).toMatchObject({ trigger: 'nightly', completed: true });
   });
@@ -241,8 +247,8 @@ describe('MonitoringService.runScan - each run is written down', () => {
     expect(stored(log)).toMatchObject({ completed: false, recordsProcessed: 0 });
   });
 
-  it('the midnight run never crashes the server when the scan cannot start', async () => {
-    const { service } = build([{ data: null, error: { message: 'db down' } }]);
+  it('the daily run never crashes the server when the scan cannot start', async () => {
+    const { service } = build([{ data: null, error: { message: 'db down' } }], {}, HOSTED);
     await expect(service.scheduledScan()).resolves.toBeUndefined();
   });
 
@@ -296,9 +302,24 @@ describe('MonitoringService - catching up after a restart', () => {
   });
 
   it('when switched on, looks for a finished scan at start-up', () => {
-    const { service, calls } = build([finishedAt(new Date().toISOString())], {}, { SCAN_CATCH_UP: 'true' });
+    jest.useFakeTimers({ now: NOW });
+    const { service, calls } = build([finishedAt(NOW.toISOString())], {}, { SCAN_CATCH_UP: 'true' });
     service.onApplicationBootstrap();
     expect(calls).toEqual(['audit_logs']);
+    jest.useRealTimers();
+  });
+
+  // A catch-up sends texts, so it keeps to the daytime. Outside it, the next 8 a.m. check does the work.
+  it.each([['07:59'], ['00:30'], ['20:00'], ['23:30']])('does not run one at %s in Manila, not even a look', async (time) => {
+    const { service, calls } = build([]);
+    await service.catchUpIfMissed(new Date(`2026-12-08T${time}:00+08:00`));
+    expect(calls).toEqual([]);
+  });
+
+  it.each([['08:00'], ['19:59']])('does run one at %s in Manila', async (time) => {
+    const { service, log } = build([{ data: null, error: null }, ...scanReads()]);
+    await service.catchUpIfMissed(new Date(`2026-12-08T${time}:00+08:00`));
+    expect(stored(log)).toMatchObject({ trigger: 'catch-up', completed: true });
   });
 
   it.each([
@@ -330,13 +351,46 @@ describe('MonitoringService - catching up after a restart', () => {
   });
 });
 
+describe('MonitoringService - the daily check runs by itself on the hosted server only, at 8 a.m.', () => {
+  // It used to run at midnight, so reminders were texted at 12 a.m., and any running copy did it: a laptop left on overnight
+  // messaged real staff, because every copy uses the same database.
+  beforeEach(() => jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined));
+  afterEach(() => jest.restoreAllMocks());
+
+  it('is scheduled for 8 a.m. Manila time', () => {
+    expect(Reflect.getMetadata('SCHEDULE_CRON_OPTIONS', MonitoringService.prototype.scheduledScan)).toEqual({ cronTime: '0 08 * * *', timeZone: 'Asia/Manila' });
+  });
+
+  it.each([[HOSTED], [{ SCAN_CATCH_UP: 'true' }]])('runs with %j', async (env) => {
+    const { service, log } = build(scanReads(), {}, env as Record<string, string>);
+    await service.scheduledScan();
+    expect(stored(log)).toMatchObject({ trigger: 'nightly', completed: true });
+  });
+
+  it.each([[{}], [{ NODE_ENV: 'development' }], [{ NODE_ENV: 'development', SCAN_CATCH_UP: 'false' }]])('does nothing on a developer copy (%j)', async (env) => {
+    const { service, calls, log } = build([], {}, env as Record<string, string>);
+    await service.scheduledScan();
+    expect(calls).toEqual([]);
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('says at start-up that this copy does not check by itself, so a wrongly set up server is noticed', () => {
+    const note = jest.spyOn(Logger.prototype, 'log');
+    build([], {}, { NODE_ENV: 'development' }).service.onApplicationBootstrap();
+    expect(note).toHaveBeenCalledWith(expect.stringContaining('does not run by itself'));
+    note.mockClear();
+    build([], {}, HOSTED).service.onApplicationBootstrap();
+    expect(note).not.toHaveBeenCalled();
+  });
+});
+
 describe('MonitoringService.runScan - the new year starts at Manila midnight', () => {
   afterEach(() => jest.useRealTimers());
 
-  it('scans the new year\'s records in the midnight run of 1 January (16:00 on 31 December in UTC)', async () => {
+  it('reads last year, this year and next year, counted from Manila midnight (16:00 on 31 December in UTC)', async () => {
     jest.useFakeTimers({ now: new Date('2026-12-31T16:00:00Z') });
     const { service, client } = build(scanReads([]));
     await service.runScan('nightly');
-    expect(((client.from as jest.Mock).mock.results[1].value as { eq: jest.Mock }).eq).toHaveBeenCalledWith('cycle_year', 2027);
+    expect(((client.from as jest.Mock).mock.results[1].value as { in: jest.Mock }).in).toHaveBeenCalledWith('cycle_year', [2026, 2027, 2028]);
   });
 });

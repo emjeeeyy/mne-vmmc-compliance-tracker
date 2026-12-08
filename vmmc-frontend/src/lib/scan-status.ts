@@ -10,7 +10,10 @@ export interface LastScan {
   skipped: string[]
 }
 
-const STARTED = { nightly: 'nightly', manual: 'started by an administrator', 'catch-up': 'run after a restart' } as const
+/** The server checks every day at this hour, Manila time, and stores that run as "nightly" (it used to be at midnight). */
+const DAILY_SCAN_HOUR = 8
+
+const STARTED = { nightly: 'daily', manual: 'started by an administrator', 'catch-up': 'run after a restart' } as const
 
 /** `undefined` means the server could not say (an older server, or an unexpected answer); `null` means no scan yet. */
 export function readLastScan(raw: unknown): LastScan | null | undefined {
@@ -48,7 +51,9 @@ export function describeLastScan(scan: LastScan | null, now: Date = new Date()):
   if (!scan.completed) return { text: `The last scan (${when}) did not finish. Run it again.`, tone: 'warning' }
 
   const missed = problems(scan.failed, scan.skipped)
-  const stale = todayInManila(new Date(scan.finishedAt)) < todayInManila(now) ? ' No scan has run today.' : ''
+  // Before the daily hour, the latest check there can be is yesterday's.
+  const expected = todayInManila(new Date(now.getTime() - DAILY_SCAN_HOUR * 60 * 60 * 1000))
+  const stale = todayInManila(new Date(scan.finishedAt)) < expected ? ' No scan has run today.' : ''
   return {
     text: `Last scan: ${when} (${STARTED[scan.trigger] ?? scan.trigger}). ${counted(scan.recordsProcessed, 'record')} checked.${missed}${stale}`,
     tone: missed || stale ? 'warning' : 'ok',

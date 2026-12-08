@@ -158,7 +158,7 @@ export class ChangeRequestsService {
     return this.toResponse(data);
   }
 
-  /** A new birth date moves this year's exam window and deadline. If that fails, the request stays pending (nothing is marked
+  /** A new birth date moves the exam's window and deadline. If that fails, the request stays pending (nothing is marked
    * approved) and the admin sees why, rather than the birth date changing while the deadline silently stays on the old month.
    * Approving again is safe: the employee update is the same value and the dates are recomputed from it. */
   private async refreshExamDates(request: ChangeRequestRow) {

@@ -23,7 +23,7 @@ const upload = (review_status: string, over: Record<string, unknown> = {}) => ({
   ...over,
 });
 const status = (input: Partial<Parameters<typeof buildClearanceStatus>[0]> = {}) =>
-  buildClearanceStatus({ cycleYear: 2026, record: record(), uploads: [], earlierOpenCase: false, today: '2026-11-15', ...input });
+  buildClearanceStatus({ cycleYear: 2026, record: record(), uploads: [], openCase: false, today: '2026-11-15', ...input });
 
 describe('buildClearanceStatus', () => {
   it('between the first reminder and the deadline, with nothing sent, is due soon', () => {
@@ -123,6 +123,17 @@ describe('buildClearanceStatus', () => {
     expect(status({ uploads: [unlinked('2025-12-30T00:00:00.000Z')] }).state).toBe('DUE_SOON');
   });
 
+  it('counts an unlinked file for the exam shown when that exam is from another year', () => {
+    const unlinked = (uploaded_at: string) => upload('PENDING', { compliance_record_id: null, uploaded_at });
+    // Last year's exam, still unfinished in January: the late file counts, and so does one sent back then.
+    const late = { record: record({ status: 'OVERDUE', window_open_date: '2025-12-01', due_date: '2025-12-31' }), cycleYear: 2025, today: '2026-01-10' };
+    expect(status({ ...late, uploads: [unlinked('2026-01-05T02:00:00.000Z')] }).submission).toBe('PENDING');
+    expect(status({ ...late, uploads: [unlinked('2025-12-20T02:00:00.000Z')] }).submission).toBe('PENDING');
+    // Next year's exam, open since December: a file sent in December counts.
+    const early = { record: record({ window_open_date: '2026-12-22', due_date: '2027-01-31' }), cycleYear: 2027, today: '2026-12-23' };
+    expect(status({ ...early, uploads: [unlinked('2026-12-23T02:00:00.000Z')] }).submission).toBe('PENDING');
+  });
+
   it('a positive result not yet closed is under clinical review, whatever else is true', () => {
     const critical = record({ clinical_status: 'CRITICAL' });
     expect(status({ record: critical }).state).toBe('CLINICAL_REVIEW');
@@ -134,8 +145,8 @@ describe('buildClearanceStatus', () => {
   });
 
   it('a case still open from an earlier year is under clinical review even after a clean exam this year', () => {
-    expect(status({ record: record({ status: 'COMPLIANT' }), earlierOpenCase: true }).state).toBe('CLINICAL_REVIEW');
-    expect(status({ record: null, earlierOpenCase: true }).state).toBe('CLINICAL_REVIEW');
+    expect(status({ record: record({ status: 'COMPLIANT' }), openCase: true }).state).toBe('CLINICAL_REVIEW');
+    expect(status({ record: null, openCase: true }).state).toBe('CLINICAL_REVIEW');
   });
 
   it('with no record for this year there is no schedule yet', () => {

@@ -6,6 +6,8 @@ import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { BiologicalMatrixRow, ClearanceSummaryRow, DelinquencyRow, PiiIndexRow } from './types';
 import { ACTIVE_STATUS } from '../common/employment-status';
 import { daysFromTo, manilaYear, todayInManila } from '../common/manila-date';
+import { readPages } from '../common/read-pages';
+import { currentExams, examYears } from '../compliance/current-exam';
 
 @Injectable()
 export class ReportsService {
@@ -14,7 +16,7 @@ export class ReportsService {
   async getDelinquencyLog(currentUser: EmployeeContext, department?: string): Promise<DelinquencyRow[]> {
     const departmentId = await this.resolveScopedDepartmentId(currentUser, department);
     const client = this.supabaseService.getClient();
-    const cycleYear = manilaYear();
+    const today = todayInManila();
 
     let employeeQuery = client
       .from('employees')
@@ -26,18 +28,23 @@ export class ReportsService {
     if (!employees || employees.length === 0) return [];
 
     const employeeIds = employees.map((e) => e.id);
-    const { data: records, error } = await client
-      .from('compliance_records')
-      .select('employee_id, status, due_date')
-      .eq('cycle_year', cycleYear)
-      .in('employee_id', employeeIds)
-      .in('status', ['NON_COMPLIANT', 'OVERDUE']);
-    if (error) throw error;
+    type LateRow = { employee_id: string; cycle_year: number; window_open_date: string; status: string; due_date: string };
+    const records = await readPages<LateRow>((from, to) =>
+      client
+        .from('compliance_records')
+        .select('employee_id, cycle_year, window_open_date, status, due_date')
+        .in('cycle_year', examYears(today))
+        .in('employee_id', employeeIds)
+        .order('id')
+        .range(from, to)
+        .returns<LateRow[]>(),
+    );
+    // Who is behind today, on the exam they are on, whichever year it is from.
+    const late = currentExams(records, today).filter((r) => r.status === 'NON_COMPLIANT' || r.status === 'OVERDUE');
 
-    const today = todayInManila();
     const employeesById = new Map(employees.map((e) => [e.id, e]));
 
-    return (records ?? []).map((r) => {
+    return late.map((r) => {
       const employee = employeesById.get(r.employee_id);
       const dept = Array.isArray(employee?.departments) ? employee?.departments[0] : employee?.departments;
       return {

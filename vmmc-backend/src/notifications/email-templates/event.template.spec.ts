@@ -226,3 +226,70 @@ describe('buildEventEmail: the details box keeps its side padding on every row',
     }
   });
 });
+
+describe('buildEventEmail: the birthday reminder', () => {
+  // The deadline is the end of the birth month. This email used to say the clearance was due on the birthday itself, and
+  // that no submission would make it "Non-Compliant", which it already was.
+  it('gives the end of the month as the deadline', () => {
+    const email = buildEventEmail({
+      name: 'Ana Reyes',
+      employeeId: 'VMMC-26-0001',
+      subtype: 'BIRTHDAY_DUE',
+      message: 'Your clearance is due by the end of this month.',
+      detectedAt: new Date('2026-06-15T00:00:00.000Z'),
+      dueDate: '2026-06-30',
+      appBaseUrl: 'https://vmmc.example.test',
+    });
+
+    expect(email.subject).toBe(
+      'Your VMMC clearance is due by the end of this month',
+    );
+    expect(email.html).toContain('Due This Month');
+    expect(email.html).toContain('Jun 30, 2026');
+    expect(email.html).toContain('https://vmmc.example.test/upload');
+    expect(`${email.subject} ${email.html}`).not.toMatch(
+      /due today|Today,|Non-Compliant/i,
+    );
+  });
+});
+
+describe('buildEventEmail: the reminders after the deadline', () => {
+  const common = {
+    name: 'Ana Reyes',
+    employeeId: 'VMMC-26-0001',
+    detectedAt: new Date('2026-07-08T00:00:00.000Z'),
+    dueDate: '2026-06-30',
+    appBaseUrl: 'https://vmmc.example.test',
+  };
+
+  it('the weekly one says overdue, shows the deadline that was missed and sends the person to Upload', () => {
+    const email = buildEventEmail({
+      ...common,
+      subtype: 'OVERDUE_REMINDER',
+      message: 'Reminder: your annual clearance is overdue.',
+    });
+
+    expect(email.subject).toBe('Reminder: your VMMC clearance is overdue');
+    expect(email.html).toContain('Your annual clearance is overdue');
+    expect(email.html).toContain('Jun 30, 2026');
+    expect(email.html).toContain('https://vmmc.example.test/upload');
+    expect(email.html).not.toMatch(/still pending/i);
+  });
+
+  it('the three-month one counts from the birthday and claims no 90 days past the deadline', () => {
+    const email = buildEventEmail({
+      ...common,
+      subtype: 'THREE_MONTH_HR_NOTICE',
+      message:
+        'Your clearance is still not approved 3 months after your birthday.',
+      detectedAt: new Date('2026-09-13T00:00:00.000Z'),
+    });
+
+    expect(email.subject).toBe('Action required: clearance still not approved');
+    expect(email.html).toContain('3 Months After Birthday');
+    expect(email.html).toContain('Your clearance is still not approved');
+    expect(`${email.subject} ${email.html}`).not.toMatch(
+      /90\+ Days Overdue|non-compliant for 3 months/i,
+    );
+  });
+});

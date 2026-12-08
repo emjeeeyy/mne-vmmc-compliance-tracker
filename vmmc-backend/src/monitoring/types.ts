@@ -8,6 +8,8 @@ export type EventSubtype =
   | 'FIRST_REMINDER'
   | 'BIRTHDAY_DUE'
   | 'WEEKLY_REMINDER'
+  // The weekly reminder after the deadline, up to the three-month notice. Its own subtype so the words can say "overdue".
+  | 'OVERDUE_REMINDER'
   | 'THREE_MONTH_HR_NOTICE'
   | 'SLA_BREACH'
   | 'CLINICAL_ALERT'

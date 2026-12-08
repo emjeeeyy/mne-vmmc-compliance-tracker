@@ -119,7 +119,7 @@ export function buildApeRows(
   approved: ApprovedApeRow[],
   todayIso = today(),
   closures: ClinicalClosureRow[] = [],
-  openFromBefore: Map<string, number> = new Map(),
+  open: Map<string, number> = new Map(),
 ): ApeRegistryRow[] {
   const recordByEmployee = new Map(records.map((r) => [r.employee_id, r]));
   // Newest exam first, so the first doc seen per employee is their latest.
@@ -139,8 +139,8 @@ export function buildApeRows(
   for (const person of people) {
     const stored = recordByEmployee.get(person.id);
     if (!stored) continue;
-    // A case still open from an earlier year makes the person Critical today (common/open-cases.ts).
-    const openYear = openFromBefore.get(person.id);
+    // A case still open on any exam makes the person Critical today (common/open-cases.ts).
+    const openYear = open.get(person.id);
     const record: CycleRecordRow = openYear ? { ...stored, clinical_status: 'CRITICAL' } : stored;
     const latest = latestByEmployee.get(person.id);
     const approvedDoc = record.approved_document_id ? approvedById.get(record.approved_document_id) : undefined;
@@ -165,7 +165,8 @@ export function buildApeRows(
             clearanceDate: typeof closure?.payload?.clearanceDate === 'string' ? closure.payload.clearanceDate : null,
           }
         : null,
-      earlierCaseYear: stored.clinical_status !== 'CRITICAL' ? (openYear ?? null) : null,
+      // Named only when the open case is from before this year: the Close case window then says it leaves this year's exam alone.
+      earlierCaseYear: openYear && openYear < Number(todayIso.slice(0, 4)) ? openYear : null,
     });
   }
   return sortRegistryRows(rows);

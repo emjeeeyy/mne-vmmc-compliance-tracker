@@ -246,7 +246,7 @@ export function ImportModal({ initialKind, note, onClose, onImported }: {
             <span>{importedMessage(result)}</span>
           </p>
           <p style={{ fontSize: 13, color: '#55667e', lineHeight: 1.5, margin: '10px 0 0' }}>
-            No notice was sent. Anything that is now overdue is picked up by the nightly scan. The registry behind this window has been refreshed.
+            No notice was sent. Anything that is now overdue is picked up by the daily scan. The registry behind this window has been refreshed.
           </p>
           <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 12, marginTop: 22, flexWrap: 'wrap' }}>
             <button type="button" onClick={another} style={secondaryButton}>Import another file</button>

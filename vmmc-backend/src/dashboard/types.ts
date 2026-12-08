@@ -26,7 +26,7 @@ export interface ScreeningProgress {
   items: ScreeningChecklistItem[];
 }
 
-/** Where the person stands this year: the status card at the top of the staff dashboard (`clearance-status.ts`). */
+/** Where the person stands on their exam: the status card at the top of the staff dashboard (`clearance-status.ts`). */
 export interface ClearanceStatus {
   state: 'CLINICAL_REVIEW' | 'CLEARED' | 'OVERDUE' | 'WAITING_REVIEW' | 'SENT_BACK' | 'DUE_SOON' | 'NOT_DUE' | 'NO_SCHEDULE';
   cycleYear: number;
@@ -37,7 +37,7 @@ export interface ClearanceStatus {
   nextDueDate: string | null;
   /** Calendar days from today (Manila) to the deadline; negative once it has passed. */
   daysLeft: number | null;
-  /** What became of this year's X-ray upload. */
+  /** What became of this exam's X-ray upload. */
   submission: 'NONE' | 'PENDING' | 'REJECTED';
   /** The Manila day the waiting upload was sent. */
   sentOn: string | null;

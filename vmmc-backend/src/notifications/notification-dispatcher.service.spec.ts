@@ -7,6 +7,7 @@ import { createSupabaseClientMock } from '../test-utils/supabase-chain-mock';
 import { EmailChannel } from './channels/email.channel';
 import { SmsChannel } from './channels/sms.channel';
 import { NotificationDispatcherService } from './notification-dispatcher.service';
+import { smsText } from './sms-texts';
 
 function serviceWith(result: { data: unknown; error: unknown }) {
   const { client } = createSupabaseClientMock([result]);
@@ -484,5 +485,98 @@ describe('countMineUnread: the number on the bell', () => {
       then: (resolve: (value: unknown) => void) => resolve({ data: null, error: new Error('notifications unreachable') }),
     });
     await expect(serviceOver({ from: () => broken }).countMineUnread('me')).rejects.toThrow('notifications unreachable');
+  });
+});
+
+describe('NotificationDispatcherService: a text carries no health details', () => {
+  function world() {
+    const db = new InMemoryDatabase();
+    db.seed('employees', {
+      id: 'emp-ana',
+      employee_id: 'VMMC-ana',
+      full_name: 'Ana Reyes',
+      email: 'ana@example.test',
+      phone: '09171234567',
+    });
+    const sent = { status: 'SENT', providerRef: null, retryCount: 0 };
+    const sms = { send: jest.fn().mockResolvedValue(sent) };
+    const email = { send: jest.fn().mockResolvedValue(sent) };
+    const service = new NotificationDispatcherService(
+      { getClient: () => db.client } as never,
+      sms as never,
+      email as never,
+      { createForEvent: jest.fn().mockResolvedValue(null) } as never,
+      { get: () => 'https://vmmc.example.test' } as never,
+    );
+    const dispatch = (event_subtype: string, message: string) =>
+      service.handleEvent({
+        id: 'evt-1',
+        employee_id: 'emp-ana',
+        compliance_record_id: null,
+        event_type: 'WARNING',
+        event_subtype,
+        severity: 1,
+        message,
+        detected_at: '2026-12-09T00:00:00.000Z',
+      });
+    const texted = () => (sms.send.mock.calls[0] as [string, string])[1];
+    const emailed = () => (email.send.mock.calls[0] as string[])[2];
+    return { dispatch, texted, emailed };
+  }
+
+  it.each([
+    [
+      'DOCUMENT_REJECTED',
+      'Your submitted document was not approved: the film shows a shadow',
+      'the film shows a shadow',
+    ],
+    [
+      'PEP_FOLLOWUP_MISSED',
+      'Post-exposure prophylaxis follow-up for "Needlestick" (exposed 2026-11-02) is overdue.',
+      'Needlestick',
+    ],
+    [
+      'IMMUNIZATION_OVERDUE',
+      'Next Hepatitis B dose (after dose 2, administered 2026-05-01) is overdue.',
+      'Hepatitis B',
+    ],
+  ])('%s: the email keeps the detail and the text does not', async (subtype, message, detail) => {
+    const w = world();
+
+    await w.dispatch(subtype, message);
+
+    expect(w.emailed()).toContain(detail);
+    expect(w.texted()).toBe(smsText(subtype));
+    expect(w.texted()).not.toContain(detail);
+  });
+
+  it.each([
+    ['BIRTHDAY_DUE', 'due by the end of this month'],
+    ['THREE_MONTH_HR_NOTICE', '3 months after your birthday'],
+    ['OVERDUE_REMINDER', 'your annual clearance is overdue'],
+  ])('%s: the email says "%s"', async (subtype, words) => {
+    const w = world();
+
+    await w.dispatch(subtype, 'The note kept for the record.');
+
+    expect(w.emailed()).toContain(words);
+    expect(w.emailed()).not.toContain('past your deadline');
+  });
+
+  it('does not text the reminder wording that tells of an abnormal result', async () => {
+    const w = world();
+
+    await w.dispatch('CLINICAL_ALERT', 'Approved result is positive.');
+
+    expect(w.texted()).toBe(smsText('CLINICAL_ALERT'));
+    expect(w.texted()).not.toMatch(/result|clinical|positive/i);
+  });
+
+  it('never texts the notice itself, even for a kind of notice it has not met', async () => {
+    const w = world();
+
+    await w.dispatch('SOMETHING_NEW', 'A private detail about Ana.');
+
+    expect(w.texted()).toBe('You have a new notice. Please open the VMMC app.');
   });
 });

@@ -183,7 +183,8 @@ describe('a case left open last year is still shown', () => {
     const world = build();
 
     await expect(world.row(ana)).resolves.toMatchObject({ clinicalStatus: 'CRITICAL', bucket: 'OVERDUE', certificateAvailable: false, earlierCaseYear: 2026 });
-    await expect(world.row(ben)).resolves.toMatchObject({ clinicalStatus: 'PENDING', earlierCaseYear: null });
+    // Ben was cleared in 2026 and is shown so until the 2027 window opens in June (compliance/current-exam.ts).
+    await expect(world.row(ben)).resolves.toMatchObject({ clinicalStatus: 'COMPLIANT', earlierCaseYear: null });
   });
 
   it("names no earlier year when this year's record is Critical itself", async () => {
@@ -195,7 +196,7 @@ describe('a case left open last year is still shown', () => {
 
     const tracker = await world.records.getTracker(head);
     expect(tracker.find((r) => r.employeeId === ana.employeeId)?.clinicalStatus).toBe('CRITICAL');
-    expect(tracker.find((r) => r.employeeId === ben.employeeId)?.clinicalStatus).toBe('PENDING');
+    expect(tracker.find((r) => r.employeeId === ben.employeeId)?.clinicalStatus).toBe('COMPLIANT');
     await expect(world.records.getDossier(ana, ana.id)).resolves.toMatchObject({ clinicalStatus: 'CRITICAL' });
   });
 
@@ -224,7 +225,8 @@ describe('closing a case left open last year', () => {
     expect(world.escalation('2026').status).toBe('RESOLVED');
     expect(world.log).toHaveBeenCalledWith(expect.objectContaining({ action: 'CRITICAL_CASE_CLOSED', entityId: 'ana-2026' }));
     await expect(world.criticalFigure()).resolves.toBe(0);
-    await expect(world.row(ana)).resolves.toMatchObject({ clinicalStatus: 'PENDING', earlierCaseYear: null });
+    // Ana is on the 2026 exam until the June window: cleared by the physician, so no certificate from the positive result.
+    await expect(world.row(ana)).resolves.toMatchObject({ clinicalStatus: 'COMPLIANT', certificateAvailable: false, earlierCaseYear: null });
   });
 
   it("does not tell the person that this year's exam is cleared", async () => {

@@ -1,7 +1,7 @@
 /**
  * Every "today", "this year" and "how many days" in the system is a calendar day in the Philippines, where the hospital is.
- * The server clock runs on UTC, which is still "yesterday" until 8 a.m. in Manila, and the nightly scan runs at midnight
- * Manila, inside those eight hours. Manila is UTC+8 all year (no daylight saving).
+ * The server clock runs on UTC, which is still "yesterday" until 8 a.m. in Manila (the daily scan starts right at that
+ * hour, and used to run at midnight). Manila is UTC+8 all year (no daylight saving).
  */
 const MANILA_OFFSET_MS = 8 * 60 * 60 * 1000;
 const DAY_MS = 24 * 60 * 60 * 1000;
@@ -9,6 +9,11 @@ const DAY_MS = 24 * 60 * 60 * 1000;
 /** The date (YYYY-MM-DD) it is in Manila at this moment. */
 export function todayInManila(now: Date = new Date()): string {
   return new Date(now.getTime() + MANILA_OFFSET_MS).toISOString().slice(0, 10);
+}
+
+/** The hour of the day (0 to 23) it is in Manila. */
+export function manilaHour(now: Date = new Date()): number {
+  return new Date(now.getTime() + MANILA_OFFSET_MS).getUTCHours();
 }
 
 /** The year it is in Manila: the compliance cycle year. */

@@ -10,6 +10,15 @@ import { ComplianceRecordRow, EventSubtype, EventType } from './types';
 
 const MANUAL_REMINDER_COOLDOWN_MS = 24 * 60 * 60 * 1000;
 
+/** How long after the birthday the three-month notice is raised. The weekly "overdue" reminders end there too. */
+const THREE_MONTHS_DAYS = 90;
+
+/** The notices the weekly spacing is counted from. */
+const WEEKLY_CLOCK = ['BIRTHDAY_DUE', 'WEEKLY_REMINDER', 'SLA_BREACH', 'OVERDUE_REMINDER'];
+
+/** A file sent for this exam (only exam uploads are linked to a compliance record) that nobody has reviewed yet. */
+const isWaiting = (files: { review_status: string }[]) => files.some((file) => file.review_status === 'PENDING');
+
 /** What the person is told when their Hep B titer is approved. Neither names the result (see classifyHepBTiterApproved). The
  * follow-up sentence gives no medical advice and names no office: it points to an administrator or the person's physician. */
 export const HEPB_TITER_APPROVED_MESSAGE = 'Your Hep B titer was approved and is now on your record.';
@@ -189,18 +198,26 @@ export class EventClassifierService {
       return emitted;
     }
 
-    // Timeline dimension.
+    // Timeline dimension. Every "please submit" reminder waits while a file of theirs is waiting for review: they have done
+    // their part. The overdue notice and the three-month notice report a missed date, so they go either way.
     if (day > record.due_date) {
+      const daysAfterBirthday = daysFromTo(record.birthday_date, day);
       if (!subtypesSeen.has('SLA_BREACH')) {
         await this.updateRecord(record.id, { status: 'OVERDUE' });
         await this.send(emitted, record, 'EXCEPTION', 'SLA_BREACH', 2, 'Birth-month deadline passed with no approved clearance.');
+      } else if (
+        // The weekly reminders carry on after the deadline, saying "overdue", until the three-month notice takes over.
+        daysAfterBirthday < THREE_MONTHS_DAYS &&
+        (await this.weeklyReminderDue(existingEvents, day)) &&
+        !isWaiting(await this.filesSent(record.id))
+      ) {
+        await this.send(emitted, record, 'WARNING', 'OVERDUE_REMINDER', 1, 'Weekly reminder — clearance is overdue, still no submission.');
       }
 
       // EXCEPTION (not WARNING) — the most severe non-clinical state in the system, and
       // bumping it here also routes it into the escalations queue via the same
       // EXCEPTION handling everything else gets (see NotificationDispatcherService).
-      const daysAfterBirthday = daysFromTo(record.birthday_date, day);
-      if (daysAfterBirthday >= 90 && !subtypesSeen.has('THREE_MONTH_HR_NOTICE')) {
+      if (daysAfterBirthday >= THREE_MONTHS_DAYS && !subtypesSeen.has('THREE_MONTH_HR_NOTICE')) {
         await this.send(
           emitted,
           record,
@@ -211,37 +228,25 @@ export class EventClassifierService {
         );
       }
     } else if (day >= record.birthday_date) {
-      if (!subtypesSeen.has('BIRTHDAY_DUE')) {
-        await this.updateRecord(record.id, { status: 'NON_COMPLIANT' });
-        await this.send(emitted, record, 'WARNING', 'BIRTHDAY_DUE', 1, 'Birthday reached with no submission yet.');
-      } else {
-        // Whether weekly reminders go out at all, and how many days apart, come from the APE SLA row (they used to be a
-        // hard-coded 7). The birthday-day and overdue notices do not depend on this.
-        const sla = await this.slaSettingsService.getApe();
-        const lastReminder = existingEvents?.find(
-          (e) => e.event_subtype === 'BIRTHDAY_DUE' || e.event_subtype === 'WEEKLY_REMINDER',
-        );
-        const daysSince = lastReminder ? daysFromTo(todayInManila(new Date(lastReminder.detected_at)), day) : Infinity;
-        if (sla.weeklyReminderEnabled && daysSince >= sla.weeklyReminderIntervalDays) {
-          await this.send(emitted, record, 'WARNING', 'WEEKLY_REMINDER', 1, 'Weekly reminder — still no submission.');
+      const noBirthdayNotice = !subtypesSeen.has('BIRTHDAY_DUE');
+      if (noBirthdayNotice) await this.updateRecord(record.id, { status: 'NON_COMPLIANT' });
+      const weekly = day !== record.birthday_date && (await this.weeklyReminderDue(existingEvents, day));
+      if (noBirthdayNotice || weekly) {
+        const files = await this.filesSent(record.id);
+        // The birthday notice is a first notice, so on a later day it goes only to someone who has sent nothing (a missed
+        // check). Someone whose file was waiting on the day and turned down afterwards gets the weekly reminder instead.
+        const onBirthday = noBirthdayNotice && (day === record.birthday_date || files.length === 0);
+        if (!isWaiting(files) && (onBirthday || weekly)) {
+          if (onBirthday) await this.send(emitted, record, 'WARNING', 'BIRTHDAY_DUE', 1, 'Birthday reached with no submission yet.');
+          else await this.send(emitted, record, 'WARNING', 'WEEKLY_REMINDER', 1, 'Weekly reminder — still no submission.');
         }
-      }
-
-      const daysAfterBirthday = daysFromTo(record.birthday_date, day);
-      if (daysAfterBirthday >= 90 && !subtypesSeen.has('THREE_MONTH_HR_NOTICE')) {
-        await this.send(
-          emitted,
-          record,
-          'EXCEPTION',
-          'THREE_MONTH_HR_NOTICE',
-          2,
-          'Three months after birthday with no approved clearance — HR follow-up required.',
-        );
       }
     } else if (day >= record.window_open_date) {
       if (!subtypesSeen.has('FIRST_REMINDER')) {
         await this.updateRecord(record.id, { status: 'NON_COMPLIANT' });
-        await this.send(emitted, record, 'WARNING', 'FIRST_REMINDER', 1, 'First reminder — clearance window is now open.');
+        if (!isWaiting(await this.filesSent(record.id))) {
+          await this.send(emitted, record, 'WARNING', 'FIRST_REMINDER', 1, 'First reminder — clearance window is now open.');
+        }
       }
     }
 
@@ -415,6 +420,26 @@ export class EventClassifierService {
       .maybeSingle();
     if (options.failOnError) assertOk(error, 'look up the earlier notice');
     return Boolean(data);
+  }
+
+  /** Whether weekly reminders go out at all, and how many days apart, come from the APE SLA row (they used to be a
+   * hard-coded 7). The birthday-day and overdue notices do not depend on this. `events` is newest first. */
+  private async weeklyReminderDue(events: { event_subtype: string; detected_at: string }[] | null, day: string): Promise<boolean> {
+    const sla = await this.slaSettingsService.getApe();
+    const last = events?.find((event) => WEEKLY_CLOCK.includes(event.event_subtype));
+    const daysSince = last ? daysFromTo(todayInManila(new Date(last.detected_at)), day) : Infinity;
+    return sla.weeklyReminderEnabled && daysSince >= sla.weeklyReminderIntervalDays;
+  }
+
+  /** The exam files sent for this record, whatever became of them. */
+  private async filesSent(recordId: string): Promise<{ review_status: string }[]> {
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from('documents')
+      .select('review_status')
+      .eq('compliance_record_id', recordId);
+    assertOk(error, "read the record's submitted files");
+    return data ?? [];
   }
 
   /** A status change made by the engine. It is saved before its notice is recorded: if the change fails nothing is recorded,

@@ -78,6 +78,8 @@ describe('eventTitle', () => {
   it('names every real event subtype', () => {
     expect(eventTitle('SLA_BREACH')).toBe('Overdue Notice: Birth-Month APE')
     expect(eventTitle('WEEKLY_REMINDER')).toBe('Weekly Reminder: Screening Pending')
+    expect(eventTitle('OVERDUE_REMINDER')).toBe('Weekly Reminder: Clearance Overdue')
+    expect(eventTitle('THREE_MONTH_HR_NOTICE')).toBe('3-Month Notice (HR)') // it is not three months overdue
   })
   it('names the two change-request decisions', () => {
     expect(eventTitle('CHANGE_REQUEST_APPROVED')).toBe('Change Request Approved')

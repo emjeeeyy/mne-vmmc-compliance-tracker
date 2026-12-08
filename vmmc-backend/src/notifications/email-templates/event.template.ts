@@ -67,17 +67,17 @@ const SUBTYPE_CONTENT: Record<string, SubtypeContent> = {
     }),
   },
   BIRTHDAY_DUE: {
-    subject: 'Your VMMC clearance is due today',
+    subject: 'Your VMMC clearance is due by the end of this month',
     tier: 'warning',
-    badgeLabel: 'Due Today',
-    headline: 'Your clearance is due today',
+    badgeLabel: 'Due This Month',
+    headline: 'Your clearance is due by the end of this month',
     rows: (p) => [
       {
-        label: 'Due Date',
-        value: `Today, ${formatDate(p.detectedAt)}`,
+        label: 'Deadline (Your Birth Month)',
+        value: p.dueDate ? formatDate(p.dueDate) : '—',
         emphasis: 'danger',
       },
-      { label: 'If No Submission', value: 'Status → Non-Compliant' },
+      { label: 'Reminder Sent', value: formatDate(p.detectedAt) },
     ],
     cta: (p) => ({
       label: 'Upload Your Results',
@@ -117,11 +117,29 @@ const SUBTYPE_CONTENT: Record<string, SubtypeContent> = {
       href: `${p.appBaseUrl}/upload`,
     }),
   },
-  THREE_MONTH_HR_NOTICE: {
-    subject: 'Action required: 3 months non-compliant',
+  OVERDUE_REMINDER: {
+    subject: 'Reminder: your VMMC clearance is overdue',
     tier: 'exception',
-    badgeLabel: '90+ Days Overdue',
-    headline: "You've been non-compliant for 3 months",
+    badgeLabel: 'Overdue',
+    headline: 'Your annual clearance is overdue',
+    rows: (p) => [
+      {
+        label: 'Deadline',
+        value: p.dueDate ? formatDate(p.dueDate) : '—',
+        emphasis: 'danger',
+      },
+      { label: 'Reminder Sent', value: formatDate(p.detectedAt) },
+    ],
+    cta: (p) => ({
+      label: 'Upload Your Results',
+      href: `${p.appBaseUrl}/upload`,
+    }),
+  },
+  THREE_MONTH_HR_NOTICE: {
+    subject: 'Action required: clearance still not approved',
+    tier: 'exception',
+    badgeLabel: '3 Months After Birthday',
+    headline: 'Your clearance is still not approved',
     rows: (p) => [
       { label: 'Flagged On', value: formatDate(p.detectedAt) },
       { label: 'Status', value: 'Flagged for follow-up' },

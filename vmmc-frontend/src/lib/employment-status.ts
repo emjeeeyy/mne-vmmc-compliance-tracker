@@ -1,5 +1,5 @@
 /** The only employment statuses the system understands. The backend (`common/employment-status.ts`) holds the same list:
- * every report, the nightly scan and the sign-in check treat exactly "ACTIVE" as an active person, so a free-text status
+ * every report, the daily scan and the sign-in check treat exactly "ACTIVE" as an active person, so a free-text status
  * (found in the 3 Dec 2026 review) made someone vanish from the reports while still being texted. "On Leave" is left out
  * until the client says what it should do (open question in docs/HANDOFF.md). */
 export const EMPLOYMENT_STATUS_OPTIONS = [

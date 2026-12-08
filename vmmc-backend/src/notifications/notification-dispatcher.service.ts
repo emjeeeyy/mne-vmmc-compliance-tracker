@@ -14,6 +14,7 @@ import {
   EventEmailParams,
 } from './email-templates/event.template';
 import { escalationNoticeMessage, escalationReason } from './escalation-notice';
+import { smsText } from './sms-texts';
 import { DispatchedEvent } from './types';
 
 interface EmployeeRecipient {
@@ -24,16 +25,19 @@ interface EmployeeRecipient {
   phone: string | null;
 }
 
+/** What the email says for these notices; any other notice is emailed with its own message. Texts: sms-texts.ts. */
 const SUBTYPE_LABELS: Record<string, string> = {
   WINDOW_OPENED: 'Your annual clearance window is now open.',
   CLEARANCE_RECORDED: 'Your medical clearance has been approved.',
   FIRST_REMINDER:
     'Reminder: your annual clearance window is open — please submit your results.',
   BIRTHDAY_DUE:
-    'Your clearance is due today — please submit your results as soon as possible.',
+    'Your clearance is due by the end of this month — please submit your results as soon as possible.',
   WEEKLY_REMINDER: 'Reminder: your annual clearance is still pending.',
+  OVERDUE_REMINDER:
+    'Reminder: your annual clearance is overdue. Please submit your results as soon as possible.',
   THREE_MONTH_HR_NOTICE:
-    "You've been non-compliant for 3 months past your deadline. Your record has been flagged for follow-up — please submit your results immediately to resolve this.",
+    'Your clearance is still not approved 3 months after your birthday, so it is flagged for follow-up. Please submit your results now.',
   SLA_BREACH:
     'Your clearance deadline has passed without an approved submission.',
   CLINICAL_ALERT: 'Your submitted result requires immediate clinical review.',
@@ -254,8 +258,9 @@ export class NotificationDispatcherService {
       result = { status: 'SENT', providerRef: null, retryCount: 0 };
     } else if (channel === 'SMS') {
       recipient = employee.phone;
+      // Never `body`: that is the email's wording, which can name a result, a vaccine or a reviewer's reason.
       result = recipient
-        ? await this.smsChannel.send(recipient, body)
+        ? await this.smsChannel.send(recipient, smsText(event.event_subtype))
         : { status: 'FAILED', providerRef: null, retryCount: 0 };
     } else {
       recipient = employee.email;

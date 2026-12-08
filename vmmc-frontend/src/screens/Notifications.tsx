@@ -30,14 +30,15 @@ const KIND_FILTERS: { key: KindFilter; label: string }[] = [
 
 /** The three tiers the monitoring engine really has (event types INFORMATIONAL / WARNING / EXCEPTION). The mockup's
  * wording was corrected to the real schedule: the window opens 14 days before the birthday, reminders then run on the
- * birthday and weekly, and the deadline is the end of the birth month. There is no mobile push channel.
+ * birthday and weekly (up to the three-month notice, and not while a sent file waits for review: event-classifier.service.ts),
+ * and the deadline is the end of the birth month. There is no mobile push channel.
  * Tier 1 is the Informational events (in-app only): CLEARANCE_RECORDED, and since December 2026 the decision on a request to
  * change account details (CHANGE_REQUEST_APPROVED / CHANGE_REQUEST_REJECTED). The window opening is NOT
  * informational here: it is the first reminder (tier 2), on every channel. This card used to describe a WINDOW_OPENED
  * notice that stopped being sent in November, so it said "not emailed" about the moment an email really goes out. */
 const TIERS: { tag: string; tagBg: string; tagFg: string; iconBg: string; icon: ReactNode; title: string; body: string }[] = [
   { tag: '1. ROUTINE NOTICE', tagBg: '#dff3e6', tagFg: '#00643a', iconBg: '#e3f3e9', icon: <Bell size={20} color="#00703f" fill="#00703f" aria-hidden="true" />, title: 'Clearance & Request Updates', body: 'Logged in the app when an approved clean result is recorded and the staff member becomes compliant, and when a request to change their account details is approved or not approved, and when a Hep B titer or an immunization certificate is approved. None of these needs a response, so they aren’t texted or emailed. (A titer that needs a follow-up is a reminder instead: in-app, by SMS and by email.)' },
-  { tag: '2. FRIENDLY REMINDER', tagBg: '#fff0bd', tagFg: '#764000', iconBg: '#fff0d6', icon: <MessageCircle size={20} color="#c2410c" aria-hidden="true" />, title: 'Reminders Until Cleared', body: 'A first reminder when the window opens, one on the birthday, then weekly until the exam is approved. Sent in-app, by SMS and by email.' },
+  { tag: '2. FRIENDLY REMINDER', tagBg: '#fff0bd', tagFg: '#764000', iconBg: '#fff0d6', icon: <MessageCircle size={20} color="#c2410c" aria-hidden="true" />, title: 'Reminders Until Cleared', body: 'A first reminder when the window opens, one on the birthday, then weekly until the exam is approved, for up to 3 months after the birthday. Paused while a file they sent waits for review. Sent in-app, by SMS and by email.' },
   { tag: '3. OVERDUE ALERT', tagBg: '#ffe0e3', tagFg: '#b42318', iconBg: '#ffe4e6', icon: <AlertTriangle size={20} color="#b42318" fill="#b42318" aria-hidden="true" />, title: 'Overdue Clearance Alert', body: 'Sent to the staff member when the end-of-birth-month deadline passes with no approved clearance. It also opens an escalation, and the Department Head and every Administrator are alerted in the app and by email.' },
 ]
 

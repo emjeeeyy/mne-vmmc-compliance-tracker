@@ -1,7 +1,7 @@
 import { daysFromTo, manilaYear, todayInManila } from '../common/manila-date';
 import type { ClearanceStatus } from './types';
 
-/** This year's compliance record, as far as the status card needs it. */
+/** The compliance record of the exam the person is on, as far as the status card needs it. */
 export interface OwnRecord {
   id: string;
   status: string;
@@ -18,18 +18,18 @@ export interface ApeUploadRow {
   uploaded_at: string;
 }
 
-/** The uploads that belong to this year: linked to this year's record, or not linked yet and sent this year (Manila). */
-function thisCycleUploads(rows: ApeUploadRow[], record: OwnRecord | null, cycleYear: number): ApeUploadRow[] {
+/** The uploads that belong to the exam shown: linked to its record, or not linked yet and sent since its year (Manila). */
+function thisCycleUploads(rows: ApeUploadRow[], record: OwnRecord | null, cycleYear: number, today: string): ApeUploadRow[] {
+  // Next year's exam can be the one shown in December, so "since its year" is never later than this year.
+  const since = Math.min(cycleYear, Number(today.slice(0, 4)));
   return rows
-    .filter((row) =>
-      row.compliance_record_id ? row.compliance_record_id === record?.id : manilaYear(new Date(row.uploaded_at)) === cycleYear,
-    )
+    .filter((row) => (row.compliance_record_id ? row.compliance_record_id === record?.id : manilaYear(new Date(row.uploaded_at)) >= since))
     .sort((a, b) => b.uploaded_at.localeCompare(a.uploaded_at));
 }
 
 /**
- * The one answer behind the staff dashboard's status card and its X-ray row: where the person stands this year.
- * The order matters, first match wins: a positive result that is not closed (this year's or an earlier one) outranks
+ * The one answer behind the staff dashboard's status card and its X-ray row: where the person stands on their exam.
+ * The order matters, first match wins: a positive result that is not closed (this exam's or another's) outranks
  * "cleared"; past the deadline stays overdue until something is approved (the paper's rule), even while an upload waits.
  * A pure function (no database), like `buildScreeningProgress`.
  */
@@ -37,21 +37,21 @@ export function buildClearanceStatus(input: {
   cycleYear: number;
   record: OwnRecord | null;
   uploads: ApeUploadRow[];
-  /** A Critical case still open from before this year (`common/open-cases.ts`). */
-  earlierOpenCase: boolean;
+  /** A Critical case still open on any exam (`common/open-cases.ts`). */
+  openCase: boolean;
   today?: string;
 }): ClearanceStatus {
-  const { cycleYear, record, earlierOpenCase } = input;
+  const { cycleYear, record, openCase } = input;
   const today = input.today ?? todayInManila();
 
-  const uploads = thisCycleUploads(input.uploads, record, cycleYear);
+  const uploads = thisCycleUploads(input.uploads, record, cycleYear, today);
   const waiting = uploads.find((u) => u.review_status === 'PENDING');
   // Once something was approved, an older rejection is history, not something to resend.
   const rejected = uploads.some((u) => u.review_status === 'APPROVED') ? undefined : uploads.find((u) => u.review_status === 'REJECTED');
   const submission: ClearanceStatus['submission'] = waiting ? 'PENDING' : rejected ? 'REJECTED' : 'NONE';
 
   const state: ClearanceStatus['state'] =
-    record?.clinical_status === 'CRITICAL' || earlierOpenCase
+    record?.clinical_status === 'CRITICAL' || openCase
       ? 'CLINICAL_REVIEW'
       : record?.status === 'COMPLIANT'
         ? 'CLEARED'
