@@ -95,6 +95,8 @@ getPreciseRole(): 'STAFF' | 'UNIT_HEAD' | 'ADMIN' | null   // the real backend-c
 ```
 `UNIT_HEAD` always maps to the `'staff'` door (dept-scoped staff UI) in `getRole()` — the finer STAFF-vs-UNIT_HEAD distinction *within* that door (e.g. "does this user see the department-wide Compliance Tracker or only their own dossier") is handled by components calling `getPreciseRole()` directly where it matters, not by inventing a third UI door.
 
+**The page an email button asked for survives signing in (`lib/return-to.ts`, 9 December 2026).** The sign-in shell lives in `sessionStorage`, which is per tab, so a link opened from an email is never signed in. The guard now remembers the page before sending the person to `/login`, and sign-in (or the first password change) opens it instead of the dashboard. It is kept in storage, not in the address, and only the five signed-in pages are accepted both when saving and when reading, so there is no redirect for a crafted link to abuse. `logout()` forgets it.
+
 ---
 
 ## 5 · The API client — built for a bad connection on purpose
@@ -257,7 +259,7 @@ export function useAuthGuard(mode: 'auth' | 'guest' | 'first-login') {
   const [ready, setReady] = useState(false)   // (1) starts false — nothing renders yet
   useEffect(() => {
     const authed = isAuthenticated()          // (2) reads the non-secret UI session shell, hence useEffect
-    if (mode === 'auth' && !authed) { router.replace('/login'); return }  // (3) not logged in -> bounce, stay `ready=false` forever
+    if (mode === 'auth' && !authed) { rememberPage(location.pathname); router.replace('/login'); return }  // (3) not logged in -> bounce, stay `ready=false` forever
     setReady(true)                            // (4) logged in -> flip to true, component re-renders, `children` shows
   }, [mode, router])
   return ready
