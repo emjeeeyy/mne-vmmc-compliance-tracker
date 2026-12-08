@@ -1,24 +1,22 @@
 'use client'
 
 import Link from 'next/link'
-import { useEffect, useState } from 'react'
+import { useEffect, useState, type InputHTMLAttributes, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { ArrowLeft, BriefcaseBusiness, Building2, CheckCircle2, Eye, EyeOff } from 'lucide-react'
+import { ArrowLeft, BriefcaseBusiness, Building2, CheckCircle2, ChevronDown, Eye, EyeOff } from 'lucide-react'
 import VmmcSeal from '@/components/VmmcSeal'
 import OtpInput from '@/components/OtpInput'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
-import { passwordProblem, typeMismatchNotice, type EmploymentType } from '@/lib/signup'
+import {
+  EMPTY_REQUEST, nextStep, passwordProblem, requestBody, requestProblem, typeMismatchNotice,
+  type CodeResult, type EmploymentType, type JoinPass, type RequestForm, type SignupProof,
+} from '@/lib/signup'
+import { todayInManila } from '@/lib/format'
 
-/** Sign-up in three steps: ask for a code, prove the email with it, choose a password. */
-type Step = 'details' | 'code' | 'password' | 'done'
-
-interface Proof {
-  signupToken: string
-  employeeId: string | null
-  recordType: EmploymentType | null
-  typeMatches: boolean
-}
+/** Sign-up in three steps: ask for a code, prove the email with it, choose a password. Someone who is not on the staff
+ * list sends their details instead of choosing a password, and an administrator answers by email. */
+type Step = 'details' | 'code' | 'password' | 'done' | 'request' | 'sent' | 'waiting'
 
 const RESEND_COOLDOWN_SECONDS = 30
 
@@ -27,6 +25,9 @@ const TITLES: Record<Step, string> = {
   code: 'Check your email',
   password: 'Choose your password',
   done: 'Account ready',
+  request: 'Ask to be added',
+  sent: 'Request sent',
+  waiting: 'Request waiting',
 }
 
 const TYPE_CHOICES = [
@@ -53,7 +54,10 @@ export default function Signup() {
   const [email, setEmail] = useState('')
   const [privacyAcknowledged, setPrivacyAcknowledged] = useState(false)
   const [otp, setOtp] = useState('')
-  const [proof, setProof] = useState<Proof | null>(null)
+  const [proof, setProof] = useState<SignupProof | null>(null)
+  const [join, setJoin] = useState<JoinPass | null>(null)
+  const [request, setRequest] = useState<RequestForm>(EMPTY_REQUEST)
+  const [sentMessage, setSentMessage] = useState('')
   const [password, setPassword] = useState('')
   const [confirmation, setConfirmation] = useState('')
   const [showPassword, setShowPassword] = useState(false)
@@ -130,9 +134,11 @@ export default function Signup() {
     setError('')
     setSubmitting(true)
     try {
-      const result = await api.post<Proof>('/auth/signup/verify', { email: email.trim(), otp, employmentType })
-      setProof(result)
-      setStep('password')
+      const result = await api.post<CodeResult>('/auth/signup/verify', { email: email.trim(), otp, employmentType })
+      const next = nextStep(result)
+      if (next === 'password') setProof(result as SignupProof)
+      if (next === 'request') setJoin(result as JoinPass)
+      setStep(next)
     } catch (err) {
       setError(errorText(err, 'That code is not right, or it has expired.'))
       // A refused code is useless to edit digit by digit. A dropped connection keeps what was typed.
@@ -159,10 +165,28 @@ export default function Signup() {
     }
   }
 
+  const handleRequest = async () => {
+    if (submitting || !join) return
+    const problem = requestProblem(request)
+    if (problem) return setError(problem)
+    setError('')
+    setSubmitting(true)
+    try {
+      const result = await api.post<{ message: string }>('/auth/signup/request', requestBody(join.requestToken, request))
+      setSentMessage(result.message)
+      setStep('sent')
+    } catch (err) {
+      setError(errorText(err, 'Your request could not be sent. Please try again.'))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
   const startOver = () => {
     setError('')
     setOtp('')
     setProof(null)
+    setJoin(null)
     setPassword('')
     setConfirmation('')
     setStep('details')
@@ -212,7 +236,7 @@ export default function Signup() {
           <div style={{ marginBottom: 20 }}>
             <label htmlFor={`${layout}-signup-email`} style={labelStyle}>Email address</label>
             <input id={`${layout}-signup-email`} type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="name@vmmc.gov.ph" aria-describedby={`${layout}-signup-email-help`} className={inputClass} style={inputStyle} />
-            <div id={`${layout}-signup-email-help`} style={{ fontSize: 12, color: '#5a6678', marginTop: 8 }}>Use the email address on the hospital&apos;s staff list.</div>
+            <div id={`${layout}-signup-email-help`} style={{ fontSize: 12, color: '#5a6678', marginTop: 8 }}>Use the email address the hospital has for you.</div>
           </div>
 
           <div style={{ margin: '0 0 16px' }}>
@@ -235,7 +259,7 @@ export default function Signup() {
       return (
         <form noValidate onSubmit={e => { e.preventDefault(); handleCode() }}>
           <p style={paragraph}>
-            If <strong style={{ overflowWrap: 'anywhere' }}>{email.trim()}</strong> is on the staff list, we have sent a message to it. Enter the 6-digit code from that email.
+            We have sent a message to <strong style={{ overflowWrap: 'anywhere' }}>{email.trim()}</strong>. Enter the 6-digit code from that email.
           </p>
           <OtpInput value={otp} onChange={v => { setOtp(v); if (error) setError('') }} onEnter={handleCode} invalid={!!error} disabled={submitting} label="Sign-up code" labelHidden autoFocus />
           <div style={{ marginTop: 16 }}>{errorMessage}</div>
@@ -288,22 +312,66 @@ export default function Signup() {
       )
     }
 
-    return (
+    if (step === 'request' && join) {
+      const set = (key: keyof RequestForm) => (value: string) => {
+        setRequest(current => ({ ...current, [key]: value }))
+        if (error) setError('')
+      }
+      const field = (key: keyof RequestForm, label: string, props: InputHTMLAttributes<HTMLInputElement> = {}) => (
+        <div style={{ marginBottom: 16, minWidth: 0 }}>
+          <label htmlFor={`${layout}-signup-${key}`} style={labelStyle}>{label}</label>
+          <input id={`${layout}-signup-${key}`} {...props} value={request[key]} onChange={e => set(key)(e.target.value)} className={inputClass} style={{ ...inputStyle, minHeight: 48 }} />
+        </div>
+      )
+      return (
+        <form noValidate onSubmit={e => { e.preventDefault(); handleRequest() }}>
+          <p style={paragraph}>
+            <strong style={{ overflowWrap: 'anywhere' }}>{email.trim()}</strong> is not on the staff list yet. Send your details and an administrator will check them. You chose {employmentType === 'COS' ? 'COS Staff' : 'Permanent Staff'}.
+          </p>
+          {field('fullName', 'Full name', { autoComplete: 'name', maxLength: 100 })}
+          <div style={{ marginBottom: 16 }}>
+            <label htmlFor={`${layout}-signup-department`} style={labelStyle}>Department</label>
+            <div style={{ position: 'relative' }}>
+              <select id={`${layout}-signup-department`} value={request.departmentId} onChange={e => set('departmentId')(e.target.value)} className={inputClass} style={{ ...inputStyle, minHeight: 48, appearance: 'none', paddingRight: 40 }}>
+                <option value="">Choose your department</option>
+                {join.departments.map(d => <option key={d.id} value={d.id}>{d.name}</option>)}
+              </select>
+              <ChevronDown size={16} color="#1f3151" aria-hidden="true" style={{ position: 'absolute', right: 14, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
+            </div>
+          </div>
+          {field('jobTitle', 'Job title (optional)', { autoComplete: 'organization-title', maxLength: 120 })}
+          <div className="grid grid-cols-1 sm:grid-cols-2 sm:gap-x-3">
+            {field('birthDate', 'Birth date', { type: 'date', autoComplete: 'bday', max: todayInManila() })}
+            {field('dateHired', 'Date hired', { type: 'date' })}
+          </div>
+          {field('mobileNumber', 'Mobile number (optional)', { type: 'tel', autoComplete: 'tel', placeholder: '09171234567', maxLength: 20 })}
+          {errorMessage}
+          {primaryButton('Send request', 'Sending…')}
+          <div style={{ textAlign: 'center', marginTop: 8 }}>
+            <button type="button" onClick={startOver} style={linkStyle}>Start again</button>
+          </div>
+        </form>
+      )
+    }
+
+    const finished = (message: ReactNode) => (
       <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} style={{ textAlign: 'center' }}>
         <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 16 }}>
-          <CheckCircle2 size={52} color="#008d46" />
+          <CheckCircle2 size={52} color="#008d46" aria-hidden="true" />
         </div>
-        <p style={{ ...paragraph, fontSize: 14 }}>
-          Log in with your Employee ID, <strong>{employeeId}</strong>, and the password you chose.
-        </p>
+        <p role="status" style={{ ...paragraph, fontSize: 14 }}>{message}</p>
         <button type="button" onClick={() => router.push('/login')} style={{ ...primaryStyle, cursor: 'pointer' }}>
           Go to sign in
         </button>
       </motion.div>
     )
+
+    if (step === 'sent') return finished(sentMessage)
+    if (step === 'waiting') return finished('Your request is already waiting for an administrator. We will email you when they have decided.')
+    return finished(<>Log in with your Employee ID, <strong>{employeeId}</strong>, and the password you chose.</>)
   }
 
-  const subtitle = step === 'details' ? 'Set up your account with the email on the hospital’s staff list.' : null
+  const subtitle = step === 'details' ? 'Set up your account with your email. Not on the staff list yet? You can ask to be added.' : null
 
   return (
     <>

@@ -5,6 +5,7 @@ import type { AuditService } from '../audit/audit.service';
 import type { EmailChannel } from '../notifications/channels/email.channel';
 import type { SupabaseService } from '../supabase/supabase.service';
 import { InMemoryDatabase } from '../test-utils/in-memory-supabase';
+import { createChain } from '../test-utils/supabase-chain-mock';
 import { AuthService } from './auth.service';
 import { ComplianceRecordService } from '../compliance/compliance-record.service';
 import { ImportsService } from '../imports/imports.service';
@@ -16,7 +17,7 @@ import type { EmployeeContext } from './types/role';
  * Before, one request made the account at once with the shared password "password123", and the page said whether an email
  * belonged to someone on the staff list.
  */
-const SENT = 'If that email is on the staff list, we have sent a message to it. Nothing arrived? Check the address, or contact the administrator.';
+const SENT = 'Check that email for a message from us. Nothing arrived? Check the address, or contact the administrator.';
 const BAD_CODE = 'That code is not right, or it has expired. Check it, or ask for a new one.';
 const SECRET = 'test-secret-for-sign-up-tokens';
 
@@ -57,7 +58,9 @@ function build(rows: Record<string, unknown>[] = [NURSE]) {
   /** Ask for a code and prove the email with it. */
   const prove = async (type: 'PERMANENT' | 'COS' = 'PERMANENT') => {
     await service.signup('nina@vmmc.test', true);
-    return service.verifySignupCode('nina@vmmc.test', code(), type);
+    const proof = await service.verifySignupCode('nina@vmmc.test', code(), type);
+    if (!('signupToken' in proof)) throw new Error('expected a sign-up pass');
+    return proof;
   };
 
   return { db, service, createUser, updateUserById, audit, send, mail, code, wrong, employee, ask, prove };
@@ -90,13 +93,11 @@ describe('asking for a sign-up code', () => {
     expect(employee().auth_user_id).toBeNull();
   });
 
-  it('answers the same for an address that is not on the list, and sends nothing', async () => {
-    const { ask, send, db } = build();
+  // What that message holds, and what happens next, is in signup-join.spec.ts.
+  it('answers the same for an address that is not on the list', async () => {
+    const { ask } = build();
 
     await expect(ask('stranger@example.test')).resolves.toEqual({ message: SENT });
-
-    expect(send).not.toHaveBeenCalled();
-    expect(db.all('signup_otps')).toHaveLength(0);
   });
 
   it('answers the same for someone who already has an account, and emails them that instead of a code', async () => {
@@ -166,9 +167,7 @@ describe('asking for a sign-up code', () => {
   });
 
   it('says the service is unavailable, not "sent", when the staff list cannot be read', async () => {
-    const broken = {
-      from: () => ({ select: () => ({ eq: () => ({ maybeSingle: async () => ({ data: null, error: { message: 'offline' } }) }) }) }),
-    };
+    const broken = { from: () => createChain({ data: null, error: { message: 'offline' } }) };
     const service = new AuthService(
       { getClient: () => broken } as unknown as SupabaseService,
       {} as ConfigService,

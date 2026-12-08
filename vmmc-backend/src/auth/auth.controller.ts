@@ -7,6 +7,7 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { LoginDto } from './dto/login.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { SignupDto } from './dto/signup.dto';
+import { SignupRequestDto } from './dto/signup-request.dto';
 import { VerifySignupDto } from './dto/verify-signup.dto';
 import { CompleteSignupDto } from './dto/complete-signup.dto';
 import { VerifyLoginOtpDto } from './dto/verify-login-otp.dto';
@@ -66,6 +67,13 @@ export class AuthController {
   @HttpCode(200)
   completeSignup(@Body() dto: CompleteSignupDto) {
     return this.authService.completeSignup(dto.signupToken, dto.password);
+  }
+
+  @Post('signup/request')
+  @HttpCode(200)
+  requestToJoin(@Body() dto: SignupRequestDto) {
+    const { requestToken, ...form } = dto;
+    return this.authService.requestToJoin(requestToken, form);
   }
 
   @Post('first-login/change-password')

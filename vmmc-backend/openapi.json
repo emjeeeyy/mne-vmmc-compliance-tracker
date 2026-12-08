@@ -121,6 +121,30 @@
         ]
       }
     },
+    "/api/auth/signup/request": {
+      "post": {
+        "operationId": "AuthController_requestToJoin",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/SignupRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/auth/first-login/change-password": {
       "post": {
         "operationId": "AuthController_firstLoginChangePassword",
@@ -2078,6 +2102,101 @@
           "change-requests"
         ]
       }
+    },
+    "/api/signup-requests": {
+      "get": {
+        "operationId": "SignupRequestsController_findPending",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "signup-requests"
+        ]
+      }
+    },
+    "/api/signup-requests/{id}/approve": {
+      "patch": {
+        "operationId": "SignupRequestsController_approve",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ApproveSignupRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "signup-requests"
+        ]
+      }
+    },
+    "/api/signup-requests/{id}/reject": {
+      "patch": {
+        "operationId": "SignupRequestsController_reject",
+        "parameters": [
+          {
+            "name": "id",
+            "required": true,
+            "in": "path",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RejectSignupRequestDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "signup-requests"
+        ]
+      }
     }
   },
   "info": {
@@ -2206,6 +2325,45 @@
         "required": [
           "signupToken",
           "password"
+        ]
+      },
+      "SignupRequestDto": {
+        "type": "object",
+        "properties": {
+          "requestToken": {
+            "type": "string",
+            "description": "Short-lived pass returned by /auth/signup/verify for an address not on the staff list."
+          },
+          "fullName": {
+            "type": "string",
+            "example": "Liza Santos"
+          },
+          "departmentId": {
+            "type": "string",
+            "description": "One of the departments returned with the pass."
+          },
+          "jobTitle": {
+            "type": "string"
+          },
+          "birthDate": {
+            "type": "string",
+            "example": "1996-05-14"
+          },
+          "dateHired": {
+            "type": "string",
+            "example": "2026-11-02"
+          },
+          "mobileNumber": {
+            "type": "string",
+            "example": "09171234567"
+          }
+        },
+        "required": [
+          "requestToken",
+          "fullName",
+          "departmentId",
+          "birthDate",
+          "dateHired"
         ]
       },
       "FirstLoginPasswordChangeDto": {
@@ -2613,6 +2771,36 @@
         "properties": {
           "reviewNotes": {
             "type": "string"
+          }
+        }
+      },
+      "ApproveSignupRequestDto": {
+        "type": "object",
+        "properties": {
+          "employeeId": {
+            "type": "string",
+            "example": "VMMC-26-0005",
+            "description": "The hospital Employee ID to give them."
+          },
+          "employmentType": {
+            "type": "string",
+            "enum": [
+              "PERMANENT",
+              "COS"
+            ]
+          }
+        },
+        "required": [
+          "employeeId",
+          "employmentType"
+        ]
+      },
+      "RejectSignupRequestDto": {
+        "type": "object",
+        "properties": {
+          "reason": {
+            "type": "string",
+            "description": "The person reads this in their email."
           }
         }
       }

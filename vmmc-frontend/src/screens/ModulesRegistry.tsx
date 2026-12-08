@@ -4,7 +4,7 @@ import { useEffect, useId, useMemo, useRef, useState, type KeyboardEvent, type R
 import { motion } from 'framer-motion'
 import {
   Building2, CalendarClock, CalendarDays, Check, ChevronDown, ChevronLeft, ChevronRight, FileText, FlaskConical, IdCard, Plus, Printer, RefreshCw, ScanLine,
-  Search, Syringe, Timer, Upload, User, UserCheck, Microscope,
+  Search, Syringe, Timer, Upload, User, UserCheck, Microscope, UserPlus,
 } from 'lucide-react'
 import { fadeRise } from '@/lib/motion'
 import { SkeletonBlock, SkeletonTableRows, type SkeletonColumn } from '@/components/Skeleton'
@@ -16,7 +16,9 @@ import {
 } from '@/lib/registry'
 import { kindForTab, tabForKind, type ImportKind } from '@/lib/import-check'
 import { describeLastScan, describeScanResult, readLastScan, readScanPaused, type LastScan } from '@/lib/scan-status'
+import { readRequests } from '@/lib/signup-requests'
 import { ImportModal } from './ImportModal'
+import { SignupRequestsModal } from './SignupRequestsModal'
 import { CertificateModal, CloseCaseModal, PreEmploymentPrintModal, RecordModal, type RecordKind } from './RegistryModals'
 
 type TabKey = 'ape' | 'pre-employment' | 'pep' | 'immunization'
@@ -414,6 +416,7 @@ type ModalState =
   | { type: 'print-pre'; row: PreEmploymentRow }
   | { type: 'record'; kind: RecordKind; lock: boolean; person: RegistryPerson | null; note?: string }
   | { type: 'import'; kind: ImportKind | null }
+  | { type: 'requests' }
 
 export default function ModulesRegistry() {
   const [tab, setTab] = useState<TabKey>('ape')
@@ -430,6 +433,8 @@ export default function ModulesRegistry() {
   const [lastScan, setLastScan] = useState<LastScan | null | undefined>(undefined)
   const [lastScanKey, setLastScanKey] = useState(0)
   const [scanPaused, setScanPaused] = useState(false)
+  // People who asked to be added to the staff list and are waiting for an answer.
+  const [requestsWaiting, setRequestsWaiting] = useState(0)
   const searchId = useId()
 
   const ape = useRegistry<ApeRow>('/registry/ape', true, versions.ape)
@@ -452,6 +457,21 @@ export default function ModulesRegistry() {
       .catch(() => { if (!cancelled) setLastScan(undefined) })
     return () => { cancelled = true }
   }, [lastScanKey])
+
+  useEffect(() => {
+    let cancelled = false
+    api.get<unknown>('/signup-requests')
+      .then((raw) => { if (!cancelled) setRequestsWaiting(readRequests(raw).length) })
+      .catch(() => {}) // the window says what went wrong when it is opened
+    return () => { cancelled = true }
+  }, [])
+
+  // The dashboard's "Review requests" arrives here with ?requests=1; the address is tidied so a reload does not reopen it.
+  useEffect(() => {
+    if (!new URLSearchParams(window.location.search).has('requests')) return
+    setModal({ type: 'requests' })
+    window.history.replaceState(window.history.state, '', window.location.pathname)
+  }, [])
 
   const runScan = async () => {
     setScanning(true)
@@ -590,11 +610,19 @@ export default function ModulesRegistry() {
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32, padding: '0 16px 0 12px', borderRadius: 999, background: '#dff3e6', color: '#00522f', fontSize: 13, fontWeight: 600 }}>
             <FileText size={15} strokeWidth={2.4} aria-hidden="true" /> Centralized Health Registry
           </span>
-          <button type="button" onClick={runScan} disabled={scanning || scanPaused}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 44, padding: '0 18px', border: '1px solid #d5dce6', borderRadius: 999, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: scanPaused ? 'not-allowed' : scanning ? 'default' : 'pointer', opacity: scanPaused ? 0.55 : scanning ? 0.7 : 1 }}
-          >
-            <RefreshCw size={16} aria-hidden="true" /> {scanning ? 'Scanning…' : 'Run Compliance Scan'}
-          </button>
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 10 }}>
+            <button type="button" onClick={() => setModal({ type: 'requests' })}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 44, padding: '0 18px', border: '1px solid #d5dce6', borderRadius: 999, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+            >
+              <UserPlus size={16} aria-hidden="true" /> Sign-up Requests
+              {requestsWaiting > 0 && <span style={{ background: '#fff0bd', color: '#764000', borderRadius: 999, padding: '1px 9px', fontSize: 12, fontWeight: 700 }}>{requestsWaiting}<span className="sr-only"> waiting</span></span>}
+            </button>
+            <button type="button" onClick={runScan} disabled={scanning || scanPaused}
+              style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 44, padding: '0 18px', border: '1px solid #d5dce6', borderRadius: 999, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: scanPaused ? 'not-allowed' : scanning ? 'default' : 'pointer', opacity: scanPaused ? 0.55 : scanning ? 0.7 : 1 }}
+            >
+              <RefreshCw size={16} aria-hidden="true" /> {scanning ? 'Scanning…' : 'Run Compliance Scan'}
+            </button>
+          </div>
         </div>
         <h1 style={{ fontSize: 22, fontWeight: 700, color: '#111827', lineHeight: 1.25, margin: '14px 0 0' }}>Occupational Health Screening Modules</h1>
         <p style={{ fontSize: 13, color: '#55667e', lineHeight: 1.5, margin: '4px 0 0' }}>Access and manage staff medical records across all four mandated health tracking modules. Switch tabs below to view detailed logs.</p>
@@ -658,6 +686,8 @@ export default function ModulesRegistry() {
       {modal?.type === 'import' && <ImportModal initialKind={modal.kind} onClose={() => setModal(null)}
         // New or corrected people show on every tab; a logbook only changes its own.
         onImported={(kind) => (kind === 'STAFF' ? (Object.keys(versions) as TabKey[]).forEach(refresh) : refresh(tabForKind(kind)))} />}
+      {modal?.type === 'requests' && <SignupRequestsModal onClose={() => setModal(null)}
+        onChanged={(waiting, added) => { setRequestsWaiting(waiting); if (added) (Object.keys(versions) as TabKey[]).forEach(refresh) }} />}
       {modal?.type === 'record' && (
         <RecordModal key={`${modal.kind}-${modal.person?.id ?? 'new'}`} initialKind={modal.kind} lockKind={modal.lock} person={modal.person} people={people} note={modal.note} onClose={() => setModal(null)}
           onChanged={(kind) => refresh(kind === 'immunization' ? 'immunization' : kind === 'pep' ? 'pep' : 'pre-employment')}

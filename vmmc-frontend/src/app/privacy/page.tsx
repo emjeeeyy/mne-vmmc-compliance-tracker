@@ -17,7 +17,7 @@ export default function PrivacyPage() {
         </Link>
         <p style={{ margin: 0, color: '#047857', fontSize: 12, fontWeight: 800, textTransform: 'uppercase' }}>VMMC TB DOTS Compliance System</p>
         <h1 style={{ margin: '8px 0', fontFamily: 'Poppins,sans-serif', fontSize: 30, lineHeight: 1.2, color: '#1f3151' }}>Privacy Notice</h1>
-        <p style={paragraphStyle}>Last updated: November 3, 2026</p>
+        <p style={paragraphStyle}>Last updated: December 9, 2026</p>
 
         <div style={{ marginTop: 18, padding: 16, background: '#fffaf0', border: '1px solid #f3d9a8', borderRadius: 8, color: '#6b4d13', fontSize: 13, lineHeight: 1.6 }}>
           This notice describes the system's current data handling. VMMC's Data Protection Officer or authorized privacy office should confirm the official data-controller details, lawful basis, retention schedule, and contact channel before this notice is treated as final legal policy.
@@ -26,6 +26,7 @@ export default function PrivacyPage() {
         <section style={sectionStyle}>
           <h2 style={headingStyle}>Information this system handles</h2>
           <p style={paragraphStyle}>Depending on your role and use of the system, this can include your name, employee ID, work contact details, department and job information; account and sign-in records; health-screening dates, results, documents and review decisions; and activity, device, and security audit records.</p>
+          <p style={paragraphStyle}>If your email is not on the staff list and you ask to be added, the system keeps what you type (name, department, job title, birth date, date hired and mobile number), your email address and the staff type you chose, so that an administrator can decide. If the request is not accepted, the job title, birth date, date hired and mobile number are erased; your name, email address, department, staff type and the decision, with any reason given, are kept.</p>
         </section>
 
         <section style={sectionStyle}>

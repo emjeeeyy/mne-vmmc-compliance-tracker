@@ -122,4 +122,6 @@ export interface AdminOverview {
   followUpTotal: number;
   /** Time-to-acknowledge for escalations; null when it could not be read (the rest of the page still loads). */
   acknowledgment: AcknowledgmentStats | null;
+  /** People who asked to be added and are waiting for an answer. */
+  signupRequestsWaiting: number;
 }

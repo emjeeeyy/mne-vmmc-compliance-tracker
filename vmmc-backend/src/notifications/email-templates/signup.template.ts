@@ -1,9 +1,9 @@
 import { wrapEmail, COLORS, FONT } from './layout';
-import { greeting, heading, otpCodeBox, sectionPad } from './components';
+import { ctaButton, escapeHtml, greeting, heading, otpCodeBox, sectionPad } from './components';
 import { BuiltEmail } from './otp.template';
 
-/** The three emails of sign-up: the code, "you already have an account", and "your account is ready". None of them ever
- * carries a password. */
+/** The emails of sign-up: the code, "you already have an account", "your account is ready", and for someone asking to be
+ * added the code, the acceptance and the refusal. None of them ever carries a password. */
 function shell(label: string, title: string, name: string, body: string, extraHtml: string, footnote: string): string {
   return wrapEmail({
     bodyHtml: `
@@ -62,5 +62,50 @@ export function buildAccountReadyEmail({ name, employeeId }: { name: string; emp
     subject: 'VMMC TB DOTS — Your account is ready',
     html: shell('Your Account', 'Your account is ready', name, body, '', "Didn't create this account? Tell the administrator."),
     text: `Hi ${name},\n\nYour account is ready. Log in with your Employee ID, ${employeeId}, and the password you chose.\n\nDidn't create this account? Tell the administrator.`,
+  };
+}
+
+/** Asking to be added: the code that proves the inbox, for an address that is not on the staff list. */
+export function buildJoinCodeEmail({ code, expiresMinutes, requestedAt }: { code: string; expiresMinutes: number; requestedAt: Date }): BuiltEmail {
+  const time = requestedAt.toLocaleTimeString('en-PH', { timeZone: 'Asia/Manila', hour: 'numeric', minute: '2-digit' });
+  const body = `This address is not on the staff list yet. Enter the code below to ask an administrator to add you. It expires in ${expiresMinutes} minutes.`;
+  return {
+    subject: 'VMMC TB DOTS — Your sign-up code',
+    html: shell(
+      'Ask To Be Added',
+      "Here's your sign-up code",
+      'there',
+      body,
+      `<div ${sectionPad('0 32px 28px')}>${otpCodeBox(code, `Expires in ${expiresMinutes} minutes &middot; requested at ${time}`)}</div>`,
+      "Didn't ask for this? You can ignore this email. Nothing is made without this code.",
+    ),
+    text: `Hi there,\n\nThis address is not on the staff list yet. Your VMMC TB DOTS sign-up code is ${code}. Enter it to ask an administrator to add you. It expires in ${expiresMinutes} minutes.\n\nDidn't ask for this? You can ignore this email. Nothing is made without this code.`,
+  };
+}
+
+export function buildRequestAcceptedEmail({ name, employeeId, signupUrl }: { name: string; employeeId: string; signupUrl: string }): BuiltEmail {
+  const body = `An administrator accepted your request. Your Employee ID is ${employeeId}. To finish, create your account with this email address and choose your password.`;
+  const note = 'Did not ask to be added? Tell the administrator.';
+  return {
+    subject: 'VMMC TB DOTS — Your request was accepted',
+    html: shell(
+      'Your Request',
+      'You have been added',
+      name,
+      body,
+      `<div ${sectionPad('0 32px 28px')}>${ctaButton('Create my account', escapeHtml(signupUrl))}</div>`,
+      note,
+    ),
+    text: `Hi ${name},\n\n${body}\n\nCreate your account: ${signupUrl}\n\n${note}`,
+  };
+}
+
+export function buildRequestRejectedEmail({ name, reason }: { name: string; reason: string | null }): BuiltEmail {
+  const body = `An administrator did not accept your request to be added.${reason ? ` Reason: ${reason}` : ''} If something in it was wrong, you can send it again. If you think this is a mistake, speak with the administrator.`;
+  const note = 'Did not ask to be added? You can ignore this email.';
+  return {
+    subject: 'VMMC TB DOTS — Your request was not accepted',
+    html: shell('Your Request', 'Your request was not accepted', name, body, '', note),
+    text: `Hi ${name},\n\n${body}\n\n${note}`,
   };
 }

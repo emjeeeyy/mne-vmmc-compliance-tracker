@@ -364,6 +364,28 @@ describe('InMemoryDatabase - embedded selects', () => {
   });
 });
 
+describe('InMemoryDatabase - matching an address however it is capitalised', () => {
+  it('matches the whole value, ignoring capitals, with an escaped _ taken as itself', async () => {
+    const { db, from } = setup();
+    db.seed('employees', { id: 'e1', email: 'Ana_Cruz@Example.test' });
+    db.seed('employees', { id: 'e2', email: 'anaXcruz@example.test' });
+
+    const { data } = await from('employees').select('id').ilike('email', 'ana\\_cruz@example.test');
+
+    expect(data).toEqual([{ id: 'e1' }]);
+  });
+
+  it('keeps one waiting sign-up request per address, and allows another once the first was decided', async () => {
+    const { from } = setup();
+    const ask = () => from('signup_requests').insert({ email: 'a@x', full_name: 'Ana', department_id: 'd1', employment_type: 'COS' });
+
+    expect((await ask()).error).toBeNull();
+    expect((await ask()).error?.code).toBe('23505');
+    await from('signup_requests').update({ status: 'REJECTED' }).eq('email', 'a@x');
+    expect((await ask()).error).toBeNull();
+  });
+});
+
 describe('InMemoryDatabase - what it refuses, and storage', () => {
   it('throws, rather than guessing, for a table, a method or an embed it was not taught', () => {
     const { db, from } = setup();

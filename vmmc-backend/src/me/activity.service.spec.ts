@@ -23,6 +23,16 @@ describe('describe', () => {
     expect(describeAuditAction('FAILED_CREATE', 'imports-commit-staff')).toBe('Failed to Create Staff List Import Entry');
   });
 
+  it('says what was done with a sign-up request, and words the steps of signing up', () => {
+    expect(describeAuditAction('ACCESS', 'signup-requests')).toBe('Accessed Sign-up Requests');
+    expect(describeAuditAction('UPDATE', 'signup-requests-approve')).toBe('Accepted a Sign-up Request');
+    expect(describeAuditAction('UPDATE', 'signup-requests-reject')).toBe('Rejected a Sign-up Request');
+    expect(describeAuditAction('FAILED_UPDATE', 'signup-requests-approve')).toBe('Failed to Update Sign-up Request');
+    expect(describeAuditAction('SIGNUP_REQUESTED', 'auth')).toBe('Sign-up Code Requested');
+    expect(describeAuditAction('SIGNUP_CODE_FAILED', 'auth')).toBe('Failed Sign-up Code Attempt');
+    expect(describeAuditAction('SIGNUP_ACCESS_REQUESTED', 'auth')).toBe('Someone Asked to Be Added');
+  });
+
   it('names the closing of a critical case, and the page the request goes through', () => {
     expect(describeAuditAction('CRITICAL_CASE_CLOSED', 'compliance-record')).toBe('Closed a Critical Case');
     expect(describeAuditAction('CREATE', 'clinical-cases')).toBe('Created Critical Case Entry');

@@ -411,8 +411,36 @@ describe('DashboardService.getOverview (admin) — the acknowledgment figure', (
     };
     const supabase = { getClient: () => client } as unknown as SupabaseService;
     const service = new DashboardService(supabase, new SlaSettingsService(supabase));
-    return { service, escalation };
+    return { service, escalation, db, client };
   }
+
+  it('counts the sign-up requests still waiting', async () => {
+    const { service, db } = build();
+    const ask = (email: string, status: string) => db.seed('signup_requests', { email, full_name: 'X', department_id: 'dept-1', employment_type: 'COS', status });
+    ask('a@x', 'PENDING');
+    ask('b@x', 'PENDING');
+    ask('c@x', 'REJECTED');
+    ask('d@x', 'APPROVED');
+
+    expect(((await service.getOverview(admin)) as AdminOverview).signupRequestsWaiting).toBe(2);
+  });
+
+  it('shows no waiting requests, and still loads, when they cannot be read', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const { service, client } = build();
+    const from = client.from;
+    client.from = (table: string) => {
+      if (table === 'signup_requests') throw new Error('relation does not exist');
+      return from(table);
+    };
+
+    const overview = (await service.getOverview(admin)) as AdminOverview;
+
+    expect(overview.signupRequestsWaiting).toBe(0);
+    expect(overview.totalPersonnel).toBe(1);
+    expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not count the sign-up requests'));
+    warn.mockRestore();
+  });
 
   it("averages this year's acknowledged escalations and counts every open one, including last year's", async () => {
     const { service, escalation } = build();

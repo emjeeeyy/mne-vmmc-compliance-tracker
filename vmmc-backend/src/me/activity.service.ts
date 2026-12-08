@@ -54,6 +54,9 @@ const ENTITY_LABELS: Record<string, string> = {
   'imports-check-staff': 'Staff List Check',
   'imports-commit-staff': 'Staff List Import',
   'change-requests': 'Change Request',
+  'signup-requests': 'Sign-up Requests',
+  'signup-requests-approve': 'Sign-up Request',
+  'signup-requests-reject': 'Sign-up Request',
   monitoring: 'Compliance Scan',
   'clinical-cases': 'Critical Case',
   'compliance-record': 'Compliance Record',
@@ -77,6 +80,11 @@ export function describe(action: string, entityType: string | null): string {
   if (action === 'LOGIN_FAILED') return 'Failed Login Attempt';
   if (action === 'LOGOUT') return 'Signed Out';
   if (action === 'ACCOUNT_CREATED') return 'Account Created';
+  if (action === 'SIGNUP_REQUESTED') return 'Sign-up Code Requested';
+  if (action === 'SIGNUP_CODE_FAILED') return 'Failed Sign-up Code Attempt';
+  if (action === 'SIGNUP_ACCESS_REQUESTED') return 'Someone Asked to Be Added';
+  if (entityType === 'signup-requests-approve' && action === 'UPDATE') return 'Accepted a Sign-up Request';
+  if (entityType === 'signup-requests-reject' && action === 'UPDATE') return 'Rejected a Sign-up Request';
   if (action === 'PASSWORD_CHANGED') return 'Password Changed';
   if (action === 'PASSWORD_RESET') return 'Password Reset';
   if (action === 'PASSWORD_RESET_REQUESTED') return 'Password Reset Requested';

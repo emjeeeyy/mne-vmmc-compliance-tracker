@@ -75,6 +75,12 @@ describe('deriveEntityType', () => {
     expect(deriveEntityType('/api/imports/commit/STAFF')).toBe('imports-commit-staff');
   });
 
+  it('tells accepting a sign-up request from rejecting it and from looking at the list', () => {
+    expect(deriveEntityType('/api/signup-requests')).toBe('signup-requests');
+    expect(deriveEntityType('/api/signup-requests/9f2c1e3a/approve')).toBe('signup-requests-approve');
+    expect(deriveEntityType('/api/signup-requests/9f2c1e3a/reject')).toBe('signup-requests-reject');
+  });
+
   it('falls back to "me" for a bare /me path with no sub-resource', () => {
     expect(deriveEntityType('/api/me')).toBe('me');
   });

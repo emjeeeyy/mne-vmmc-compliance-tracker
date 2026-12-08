@@ -19,11 +19,13 @@ import { INACTIVE_ACCOUNT_MESSAGE, isActiveEmployee } from '../common/employment
 import { EmailChannel } from '../notifications/channels/email.channel';
 import { buildLoginOtpEmail } from '../notifications/email-templates/login-otp.template';
 import { buildOtpEmail } from '../notifications/email-templates/otp.template';
-import { buildAccountReadyEmail, buildAlreadyRegisteredEmail, buildSignupCodeEmail } from '../notifications/email-templates/signup.template';
+import { buildAccountReadyEmail, buildAlreadyRegisteredEmail, buildJoinCodeEmail, buildSignupCodeEmail } from '../notifications/email-templates/signup.template';
 import { SupabaseService } from '../supabase/supabase.service';
 import { decideLoginOtpIssue, LOGIN_OTP_ISSUE_WINDOW_MS } from './login-otp-limits';
 import { Role } from './types/role';
-import { manilaYear } from '../common/manila-date';
+import { likeLiteral } from '../common/like-literal';
+import { manilaYear, todayInManila } from '../common/manila-date';
+import { readSignupForm, type SignupRequestForm } from './signup-request-form';
 
 const OTP_TTL_MINUTES = 10;
 const LOGIN_OTP_TTL_MINUTES = 10;
@@ -39,8 +41,16 @@ const SIGNUP_OTP_TTL_MINUTES = 10;
 const SIGNUP_TOKEN_TTL = '10m';
 const SIGNUP_TOKEN_PURPOSE = 'signup';
 /** One answer to every request for a sign-up code, so the page never says who is on the staff list. */
-const SIGNUP_CODE_SENT =
-  'If that email is on the staff list, we have sent a message to it. Nothing arrived? Check the address, or contact the administrator.';
+const SIGNUP_CODE_SENT = 'Check that email for a message from us. Nothing arrived? Check the address, or contact the administrator.';
+/** Codes to addresses that are not on the staff list, per day, all of them together. Anyone can type any address, and the
+ * mail service's daily allowance is the one sign-in codes come out of. */
+const STRANGER_CODES_PER_DAY = 30;
+const JOIN_TOKEN_TTL = '30m';
+const JOIN_TOKEN_PURPOSE = 'signup_request';
+const REQUEST_SENT = 'Your request was sent. We will email you when an administrator has decided.';
+const REQUEST_ALREADY_WAITING = 'Your request is already waiting for an administrator.';
+/** "Human Resources" holds only the administrators: someone who joins as staff belongs in a section. */
+const ADMIN_DEPARTMENT_CODE = 'HR';
 const SIGNUP_BAD_CODE = 'That code is not right, or it has expired. Check it, or ask for a new one.';
 const SIGNUP_TIMED_OUT = 'Your sign-up has timed out. Please start again.';
 
@@ -299,8 +309,46 @@ export class AuthService {
       entityType: 'auth',
       entityId: employee?.id ?? null,
     });
-    if (employee && isActiveEmployee(employee.employment_status)) await this.sendSignupMessage(employee);
+    if (!employee) await this.sendJoinCode(address);
+    else if (isActiveEmployee(employee.employment_status)) await this.sendSignupMessage(employee);
     return { message: SIGNUP_CODE_SENT };
+  }
+
+  /** The code for an address that is not on the staff list, which lets its owner ask to be added. */
+  private async sendJoinCode(address: string) {
+    const client = this.supabaseService.getClient();
+    const dayAgo = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
+    // These rows hold the address of someone who may never join, so they are not kept past the day they count for.
+    await client.from('signup_otps').delete().is('employee_id', null).lt('created_at', dayAgo);
+
+    const { data, error: readError } = await client
+      .from('signup_otps')
+      .select('email, created_at, expires_at, consumed_at, attempt_count')
+      .is('employee_id', null)
+      .gte('created_at', dayAgo);
+    if (readError) {
+      this.logger.error(`Could not read recent sign-up codes: ${readError.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+    const today = data ?? [];
+    if (today.length >= STRANGER_CODES_PER_DAY) {
+      this.logger.warn(`No more sign-up codes today for addresses that are not on the staff list (${STRANGER_CODES_PER_DAY} sent).`);
+      return;
+    }
+    if (decideLoginOtpIssue(today.filter((row) => row.email === address), LOGIN_OTP_MAX_ATTEMPTS) !== 'issue') return;
+
+    const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
+    const { error } = await client.from('signup_otps').insert({
+      email: address,
+      otp_hash: await bcrypt.hash(code, 10),
+      expires_at: new Date(Date.now() + SIGNUP_OTP_TTL_MINUTES * 60_000).toISOString(),
+    });
+    if (error) {
+      this.logger.error(`Could not store a sign-up code: ${error.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+    const message = buildJoinCodeEmail({ code, expiresMinutes: SIGNUP_OTP_TTL_MINUTES, requestedAt: new Date() });
+    void this.emailChannel.send(address, message.subject, message.text, message.html);
   }
 
   /** Emails the sign-up code, or "you already have an account". Held back silently by the same rules as sign-in codes: saying
@@ -338,9 +386,11 @@ export class AuthService {
     void this.emailChannel.send(employee.email, message.subject, message.text, message.html);
   }
 
-  /** Step 2 of 3: the code proves the person reads that inbox. Gives a short-lived pass for choosing a password. */
+  /** Step 2 of 3: the code proves the person reads that inbox. Gives a short-lived pass: for choosing a password if they are
+   * on the staff list, for sending their details if they are not. */
   async verifySignupCode(email: string, otp: string, employmentType: EmploymentType) {
-    const employee = await this.findEmployeeForSignup(email.trim().toLowerCase());
+    const address = email.trim().toLowerCase();
+    const employee = await this.findEmployeeForSignup(address);
     // One answer for every failure, so nothing here says whether the address is on the list.
     const refuse = async () => {
       await this.auditService.log({
@@ -351,29 +401,10 @@ export class AuthService {
       });
       return new BadRequestException(SIGNUP_BAD_CODE);
     };
-    if (!employee || employee.auth_user_id || !isActiveEmployee(employee.employment_status)) throw await refuse();
-
-    const client = this.supabaseService.getClient();
-    const { data, error } = await client
-      .from('signup_otps')
-      .select('id, otp_hash, expires_at, attempt_count')
-      .eq('employee_id', employee.id)
-      .is('consumed_at', null)
-      .order('created_at', { ascending: false })
-      .limit(1)
-      .maybeSingle();
-    if (error) {
-      this.logger.error(`Could not read the sign-up code: ${error.message}`);
-      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
-    }
-    if (!data || new Date(data.expires_at).getTime() < Date.now() || data.attempt_count >= LOGIN_OTP_MAX_ATTEMPTS) {
-      throw await refuse();
-    }
-    if (!(await bcrypt.compare(otp, data.otp_hash))) {
-      await client.from('signup_otps').update({ attempt_count: data.attempt_count + 1 }).eq('id', data.id);
-      throw await refuse();
-    }
-    await client.from('signup_otps').update({ consumed_at: new Date().toISOString() }).eq('id', data.id);
+    if (employee && (employee.auth_user_id || !isActiveEmployee(employee.employment_status))) throw await refuse();
+    const used = await this.useSignupCode(employee ? { employeeId: employee.id } : { email: address }, otp);
+    if (!used) throw await refuse();
+    if (!employee) return this.passToAskToJoin(address, employmentType);
 
     const signupToken = await this.jwtService.signAsync(
       { sub: employee.id, purpose: SIGNUP_TOKEN_PURPOSE, type: employmentType },
@@ -386,6 +417,93 @@ export class AuthService {
       recordType,
       typeMatches: !recordType || recordType === employmentType,
     };
+  }
+
+  /** Checks the newest unused code for this person or address and uses it up. False when it is wrong, old or locked. */
+  private async useSignupCode(owner: { employeeId: string } | { email: string }, otp: string): Promise<boolean> {
+    const client = this.supabaseService.getClient();
+    const codes = client.from('signup_otps').select('id, otp_hash, expires_at, attempt_count');
+    const { data, error } = await ('employeeId' in owner
+      ? codes.eq('employee_id', owner.employeeId)
+      : codes.is('employee_id', null).eq('email', owner.email)
+    )
+      .is('consumed_at', null)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) {
+      this.logger.error(`Could not read the sign-up code: ${error.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+    if (!data || new Date(data.expires_at).getTime() < Date.now() || data.attempt_count >= LOGIN_OTP_MAX_ATTEMPTS) return false;
+    if (!(await bcrypt.compare(otp, data.otp_hash))) {
+      await client.from('signup_otps').update({ attempt_count: data.attempt_count + 1 }).eq('id', data.id);
+      return false;
+    }
+    await client.from('signup_otps').update({ consumed_at: new Date().toISOString() }).eq('id', data.id);
+    return true;
+  }
+
+  /** For a proved address that is not on the list: a pass to send details, unless a request from it is already waiting. */
+  private async passToAskToJoin(address: string, employmentType: EmploymentType) {
+    const { data: waiting, error } = await this.supabaseService
+      .getClient()
+      .from('signup_requests')
+      .select('id')
+      .eq('email', address)
+      .eq('status', 'PENDING')
+      .maybeSingle();
+    if (error) {
+      this.logger.error(`Could not read the sign-up requests: ${error.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+    if (waiting) return { waiting: true as const };
+
+    const requestToken = await this.jwtService.signAsync(
+      { purpose: JOIN_TOKEN_PURPOSE, email: address, type: employmentType },
+      { secret: this.configService.getOrThrow<string>('RESET_TOKEN_SECRET'), expiresIn: JOIN_TOKEN_TTL },
+    );
+    return { notOnList: true as const, requestToken, departments: await this.listDepartments() };
+  }
+
+  /** Someone not on the staff list sends their details. Nobody is added until an administrator accepts. */
+  async requestToJoin(requestToken: string, form: SignupRequestForm) {
+    let payload: { purpose: string; email: string; type: EmploymentType };
+    try {
+      payload = await this.jwtService.verifyAsync(requestToken, {
+        secret: this.configService.getOrThrow<string>('RESET_TOKEN_SECRET'),
+      });
+    } catch {
+      throw new BadRequestException(SIGNUP_TIMED_OUT);
+    }
+    if (payload.purpose !== JOIN_TOKEN_PURPOSE) throw new BadRequestException(SIGNUP_TIMED_OUT);
+    if (await this.findEmployeeForSignup(payload.email)) {
+      throw new BadRequestException('That email is now on the staff list. Start again to create your account.');
+    }
+
+    const departments = await this.listDepartments();
+    const details = readSignupForm(form, new Set(departments.map((d) => d.id)), todayInManila());
+    const { error } = await this.supabaseService
+      .getClient()
+      .from('signup_requests')
+      .insert({ email: payload.email, employment_type: payload.type, ...details });
+    if (error?.code === '23505') return { message: REQUEST_ALREADY_WAITING };
+    if (error) {
+      this.logger.error(`Could not store a sign-up request: ${error.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+    await this.auditService.log({ actorId: null, action: 'SIGNUP_ACCESS_REQUESTED', entityType: 'auth' });
+    return { message: REQUEST_SENT };
+  }
+
+  /** The departments someone asking to join may choose. */
+  private async listDepartments(): Promise<{ id: string; name: string }[]> {
+    const { data, error } = await this.supabaseService.getClient().from('departments').select('id, name, code').order('name');
+    if (error) {
+      this.logger.error(`Could not read the departments: ${error.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+    return (data ?? []).filter((d) => d.code !== ADMIN_DEPARTMENT_CODE).map(({ id, name }) => ({ id, name }));
   }
 
   /** Step 3 of 3: make the account with the password the person chose. */
@@ -703,7 +821,9 @@ export class AuthService {
       .getClient()
       .from('employees')
       .select('id, auth_user_id, employee_id, full_name, email, employment_status')
-      .eq('email', email)
+      // Ignoring capitals: an address stored with one would otherwise read as "not on the list".
+      .ilike('email', likeLiteral(email))
+      .limit(1)
       .maybeSingle();
     if (error) {
       this.logger.error(`Could not look up an employee for sign-up: ${error.message}`);

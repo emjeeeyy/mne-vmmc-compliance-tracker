@@ -17,3 +17,58 @@ export function typeMismatchNotice(
   if (proof.typeMatches || !chosen || !proof.recordType) return ''
   return `You chose ${TYPE_NAMES[chosen]}, but your record says ${TYPE_NAMES[proof.recordType]}. Your Employee ID stays ${proof.employeeId}. If your record is wrong, tell the administrator.`
 }
+
+/** What the code step answers: a pass to choose a password (someone on the staff list), a pass to ask to be added, or that
+ * a request from this address is already waiting. */
+export interface SignupProof {
+  signupToken: string
+  employeeId: string | null
+  recordType: EmploymentType | null
+  typeMatches: boolean
+}
+export interface JoinPass {
+  notOnList: true
+  requestToken: string
+  departments: { id: string; name: string }[]
+}
+export type CodeResult = SignupProof | JoinPass | { waiting: true }
+
+export function nextStep(result: CodeResult): 'password' | 'request' | 'waiting' {
+  if ('waiting' in result && result.waiting) return 'waiting'
+  return 'notOnList' in result && result.notOnList ? 'request' : 'password'
+}
+
+export interface RequestForm {
+  fullName: string
+  departmentId: string
+  jobTitle: string
+  birthDate: string
+  dateHired: string
+  mobileNumber: string
+}
+
+export const EMPTY_REQUEST: RequestForm = { fullName: '', departmentId: '', jobTitle: '', birthDate: '', dateHired: '', mobileNumber: '' }
+
+/** What is still missing, or '' when the form can be sent. The server checks the values themselves. */
+export function requestProblem(form: RequestForm): string {
+  if (!form.fullName.trim()) return 'Please type your full name.'
+  if (!form.departmentId) return 'Please choose your department.'
+  if (!form.birthDate) return 'Please give your birth date.'
+  if (!form.dateHired) return 'Please give the date you were hired.'
+  return form.dateHired < form.birthDate ? 'The date you were hired is before your birth date.' : ''
+}
+
+/** What is sent. The server refuses fields it does not know, and an empty optional one is left out. */
+export function requestBody(requestToken: string, form: RequestForm) {
+  const jobTitle = form.jobTitle.trim()
+  const mobileNumber = form.mobileNumber.trim()
+  return {
+    requestToken,
+    fullName: form.fullName.trim(),
+    departmentId: form.departmentId,
+    birthDate: form.birthDate,
+    dateHired: form.dateHired,
+    ...(jobTitle ? { jobTitle } : {}),
+    ...(mobileNumber ? { mobileNumber } : {}),
+  }
+}

@@ -3,12 +3,13 @@
 import { useState, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { User, CalendarDays, PieChart, Clock, AlertTriangle, CheckCircle2, Bell, ArrowRight, TrendingUp, TrendingDown, BarChart3, AlertCircle, Flame, Send, Check, RefreshCw, Timer } from 'lucide-react'
+import { User, CalendarDays, PieChart, Clock, AlertTriangle, CheckCircle2, Bell, ArrowRight, TrendingUp, TrendingDown, BarChart3, AlertCircle, Flame, Send, Check, RefreshCw, Timer, UserPlus } from 'lucide-react'
 import HeroBand from '@/components/HeroBand'
 import { fadeRise } from '@/lib/motion'
 import { api, ApiError } from '@/lib/api'
 import { DEFAULT_TARGET_PERCENT, reminderCadenceLabel, targetStatus, type ReminderCadence } from '@/lib/compliance-target'
 import { acknowledgmentTile, type AcknowledgmentStats } from '@/lib/acknowledgment'
+import { waitingText } from '@/lib/signup-requests'
 
 export interface DepartmentClearance { name: string; code: string; upToDate: number; dueSoon: number; overdue: number }
 export interface FollowUpEntry {
@@ -36,6 +37,8 @@ export interface AdminOverview {
   followUpTotal: number
   // Escalation time-to-acknowledge; optional so an older backend still renders, null when the backend could not read it.
   acknowledgment?: AcknowledgmentStats | null
+  // People who asked to be added to the staff list; optional for the same reason.
+  signupRequestsWaiting?: number
 }
 
 // Status colors for the charts. Validated together (scripts/validate_palette.js, light surface): lightness band,
@@ -62,7 +65,21 @@ export function withAdminDefaults(raw: AdminOverview): AdminOverview {
     followUps: raw.followUps ?? [],
     followUpTotal: raw.followUpTotal ?? 0,
     acknowledgment: raw.acknowledgment ?? null,
+    signupRequestsWaiting: raw.signupRequestsWaiting ?? 0,
   }
+}
+
+/** Shown only while someone is waiting: nothing else tells an administrator that a request came in. */
+function SignupRequestsNotice({ count, gap }: { count: number; gap: number }) {
+  const router = useRouter()
+  if (count <= 0) return null
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 12, background: '#fffaf0', border: '1px solid #feebc8', borderRadius: 16, padding: '12px 18px', marginBottom: gap, fontFamily: 'Poppins,sans-serif' }}>
+      <UserPlus size={20} color="#92400e" aria-hidden="true" style={{ flexShrink: 0 }} />
+      <span style={{ flex: '1 1 180px', fontSize: 13, fontWeight: 600, color: '#764000' }}>{waitingText(count)}</span>
+      <button type="button" onClick={() => router.push('/compliance?requests=1')} style={{ minHeight: 44, padding: '0 18px', background: '#111625', color: '#fff', border: 'none', borderRadius: 8, fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Review requests</button>
+    </div>
+  )
 }
 
 function niceScale(max: number) {
@@ -456,6 +473,7 @@ export function AdminPhoneOverview({ data: raw }: { data: AdminOverview }) {
 
   return (
     <>
+      <SignupRequestsNotice count={data.signupRequestsWaiting ?? 0} gap={16} />
       <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 24 }}>
         <motion.div custom={4} variants={fadeRise} initial="hidden" animate="visible" style={tile}>
           <Clock size={18} color="#c27803" aria-hidden="true" />
@@ -515,6 +533,7 @@ export default function AdminLanding({ data: raw, onShowAnalytics, moreContent }
       />
 
       <div className="px-6 lg:px-[2.7vw]" style={{ paddingTop: 'clamp(24px, 2.9vw, 60px)', paddingBottom: 24 }}>
+        <SignupRequestsNotice count={data.signupRequestsWaiting ?? 0} gap={24} />
         <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-6">
           <motion.div custom={0} variants={fadeRise} initial="hidden" animate="visible">
             <StatTile label="Total Staff Registered" value={String(data.totalPersonnel)} valueColor="#111827" iconBg="#cfdcd2" icon={<User size={24} color="#1f5d3a" fill="#1f5d3a" />}>

@@ -435,7 +435,7 @@ export class DashboardService {
     const cycleYear = manilaYear();
     const client = this.supabaseService.getClient();
 
-    const [{ data: employeeRows }, recordRows, acknowledgment, open] = await Promise.all([
+    const [{ data: employeeRows }, recordRows, acknowledgment, open, signupRequestsWaiting] = await Promise.all([
       client
         .from('employees')
         .select('id, employee_id, full_name, departments!employees_department_id_fkey ( name, code )')
@@ -447,6 +447,7 @@ export class DashboardService {
       ),
       this.getAcknowledgmentStats(cycleYear),
       openCases(client),
+      this.countSignupRequests(),
     ]);
     const sla = await this.slaSettingsService.getApe();
     const employees = employeeRows ?? [];
@@ -508,6 +509,7 @@ export class DashboardService {
       followUps: breakdown.followUps.map((f) => ({ ...f, lastReminderAt: lastReminder.get(f.recordId) ?? null })),
       followUpTotal: breakdown.followUpTotal,
       acknowledgment,
+      signupRequestsWaiting,
     };
   }
 
@@ -527,6 +529,19 @@ export class DashboardService {
     } catch (err) {
       this.logger.warn(`Could not read escalation acknowledgment times: ${err instanceof Error ? err.message : JSON.stringify(err)}`);
       return null;
+    }
+  }
+
+  /** People asking to be added, so the administrator hears of them without being emailed for each one. A secondary figure
+   * too: unreadable counts as none. */
+  private async countSignupRequests(): Promise<number> {
+    try {
+      const { data, error } = await this.supabaseService.getClient().from('signup_requests').select('id').eq('status', 'PENDING');
+      if (error) throw error;
+      return (data ?? []).length;
+    } catch (err) {
+      this.logger.warn(`Could not count the sign-up requests: ${err instanceof Error ? err.message : JSON.stringify(err)}`);
+      return 0;
     }
   }
 

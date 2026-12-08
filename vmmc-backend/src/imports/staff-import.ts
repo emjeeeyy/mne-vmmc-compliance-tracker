@@ -56,7 +56,7 @@ export interface StaffInput {
 }
 
 /** A Philippine mobile number as 09XXXXXXXXX, or null. Excel drops the first zero, so a bare 9XXXXXXXXX counts. */
-function mobile(written: string): string | null {
+export function philippineMobile(written: string): string | null {
   const match = /^(?:\+?63|0)?(9\d{9})$/.exec(written.replace(/[\s\-().]/g, ''));
   return match ? `0${match[1]}` : null;
 }
@@ -111,7 +111,7 @@ export function analyseStaff(rows: TableRow[], input: StaffInput): Analysis {
     const hired = check.day('date_hired', { required: false, notFuture: false, notBefore: birth ? { column: 'birth_date', value: birth } : undefined });
 
     const phoneWritten = check.get('mobile_number');
-    const phone = phoneWritten ? mobile(phoneWritten) : undefined;
+    const phone = phoneWritten ? philippineMobile(phoneWritten) : undefined;
     if (phone === null) check.fail('mobile_number', `"${phoneWritten}" is not a Philippine mobile number. Write it like 09171234567, or leave it empty.`);
     const title = check.text('job_title', { required: false, max: 120 });
 
@@ -175,7 +175,7 @@ export function analyseStaff(rows: TableRow[], input: StaffInput): Analysis {
       job_title: title ?? (existing.job_title === titleFor(existing.department_id) ? titleFor(department.id) : existing.job_title),
     };
     const why = protectedBecause(existing);
-    const storedPhone = existing.phone ? (mobile(existing.phone) ?? existing.phone) : '';
+    const storedPhone = existing.phone ? (philippineMobile(existing.phone) ?? existing.phone) : '';
     const changes = [
       ['name', existing.full_name, next.full_name],
       ['email', why ? existing.email.toLowerCase() : existing.email, next.email],

@@ -25,6 +25,10 @@ export function deriveEntityType(path: string): string {
   if (module === 'imports' && (segments[2] === 'check' || segments[2] === 'commit')) {
     return `imports-${segments[2]}${segments[3]?.toLowerCase() === 'staff' ? '-staff' : ''}`;
   }
+  // Accepting adds a person and rejecting does not, so "Updated" would say too little.
+  if (module === 'signup-requests' && (segments[3] === 'approve' || segments[3] === 'reject')) {
+    return `signup-requests-${segments[3]}`;
+  }
   return module;
 }
 

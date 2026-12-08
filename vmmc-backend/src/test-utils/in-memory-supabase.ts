@@ -219,9 +219,42 @@ const TABLES: Record<string, TableSpec> = {
       },
     ],
   },
+  // A code belongs to a person on the staff list, or (employee_id empty) to an address that is not on it.
   signup_otps: {
-    columns: ['id', 'employee_id', 'otp_hash', 'expires_at', 'consumed_at', 'attempt_count', 'created_at'],
-    defaults: () => ({ consumed_at: null, attempt_count: 0, created_at: now() }),
+    columns: ['id', 'employee_id', 'email', 'otp_hash', 'expires_at', 'consumed_at', 'attempt_count', 'created_at'],
+    defaults: () => ({ employee_id: null, email: null, consumed_at: null, attempt_count: 0, created_at: now() }),
+  },
+  signup_requests: {
+    columns: [
+      'id',
+      'email',
+      'full_name',
+      'department_id',
+      'job_title',
+      'birth_date',
+      'date_hired',
+      'phone',
+      'employment_type',
+      'status',
+      'reviewed_by',
+      'reviewed_at',
+      'review_notes',
+      'employee_id',
+      'created_at',
+    ],
+    defaults: () => ({
+      job_title: null,
+      birth_date: null,
+      date_hired: null,
+      phone: null,
+      status: 'PENDING',
+      reviewed_by: null,
+      reviewed_at: null,
+      review_notes: null,
+      employee_id: null,
+      created_at: now(),
+    }),
+    unique: [{ name: 'signup_requests_one_waiting', columns: ['email'], when: (row) => row.status === 'PENDING' }],
   },
   notifications: {
     columns: [
@@ -653,8 +686,11 @@ class Query implements PromiseLike<Result> {
       return unsupported(`.like(..., "${pattern}")`);
     return this.where(column, (v) => typeof v === 'string' && v.startsWith(prefix));
   }
-  ilike() {
-    return unsupported('.ilike()');
+  /** Only an exact match ignoring capitals (every `%` and `_` escaped), which is what the services write. */
+  ilike(column: string, pattern: string) {
+    if (/[%_]/.test(pattern.replace(/\\./g, ''))) return unsupported('.ilike()');
+    const wanted = pattern.replace(/\\(.)/g, '$1').toLowerCase();
+    return this.where(column, (v) => typeof v === 'string' && v.toLowerCase() === wanted);
   }
   single() {
     this.mode = 'single';
