@@ -9,6 +9,9 @@ import path from 'node:path'
 // `VERCEL=1` during every build), and forcing `turbopack.root` on top of that there makes the two
 // disagree — Next treats that as fatal mid-build on Vercel instead of just warning like it does locally.
 const nextConfig: NextConfig = {
+  // From Next 16.4, `next dev` writes its own note for AI tools into AGENTS.md on every start. Our instruction files
+  // are written by us, so that is switched off.
+  agentRules: false,
   // The Content-Security-Policy itself is set per request in src/proxy.ts (it needs a fresh nonce each time). These
   // are the fixed companions: no content-type guessing, no referrer leaking to other sites, no framing of the app.
   async headers() {
