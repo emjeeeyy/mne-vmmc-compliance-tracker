@@ -87,16 +87,23 @@ export class ComplianceRecordService {
     };
   }
 
-  /** This year's row, and next year's too once its window has opened (a birthday in early January opens it in December). */
+  /** The rows to have today: this year's, and next year's too once its window has opened (a birthday in early January opens
+   * it in December).
+   *
+   * An exam is owed only if the person was already hired when its window opened, so someone who has just joined is not
+   * overdue for a deadline from before their time. They get the first one they do owe, even while it is still ahead.
+   * With no hire date on file every exam is owed, so a real missed one is never hidden (team decision, 9 December 2026). */
   private buildDueRows(
-    employee: { id: string; birth_date: string },
+    employee: { id: string; birth_date: string; date_hired?: string | null },
     apeSla: { id: string; first_reminder_days_before_birthday: number },
     today: string,
   ) {
-    const [, thisYear, nextYear] = examYears(today);
-    const next = this.buildRecordRow(employee, apeSla, nextYear);
-    const current = this.buildRecordRow(employee, apeSla, thisYear);
-    return next.window_open_date <= today ? [current, next] : [current];
+    const [, ...years] = examYears(today);
+    const owed = years
+      .map((year) => this.buildRecordRow(employee, apeSla, year))
+      .filter((row) => !employee.date_hired || row.window_open_date >= employee.date_hired);
+    const now = owed.filter((row) => row.cycle_year === years[0] || row.window_open_date <= today);
+    return now.length > 0 ? now : owed.slice(0, 1);
   }
 
   /** Idempotent: creates the compliance_records rows due today for every active employee under
@@ -111,7 +118,7 @@ export class ComplianceRecordService {
 
     const { data: employees } = await client
       .from('employees')
-      .select('id, birth_date')
+      .select('id, birth_date, date_hired')
       .eq('employment_status', ACTIVE_STATUS)
       .neq('role', SCREENING_EXEMPT_ROLE); // administrators are not screened (common/screened.ts)
     if (!employees || employees.length === 0) return;
@@ -156,7 +163,7 @@ export class ComplianceRecordService {
     const client = this.supabaseService.getClient();
     const { data: employee } = await client
       .from('employees')
-      .select('id, birth_date')
+      .select('id, birth_date, date_hired')
       .eq('id', employeeId)
       .eq('employment_status', ACTIVE_STATUS)
       .neq('role', SCREENING_EXEMPT_ROLE)

@@ -14,8 +14,15 @@ const on = (records: ReturnType<typeof exam>[], today: string) => currentExam(re
 const sendsTo = (records: ReturnType<typeof exam>[], today: string) => examForUpload(records, today)?.cycle_year ?? null;
 
 describe('currentExam - which year\'s exam a person is on', () => {
-  it('looks at last year, this year and next year', () => {
-    expect(examYears('2027-01-05')).toEqual([2026, 2027, 2028]);
+  it('looks at last year, this year and the two after', () => {
+    expect(examYears('2027-01-05')).toEqual([2026, 2027, 2028, 2029]);
+  });
+
+  // A new hire's first exam can be next year's, or the one after (hired after an early-January window had opened).
+  it('is the exam still ahead for someone who has no other', () => {
+    expect(on([exam(2027, '2027-03-06')], '2026-12-09')).toBe(2027);
+    expect(on([exam(2028, '2027-12-22')], '2026-12-29')).toBe(2028);
+    expect(sendsTo([exam(2027, '2027-03-06')], '2026-12-09')).toBe(2027);
   });
 
   it('is this year\'s once this year\'s window has opened, from that day on', () => {

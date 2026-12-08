@@ -32,6 +32,11 @@ export function readLastScan(raw: unknown): LastScan | null | undefined {
   }
 }
 
+/** True only when the server says the daily check is switched off (its SCAN_PAUSED setting); an older server says nothing. */
+export const readScanPaused = (raw: unknown): boolean => (raw as { paused?: unknown } | null | undefined)?.paused === true
+
+export const SCAN_PAUSED_TEXT = 'The daily check is switched off on this server: no automatic reminders or alerts are going out.'
+
 const manilaTime = (iso: string) =>
   new Date(iso)
     .toLocaleString('en-US', { timeZone: 'Asia/Manila', month: 'short', day: 'numeric', year: 'numeric', hour: 'numeric', minute: '2-digit' })
@@ -45,7 +50,8 @@ const problems = (failed = 0, skipped: string[] = []) =>
   (skipped.length > 0 ? ` Not checked: ${skipped.join(', ')}.` : '')
 
 /** The line under "Run Compliance Scan". */
-export function describeLastScan(scan: LastScan | null, now: Date = new Date()): { text: string; tone: 'ok' | 'warning' } {
+export function describeLastScan(scan: LastScan | null, now: Date = new Date(), paused = false): { text: string; tone: 'ok' | 'warning' } {
+  if (paused) return { text: SCAN_PAUSED_TEXT + (scan ? ` Last scan: ${manilaTime(scan.finishedAt)}.` : ''), tone: 'warning' }
   if (!scan) return { text: 'No scan has been recorded yet.', tone: 'ok' }
   const when = manilaTime(scan.finishedAt)
   if (!scan.completed) return { text: `The last scan (${when}) did not finish. Run it again.`, tone: 'warning' }

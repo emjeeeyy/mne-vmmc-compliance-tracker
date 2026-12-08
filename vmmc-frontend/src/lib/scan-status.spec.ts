@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { describeLastScan, describeScanResult, readLastScan, type LastScan } from './scan-status'
+import { describeLastScan, describeScanResult, readLastScan, readScanPaused, SCAN_PAUSED_TEXT, type LastScan } from './scan-status'
 
 const scan = (over: Partial<LastScan> = {}): LastScan => ({ finishedAt: '2026-12-08T00:00:09Z', trigger: 'nightly', completed: true, recordsProcessed: 23, failed: 0, skipped: [], ...over })
 const SAME_DAY = new Date('2026-12-08T10:00:00+08:00')
@@ -83,5 +83,20 @@ describe('no screen works out "today" from the UTC clock', () => {
   it('finds none', () => {
     const found = files(src).filter((file) => /new Date\(\)\.toISOString\(\)\.slice\(0, ?10\)/.test(readFileSync(file, 'utf8'))).map((file) => relative(src, file))
     expect(found).toEqual([])
+  })
+})
+
+describe('the daily check switched off', () => {
+  it('is read from the server, and only when it says so plainly', () => {
+    expect(readScanPaused({ lastScan: null, paused: true })).toBe(true)
+    for (const raw of [{ lastScan: null, paused: false }, { lastScan: null }, { paused: 'true' }, null, undefined]) {
+      expect(readScanPaused(raw)).toBe(false)
+    }
+  })
+
+  it('is said as a warning, with the last scan if there was one', () => {
+    expect(describeLastScan(null, SAME_DAY, true)).toEqual({ text: SCAN_PAUSED_TEXT, tone: 'warning' })
+    expect(describeLastScan(scan(), SAME_DAY, true)).toEqual({ text: `${SCAN_PAUSED_TEXT} Last scan: Dec 8, 2026, 8:00 AM.`, tone: 'warning' })
+    expect(SCAN_PAUSED_TEXT).toContain('switched off')
   })
 })

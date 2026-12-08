@@ -1,5 +1,5 @@
 import { manilaYear, todayInManila } from '../common/manila-date';
-import { Logger } from '@nestjs/common';
+import { ConflictException, Logger } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { AuditService } from '../audit/audit.service';
 import { ComplianceRecordService } from '../compliance/compliance-record.service';
@@ -387,10 +387,67 @@ describe('MonitoringService - the daily check runs by itself on the hosted serve
 describe('MonitoringService.runScan - the new year starts at Manila midnight', () => {
   afterEach(() => jest.useRealTimers());
 
-  it('reads last year, this year and next year, counted from Manila midnight (16:00 on 31 December in UTC)', async () => {
+  it('reads last year, this year and the two after, counted from Manila midnight (16:00 on 31 December in UTC)', async () => {
     jest.useFakeTimers({ now: new Date('2026-12-31T16:00:00Z') });
     const { service, client } = build(scanReads([]));
     await service.runScan('nightly');
-    expect(((client.from as jest.Mock).mock.results[1].value as { in: jest.Mock }).in).toHaveBeenCalledWith('cycle_year', [2026, 2027, 2028]);
+    expect(((client.from as jest.Mock).mock.results[1].value as { in: jest.Mock }).in).toHaveBeenCalledWith('cycle_year', [2026, 2027, 2028, 2029]);
+  });
+});
+
+describe('MonitoringService - switched off with SCAN_PAUSED', () => {
+  // For the launch: no automatic reminders or alerts until this year's exams are in (the paper's section 3.7).
+  const NOW = new Date('2026-12-08T10:00:00+08:00');
+  beforeEach(() => {
+    jest.useFakeTimers({ now: NOW });
+    jest.spyOn(Logger.prototype, 'log').mockImplementation(() => undefined);
+  });
+  afterEach(() => {
+    jest.useRealTimers();
+    jest.restoreAllMocks();
+  });
+
+  it.each([[{ ...HOSTED, SCAN_PAUSED: 'true' }], [{ SCAN_CATCH_UP: 'true', SCAN_PAUSED: ' True ' }]])(
+    'does not run by itself, at 8 a.m. or after a restart (%j)',
+    async (env) => {
+      const { service, calls, log } = build([], {}, env as Record<string, string>);
+      const failures = jest.spyOn(Logger.prototype, 'error').mockImplementation(() => undefined);
+
+      service.onApplicationBootstrap();
+      await service.scheduledScan();
+
+      expect(calls).toEqual([]);
+      expect(log).not.toHaveBeenCalled();
+      // Switched off is not a failure: nothing in the log should look like one every morning.
+      expect(failures).not.toHaveBeenCalled();
+    },
+  );
+
+  it('refuses the Run Compliance Scan button too, and records nothing', async () => {
+    const { service, calls, log, classify } = build([], {}, { SCAN_PAUSED: 'true' });
+
+    await expect(service.runScan('manual')).rejects.toBeInstanceOf(ConflictException);
+    await expect(service.runScan('manual')).rejects.toThrow('switched off');
+
+    expect(calls).toEqual([]);
+    expect(classify).not.toHaveBeenCalled();
+    expect(log).not.toHaveBeenCalled();
+  });
+
+  it('says so at start-up, so it is not forgotten', () => {
+    const note = jest.spyOn(Logger.prototype, 'log');
+
+    build([], {}, { ...HOSTED, SCAN_PAUSED: 'true' }).service.onApplicationBootstrap();
+
+    expect(note).toHaveBeenCalledWith(expect.stringContaining('SCAN_PAUSED'));
+  });
+
+  it.each([[''], ['false']])('runs as usual when it is "%s"', async (value) => {
+    const { service, log } = build(scanReads(), {}, { ...HOSTED, SCAN_PAUSED: value });
+
+    expect(service.isPaused()).toBe(false);
+    await service.scheduledScan();
+
+    expect(stored(log)).toMatchObject({ trigger: 'nightly', completed: true });
   });
 });

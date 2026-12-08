@@ -1,4 +1,6 @@
-import { Injectable, Logger } from '@nestjs/common';
+import { Injectable, Logger, Optional } from '@nestjs/common';
+import { ConfigService } from '@nestjs/config';
+import { isScanPaused } from '../common/scan-pause';
 import { EmployeeContext } from '../auth/types/role';
 import { SlaSettingsService } from '../compliance/sla-settings.service';
 import { SCREENING_EXEMPT_ROLE } from '../common/screened';
@@ -267,6 +269,7 @@ export class DashboardService {
   constructor(
     private readonly supabaseService: SupabaseService,
     private readonly slaSettingsService: SlaSettingsService,
+    @Optional() private readonly configService?: ConfigService,
   ) {}
 
   async getOverview(currentUser: EmployeeContext): Promise<StaffOverview | AdminOverview> {
@@ -456,7 +459,8 @@ export class DashboardService {
         ? monthlyBreakdown[monthlyBreakdown.length - 1].value - monthlyBreakdown[monthlyBreakdown.length - 2].value
         : 0;
 
-    const breakdown = buildAdminBreakdown(currentExams(active, today), employees);
+    const standing = currentExams(active, today);
+    const breakdown = buildAdminBreakdown(standing, employees);
     const previousCycleRate =
       previous.length > 0 ? Math.round((previous.filter((r) => r.status === 'COMPLIANT').length / previous.length) * 100) : null;
 
@@ -478,11 +482,17 @@ export class DashboardService {
       role: 'admin',
       // The goal comes from the APE SLA row (target_rate), not from text on the screen.
       hospitalCompliance: { rate, trendDelta, targetPercent: sla.targetPercent },
-      reminderCadence: { enabled: sla.weeklyReminderEnabled, intervalDays: sla.weeklyReminderIntervalDays },
+      reminderCadence: {
+        enabled: sla.weeklyReminderEnabled,
+        intervalDays: sla.weeklyReminderIntervalDays,
+        // The daily check is switched off (SCAN_PAUSED), so nothing automatic goes out whatever the setting says.
+        ...(isScanPaused(this.configService?.get<string>('SCAN_PAUSED')) ? { paused: true } : {}),
+      },
       totalPersonnel,
       criticalCases,
       annualClearanceProgress: { rate, monthlyBreakdown },
-      trackedPercent: totalPersonnel > 0 ? Math.round((records.length / totalPersonnel) * 100) : 0,
+      // People with an exam on record, this year's or (for a new hire) a later one.
+      trackedPercent: totalPersonnel > 0 ? Math.round((standing.length / totalPersonnel) * 100) : 0,
       previousCycleRate,
       clearanceCounts: breakdown.clearanceCounts,
       departmentClearance: breakdown.departmentClearance,

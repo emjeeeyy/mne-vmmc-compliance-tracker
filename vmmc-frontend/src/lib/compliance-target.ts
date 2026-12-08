@@ -21,11 +21,14 @@ export function targetStatus(rate: number, targetPercent: number): TargetStatus 
 export interface ReminderCadence {
   enabled: boolean
   intervalDays: number
+  /** The daily check is switched off on the server, so nothing automatic goes out. */
+  paused?: boolean
 }
 
 /** The line under "Upcoming Due": it used to say "weekly" whatever the setting was. */
 export function reminderCadenceLabel(cadence: ReminderCadence | null | undefined): string {
   if (!cadence) return 'Reminders dispatch weekly' // an older backend that does not send the setting
+  if (cadence.paused) return 'Automatic reminders are switched off'
   if (!cadence.enabled) return 'Weekly reminders are off'
   if (cadence.intervalDays === 7) return 'Reminders dispatch weekly'
   if (cadence.intervalDays === 1) return 'Reminders dispatch daily'

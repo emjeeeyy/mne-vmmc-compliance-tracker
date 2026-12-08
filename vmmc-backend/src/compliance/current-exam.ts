@@ -19,21 +19,23 @@ export interface ExamRecord {
 
 type PersonExamRecord = ExamRecord & { employee_id: string };
 
-/** The years a person's current exam can belong to, on a Manila day (YYYY-MM-DD): last year, this year, next year. */
-export function examYears(today: string): [number, number, number] {
+/** The years a person's current exam can belong to, on a Manila day (YYYY-MM-DD): last year, this year and the two after.
+ * The last one is only for a new hire whose first exam is that far on (hired after an early-January window had opened). */
+export function examYears(today: string): [number, number, number, number] {
   const year = Number(today.slice(0, 4));
-  return [year - 1, year, year + 1];
+  return [year - 1, year, year + 1, year + 2];
 }
 
 /** The exam the person is on today, which their screens show:
  *  - next year's, once its window has opened (a birthday in early January);
  *  - otherwise last year's, until this year's window opens or this year's is cleared early;
- *  - otherwise this year's. */
+ *  - otherwise this year's;
+ *  - and for a new hire who has no other, the one still ahead. */
 export function currentExam<R extends ExamRecord>(records: R[], today: string): R | null {
-  const [last, thisYear, next] = examYears(today).map((year) => records.find((r) => r.cycle_year === year));
+  const [last, thisYear, next, later] = examYears(today).map((year) => records.find((r) => r.cycle_year === year));
   if (next && today >= next.window_open_date) return next;
   if (last && (!thisYear || (today < thisYear.window_open_date && thisYear.status !== 'COMPLIANT'))) return last;
-  return thisYear ?? null;
+  return thisYear ?? next ?? later ?? null;
 }
 
 /** The exam a newly sent file counts for: the current one, except that a file sent after last year's was cleared is for

@@ -15,7 +15,7 @@ import {
   type ApeRow, type ImmunizationRow, type PepRow, type PreEmploymentRow, type RegistryBucket, type RegistryPerson, type StatusFilter,
 } from '@/lib/registry'
 import { kindForTab, tabForKind, type ImportKind } from '@/lib/import-check'
-import { describeLastScan, describeScanResult, readLastScan, type LastScan } from '@/lib/scan-status'
+import { describeLastScan, describeScanResult, readLastScan, readScanPaused, type LastScan } from '@/lib/scan-status'
 import { ImportModal } from './ImportModal'
 import { CertificateModal, CloseCaseModal, PreEmploymentPrintModal, RecordModal, type RecordKind } from './RegistryModals'
 
@@ -429,6 +429,7 @@ export default function ModulesRegistry() {
   // undefined: not loaded, or the server cannot say (then the line is left out); null: no scan recorded yet.
   const [lastScan, setLastScan] = useState<LastScan | null | undefined>(undefined)
   const [lastScanKey, setLastScanKey] = useState(0)
+  const [scanPaused, setScanPaused] = useState(false)
   const searchId = useId()
 
   const ape = useRegistry<ApeRow>('/registry/ape', true, versions.ape)
@@ -447,7 +448,7 @@ export default function ModulesRegistry() {
   useEffect(() => {
     let cancelled = false
     api.get<unknown>('/monitoring/last-scan')
-      .then((raw) => { if (!cancelled) setLastScan(readLastScan(raw)) })
+      .then((raw) => { if (!cancelled) { setLastScan(readLastScan(raw)); setScanPaused(readScanPaused(raw)) } })
       .catch(() => { if (!cancelled) setLastScan(undefined) })
     return () => { cancelled = true }
   }, [lastScanKey])
@@ -468,7 +469,7 @@ export default function ModulesRegistry() {
   }
 
   const printedBy = getUser()?.fullName ?? ''
-  const lastScanLine = lastScan === undefined ? null : describeLastScan(lastScan)
+  const lastScanLine = lastScan === undefined ? null : describeLastScan(lastScan, new Date(), scanPaused)
   const people: RegistryPerson[] = ape.rows
   const filters = TAB_FILTERS[tab]
 
@@ -589,8 +590,8 @@ export default function ModulesRegistry() {
           <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 32, padding: '0 16px 0 12px', borderRadius: 999, background: '#dff3e6', color: '#00522f', fontSize: 13, fontWeight: 600 }}>
             <FileText size={15} strokeWidth={2.4} aria-hidden="true" /> Centralized Health Registry
           </span>
-          <button type="button" onClick={runScan} disabled={scanning}
-            style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 44, padding: '0 18px', border: '1px solid #d5dce6', borderRadius: 999, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: scanning ? 'default' : 'pointer', opacity: scanning ? 0.7 : 1 }}
+          <button type="button" onClick={runScan} disabled={scanning || scanPaused}
+            style={{ display: 'inline-flex', alignItems: 'center', gap: 8, minHeight: 44, padding: '0 18px', border: '1px solid #d5dce6', borderRadius: 999, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: scanPaused ? 'not-allowed' : scanning ? 'default' : 'pointer', opacity: scanPaused ? 0.55 : scanning ? 0.7 : 1 }}
           >
             <RefreshCw size={16} aria-hidden="true" /> {scanning ? 'Scanning…' : 'Run Compliance Scan'}
           </button>

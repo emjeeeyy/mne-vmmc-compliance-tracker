@@ -48,6 +48,11 @@ class EnvironmentVariables {
   @IsOptional()
   SCAN_CATCH_UP?: string;
 
+  /** "true" switches the compliance scan off altogether, for the launch (common/scan-pause.ts). */
+  @IsString()
+  @IsOptional()
+  SCAN_PAUSED?: string;
+
   @IsString()
   @IsOptional()
   BREVO_API_KEY?: string;

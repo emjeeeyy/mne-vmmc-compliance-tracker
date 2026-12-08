@@ -137,7 +137,7 @@ describe('ComplianceRecordService.refreshCycleDates - an approved birth-date cha
 
     expect(calls).toEqual(['employees', 'compliance_records', 'sla_definitions', 'compliance_records']);
     expect(spyOn(client, 1, 'eq')).toHaveBeenCalledWith('employee_id', 'staff-1');
-    expect(spyOn(client, 1, 'in')).toHaveBeenCalledWith('cycle_year', [2025, 2026, 2027]);
+    expect(spyOn(client, 1, 'in')).toHaveBeenCalledWith('cycle_year', [2025, 2026, 2027, 2028]);
     expect(spyOn(client, 3, 'update')).toHaveBeenCalledWith(
       expect.objectContaining({ birthday_date: '2026-12-20', window_open_date: '2026-12-06', due_date: '2026-12-31' }),
     );

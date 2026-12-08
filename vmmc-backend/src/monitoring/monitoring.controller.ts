@@ -23,11 +23,12 @@ export class MonitoringController {
     return this.monitoringService.runScan('manual');
   }
 
-  /** "Last scan" on the Modules Registry: when it last ran, how it was started and anything it could not check. ADMIN only. */
+  /** "Last scan" on the Modules Registry: when it last ran, how it was started, anything it could not check, and whether the
+   * check is switched off. ADMIN only. */
   @Get('last-scan')
   @Roles('ADMIN')
   async lastScan() {
-    return { lastScan: await this.monitoringService.lastScan() };
+    return { lastScan: await this.monitoringService.lastScan(), paused: this.monitoringService.isPaused() };
   }
 
   /** "Send Reminder" on the admin dashboard's follow-up table. ADMIN only; one per record per 24h. */

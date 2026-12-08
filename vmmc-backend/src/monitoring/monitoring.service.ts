@@ -1,4 +1,4 @@
-import { Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
+import { ConflictException, Injectable, Logger, OnApplicationBootstrap } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { Cron, CronExpression } from '@nestjs/schedule';
 import { AuditService } from '../audit/audit.service';
@@ -7,6 +7,7 @@ import { examsToCheck, examYears } from '../compliance/current-exam';
 import { readPages } from '../common/read-pages';
 import { ACTIVE_STATUS, isActiveEmployee } from '../common/employment-status';
 import { manilaHour, todayInManila } from '../common/manila-date';
+import { isScanPaused } from '../common/scan-pause';
 import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { SupabaseService } from '../supabase/supabase.service';
 import { ImmunizationsService } from '../tracking/immunizations.service';
@@ -65,15 +66,25 @@ export class MonitoringService implements OnApplicationBootstrap {
    * on (SCAN_CATCH_UP=true, meant for the hosted server only): a developer's copy uses the same database, and just starting it
    * must not text and email staff. Not awaited, so the server starts serving at once. */
   onApplicationBootstrap() {
+    if (this.isPaused()) {
+      this.logger.log('The compliance scan is switched off (SCAN_PAUSED=true): no automatic reminders or alerts are sent.');
+      return;
+    }
     if (!this.runsByItself()) {
       this.logger.log('The daily compliance scan does not run by itself on this copy (neither NODE_ENV=production nor SCAN_CATCH_UP=true).');
     }
     if (this.configService.get<string>('SCAN_CATCH_UP') === 'true') void this.catchUpIfMissed();
   }
 
+  /** Switched off for the launch (common/scan-pause.ts). The screens that promise reminders say so while it is. */
+  isPaused(): boolean {
+    return isScanPaused(this.configService.get<string>('SCAN_PAUSED'));
+  }
+
   /** Every copy of the backend uses the same database, so only the hosted one may text and email staff on its own: a laptop
    * left running used to. Either of the two settings the hosted server is given is enough. */
   private runsByItself(): boolean {
+    if (this.isPaused()) return false;
     return this.configService.get<string>('NODE_ENV') === 'production' || this.configService.get<string>('SCAN_CATCH_UP') === 'true';
   }
 
@@ -106,6 +117,9 @@ export class MonitoringService implements OnApplicationBootstrap {
   /** One scan at a time: asking again while one runs (a click during the daily run) gets that run's answer, so the same
    * record is never checked twice at once. */
   runScan(trigger: ScanTrigger = 'manual'): Promise<ScanSummary> {
+    if (this.isPaused()) {
+      return Promise.reject(new ConflictException('The daily check is switched off on this server, so nothing was scanned.'));
+    }
     this.running ??= this.scanAndRecord(trigger).finally(() => {
       this.running = null;
     });

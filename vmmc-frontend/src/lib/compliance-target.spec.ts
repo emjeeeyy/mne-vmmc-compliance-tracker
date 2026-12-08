@@ -23,6 +23,10 @@ describe('reminderCadenceLabel', () => {
     expect(reminderCadenceLabel(undefined)).toBe('Reminders dispatch weekly')
     expect(reminderCadenceLabel(null)).toBe('Reminders dispatch weekly')
   })
+  it('says so when the daily check is switched off, whatever the cadence setting', () => {
+    expect(reminderCadenceLabel({ enabled: true, intervalDays: 7, paused: true })).toBe('Automatic reminders are switched off')
+    expect(reminderCadenceLabel({ enabled: false, intervalDays: 7, paused: true })).toBe('Automatic reminders are switched off')
+  })
   it('does not say "weekly" when it is not', () => {
     expect(reminderCadenceLabel({ enabled: true, intervalDays: 3 })).toBe('Reminders every 3 days')
     expect(reminderCadenceLabel({ enabled: true, intervalDays: 1 })).toBe('Reminders dispatch daily')

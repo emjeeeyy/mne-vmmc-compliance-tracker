@@ -6,6 +6,7 @@ import { AlertTriangle, Bell, Check, List, MessageCircle, RefreshCw, Send, Siren
 import { fadeRise } from '@/lib/motion'
 import { SkeletonBlock, SkeletonRegion } from '@/components/Skeleton'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
+import { readScanPaused, SCAN_PAUSED_TEXT } from '@/lib/scan-status'
 import { getPreciseRole } from '@/lib/auth'
 import { deliverySummary, eventTitle, formatStamp, NOTIFICATION_KIND, NOTIFICATIONS_READ_EVENT, timeAgo, type DeliveryTone, type NotificationItem, type NotificationLogEntry } from '@/lib/notifications'
 
@@ -256,6 +257,13 @@ export default function Notifications() {
 
   useEffect(() => { setIsAdmin(getPreciseRole() === 'ADMIN') }, [])
 
+  // This page describes the automatic reminders, so it has to say when they are switched off.
+  const [scanPaused, setScanPaused] = useState(false)
+  useEffect(() => {
+    if (!isAdmin) return
+    api.get<unknown>('/monitoring/last-scan').then((raw) => setScanPaused(readScanPaused(raw))).catch(() => {})
+  }, [isAdmin])
+
   useEffect(() => {
     let active = true
     const loadNotifications = async () => {
@@ -321,6 +329,7 @@ export default function Notifications() {
             ? 'Automated reminders sent by in-app notice, SMS and email, based on each employee’s birth-month schedule and screening due dates.'
             : 'Reminders and updates sent to you about your health clearance.'}
         </p>
+        {scanPaused && <p style={{ fontSize: 13, color: '#764000', fontWeight: 600, lineHeight: 1.5, margin: '8px 0 0' }}>{SCAN_PAUSED_TEXT}</p>}
       </motion.div>
 
       {isAdmin && (
