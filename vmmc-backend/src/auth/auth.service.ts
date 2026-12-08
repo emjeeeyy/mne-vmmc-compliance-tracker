@@ -13,12 +13,13 @@ import { ConfigService } from '@nestjs/config';
 import { JwtService } from '@nestjs/jwt';
 import * as bcrypt from 'bcryptjs';
 import { AuditService } from '../audit/audit.service';
-import { getNextEmployeeId, normalizeEmployeeId, validateEmployeeId } from '../common/assert-access';
+import { getNextEmployeeId, normalizeEmployeeId } from '../common/assert-access';
 import { describeUserAgent } from '../common/describe-user-agent';
 import { INACTIVE_ACCOUNT_MESSAGE, isActiveEmployee } from '../common/employment-status';
 import { EmailChannel } from '../notifications/channels/email.channel';
 import { buildLoginOtpEmail } from '../notifications/email-templates/login-otp.template';
 import { buildOtpEmail } from '../notifications/email-templates/otp.template';
+import { buildAccountReadyEmail, buildAlreadyRegisteredEmail, buildSignupCodeEmail } from '../notifications/email-templates/signup.template';
 import { SupabaseService } from '../supabase/supabase.service';
 import { decideLoginOtpIssue, LOGIN_OTP_ISSUE_WINDOW_MS } from './login-otp-limits';
 import { Role } from './types/role';
@@ -32,7 +33,26 @@ const LOGIN_OTP_MAX_ATTEMPTS = 5;
 const SERVICE_UNAVAILABLE_MESSAGE = 'The service is temporarily unavailable. Please try again in a moment.';
 const RESET_TOKEN_TTL = '5m';
 const RESET_TOKEN_PURPOSE = 'password_reset';
-const DEFAULT_PASSWORD = 'password123';
+/** The password every sign-up used to get. Refused as a new one, because it is written in this repository. */
+const OLD_SHARED_PASSWORD = 'password123';
+const SIGNUP_OTP_TTL_MINUTES = 10;
+const SIGNUP_TOKEN_TTL = '10m';
+const SIGNUP_TOKEN_PURPOSE = 'signup';
+/** One answer to every request for a sign-up code, so the page never says who is on the staff list. */
+const SIGNUP_CODE_SENT =
+  'If that email is on the staff list, we have sent a message to it. Nothing arrived? Check the address, or contact the administrator.';
+const SIGNUP_BAD_CODE = 'That code is not right, or it has expired. Check it, or ask for a new one.';
+const SIGNUP_TIMED_OUT = 'Your sign-up has timed out. Please start again.';
+
+type EmploymentType = 'PERMANENT' | 'COS';
+type SignupEmployeeRow = Pick<EmployeeRow, 'id' | 'auth_user_id' | 'employee_id' | 'full_name' | 'email' | 'employment_status'>;
+
+/** Which kind of VMMC Employee ID this is, or null when it is not in either form. */
+function employeeIdType(employeeId: string | null | undefined): EmploymentType | null {
+  const id = employeeId?.trim() ?? '';
+  if (/^VMMC-COS-\d{2}-\d{4}$/i.test(id)) return 'COS';
+  return /^VMMC-\d{2}-\d{4}$/i.test(id) ? 'PERMANENT' : null;
+}
 /** One message for an unknown ID, a wrong password and a person who has not signed up, so it tells a stranger nothing. */
 const BAD_SIGN_IN = 'Invalid Employee ID or password. First time here? Create your account first.';
 
@@ -262,81 +282,171 @@ export class AuthService {
     return this.finishLogin(employee, { access_token: data.access_token, expires_at: data.token_expires_at }, context);
   }
 
-  async signup(email: string, employmentType: 'PERMANENT' | 'COS' | undefined, privacyAcknowledged: boolean) {
+  /** Step 1 of 3: send a code to an address on the staff list. Every request is answered the same way. */
+  async signup(email: string, privacyAcknowledged: boolean) {
     if (!privacyAcknowledged) {
       throw new BadRequestException('Please acknowledge the Privacy Notice before creating an account.');
     }
-
-    const normalizedType: 'PERMANENT' | 'COS' = employmentType ?? 'PERMANENT';
-    const trimmedEmail = email.trim().toLowerCase();
-    if (!trimmedEmail || !trimmedEmail.includes('@')) {
+    const address = email.trim().toLowerCase();
+    if (!address || !address.includes('@')) {
       throw new BadRequestException('Please enter a valid email address.');
     }
 
-    const employee = await this.findEmployeeByContact(trimmedEmail);
-    if (!employee) throw new BadRequestException('No employee matches that email. Please contact the administrator.');
-    if (employee.auth_user_id) throw new BadRequestException('This employee already has an account.');
+    const employee = await this.findEmployeeForSignup(address);
+    await this.auditService.log({
+      actorId: employee?.id ?? null,
+      action: 'SIGNUP_REQUESTED',
+      entityType: 'auth',
+      entityId: employee?.id ?? null,
+    });
+    if (employee && isActiveEmployee(employee.employment_status)) await this.sendSignupMessage(employee);
+    return { message: SIGNUP_CODE_SENT };
+  }
 
-    const currentYear = manilaYear();
-    const existingEmployeeIds = await this.listEmployeeIdsByType(normalizedType);
-    const existingEmployeeId = employee.employee_id?.trim();
+  /** Emails the sign-up code, or "you already have an account". Held back silently by the same rules as sign-in codes: saying
+   * "too many" would tell a stranger that the address is on the list. */
+  private async sendSignupMessage(employee: SignupEmployeeRow) {
+    const client = this.supabaseService.getClient();
+    const since = new Date(Date.now() - LOGIN_OTP_ISSUE_WINDOW_MS).toISOString();
+    const { data: recent, error: recentError } = await client
+      .from('signup_otps')
+      .select('created_at, expires_at, consumed_at, attempt_count')
+      .eq('employee_id', employee.id)
+      .gte('created_at', since);
+    if (recentError) {
+      this.logger.error(`Could not read recent sign-up codes: ${recentError.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+    if (decideLoginOtpIssue(recent ?? [], LOGIN_OTP_MAX_ATTEMPTS) !== 'issue') return;
 
-    let assignedEmployeeId = existingEmployeeId?.trim().toUpperCase();
-    if (assignedEmployeeId) {
-      try {
-        validateEmployeeId(assignedEmployeeId, normalizedType);
-      } catch {
-        assignedEmployeeId = getNextEmployeeId(normalizedType, existingEmployeeIds, currentYear);
-      }
-    } else {
-      assignedEmployeeId = getNextEmployeeId(normalizedType, existingEmployeeIds, currentYear);
+    // A row is kept even for someone who already has an account (their code is never sent), so that email is limited too.
+    const code = randomInt(0, 1_000_000).toString().padStart(6, '0');
+    const { error } = await client.from('signup_otps').insert({
+      employee_id: employee.id,
+      otp_hash: await bcrypt.hash(code, 10),
+      expires_at: new Date(Date.now() + SIGNUP_OTP_TTL_MINUTES * 60_000).toISOString(),
+    });
+    if (error) {
+      this.logger.error(`Could not store a sign-up code: ${error.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
     }
 
-    const { data: created, error: createError } = await this.supabaseService.getClient().auth.admin.createUser({
+    const message = employee.auth_user_id
+      ? buildAlreadyRegisteredEmail({ name: employee.full_name, employeeId: employee.employee_id })
+      : buildSignupCodeEmail({ name: employee.full_name, code, expiresMinutes: SIGNUP_OTP_TTL_MINUTES, requestedAt: new Date() });
+    // Not awaited, as for sign-in codes: a slow mail connection must not hold the request.
+    void this.emailChannel.send(employee.email, message.subject, message.text, message.html);
+  }
+
+  /** Step 2 of 3: the code proves the person reads that inbox. Gives a short-lived pass for choosing a password. */
+  async verifySignupCode(email: string, otp: string, employmentType: EmploymentType) {
+    const employee = await this.findEmployeeForSignup(email.trim().toLowerCase());
+    // One answer for every failure, so nothing here says whether the address is on the list.
+    const refuse = async () => {
+      await this.auditService.log({
+        actorId: employee?.id ?? null,
+        action: 'SIGNUP_CODE_FAILED',
+        entityType: 'auth',
+        entityId: employee?.id ?? null,
+      });
+      return new BadRequestException(SIGNUP_BAD_CODE);
+    };
+    if (!employee || employee.auth_user_id || !isActiveEmployee(employee.employment_status)) throw await refuse();
+
+    const client = this.supabaseService.getClient();
+    const { data, error } = await client
+      .from('signup_otps')
+      .select('id, otp_hash, expires_at, attempt_count')
+      .eq('employee_id', employee.id)
+      .is('consumed_at', null)
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+    if (error) {
+      this.logger.error(`Could not read the sign-up code: ${error.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+    if (!data || new Date(data.expires_at).getTime() < Date.now() || data.attempt_count >= LOGIN_OTP_MAX_ATTEMPTS) {
+      throw await refuse();
+    }
+    if (!(await bcrypt.compare(otp, data.otp_hash))) {
+      await client.from('signup_otps').update({ attempt_count: data.attempt_count + 1 }).eq('id', data.id);
+      throw await refuse();
+    }
+    await client.from('signup_otps').update({ consumed_at: new Date().toISOString() }).eq('id', data.id);
+
+    const signupToken = await this.jwtService.signAsync(
+      { sub: employee.id, purpose: SIGNUP_TOKEN_PURPOSE, type: employmentType },
+      { secret: this.configService.getOrThrow<string>('RESET_TOKEN_SECRET'), expiresIn: SIGNUP_TOKEN_TTL },
+    );
+    const recordType = employeeIdType(employee.employee_id);
+    return {
+      signupToken,
+      employeeId: recordType ? employee.employee_id.trim().toUpperCase() : null,
+      recordType,
+      typeMatches: !recordType || recordType === employmentType,
+    };
+  }
+
+  /** Step 3 of 3: make the account with the password the person chose. */
+  async completeSignup(signupToken: string, password: string) {
+    let payload: { sub: string; purpose: string; type: EmploymentType };
+    try {
+      payload = await this.jwtService.verifyAsync(signupToken, {
+        secret: this.configService.getOrThrow<string>('RESET_TOKEN_SECRET'),
+      });
+    } catch {
+      throw new BadRequestException(SIGNUP_TIMED_OUT);
+    }
+    if (payload.purpose !== SIGNUP_TOKEN_PURPOSE) throw new BadRequestException(SIGNUP_TIMED_OUT);
+    if (password === OLD_SHARED_PASSWORD) throw new BadRequestException('Please choose a different password.');
+
+    const client = this.supabaseService.getClient();
+    const { data, error: findError } = await client
+      .from('employees')
+      .select('id, auth_user_id, employee_id, full_name, email, employment_status')
+      .eq('id', payload.sub)
+      .maybeSingle();
+    if (findError) {
+      this.logger.error(`Could not look up an employee for sign-up: ${findError.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+    const employee = data as SignupEmployeeRow | null;
+    if (!employee) throw new BadRequestException(SIGNUP_TIMED_OUT);
+    if (employee.auth_user_id) throw new BadRequestException('You already have an account. Please log in.');
+    if (!isActiveEmployee(employee.employment_status)) throw new ForbiddenException(INACTIVE_ACCOUNT_MESSAGE);
+
+    // A record that already has a VMMC ID keeps it, whatever was chosen: the choice alone never replaces an ID.
+    const recordType = employeeIdType(employee.employee_id);
+    const employeeId = recordType
+      ? employee.employee_id.trim().toUpperCase()
+      : getNextEmployeeId(payload.type, await this.listEmployeeIdsByType(payload.type), manilaYear());
+
+    const { data: created, error: createError } = await client.auth.admin.createUser({
       email: employee.email,
-      password: DEFAULT_PASSWORD,
+      password,
       email_confirm: true,
-      user_metadata: { employee_id: assignedEmployeeId },
+      user_metadata: { employee_id: employeeId },
     });
     if (createError || !created?.user) throw new BadRequestException(createError?.message ?? 'Unable to create the account.');
 
-    const { error: linkError } = await this.supabaseService
-      .getClient()
+    const { error: linkError } = await client
       .from('employees')
-      .update({ employee_id: assignedEmployeeId, auth_user_id: created.user.id, must_change_password: true })
+      .update({ employee_id: employeeId, auth_user_id: created.user.id, must_change_password: false })
       .eq('id', employee.id);
     if (linkError) throw new BadRequestException(linkError.message);
-
-    const accountEmail = {
-      subject: 'Your VMMC employee account is ready',
-      text: `Your VMMC employee account has been created.\n\nEmployee ID: ${assignedEmployeeId}\nDefault password: password123\n\nSign in with your employee ID and change your password on first login.`,
-      html: `
-        <div style="font-family: Arial, sans-serif; line-height: 1.6; color: #1f2937;">
-          <h2 style="margin-bottom: 12px;">Your VMMC employee account is ready</h2>
-          <p>Your employee ID has been assigned:</p>
-          <p><strong>${assignedEmployeeId}</strong></p>
-          <p>Default password: <strong>password123</strong></p>
-          <p>Sign in with your employee ID and change your password on first login.</p>
-        </div>
-      `,
-    };
-    const emailResult = await this.emailChannel.send(employee.email, accountEmail.subject, accountEmail.text, accountEmail.html);
 
     await this.auditService.log({
       actorId: employee.id,
       action: 'ACCOUNT_CREATED',
       entityType: 'auth',
       entityId: employee.id,
+      ...(recordType && recordType !== payload.type ? { after: { chosenType: payload.type, recordType } } : {}),
     });
+    const ready = buildAccountReadyEmail({ name: employee.full_name, employeeId });
+    void this.emailChannel.send(employee.email, ready.subject, ready.text, ready.html);
 
-    return {
-      employeeId: assignedEmployeeId,
-      emailStatus: emailResult.status,
-      message:
-        emailResult.status === 'SENT'
-          ? 'Account created. The account details email was accepted by the email provider.'
-          : 'Account created, but the account details email was not sent. Use the credentials shown here and contact support if needed.',
-    };
+    return { employeeId, message: 'Your account is ready.' };
   }
 
   async completeFirstLoginPasswordChange(employeeId: string, currentPassword: string, newPassword: string) {
@@ -481,6 +591,7 @@ export class AuthService {
       .eq('id', payload.sub)
       .single();
     if (findError || !employee) throw new BadRequestException('Invalid or expired reset session.');
+    if (!employee.auth_user_id) throw new BadRequestException('You do not have an account yet. Create one from the log in page.');
 
     const { error } = await this.supabaseService.getClient().auth.admin.updateUserById(employee.auth_user_id, {
       password: newPassword,
@@ -585,6 +696,20 @@ export class AuthService {
       throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
     }
     return data as EmployeeRow | null;
+  }
+
+  private async findEmployeeForSignup(email: string): Promise<SignupEmployeeRow | null> {
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from('employees')
+      .select('id, auth_user_id, employee_id, full_name, email, employment_status')
+      .eq('email', email)
+      .maybeSingle();
+    if (error) {
+      this.logger.error(`Could not look up an employee for sign-up: ${error.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+    return data as SignupEmployeeRow | null;
   }
 
   private async findEmployeeByContact(contact: string): Promise<EmployeeRow | null> {

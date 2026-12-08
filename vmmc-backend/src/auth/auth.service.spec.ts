@@ -306,20 +306,6 @@ describe('AuthService checking a sign-in code', () => {
   });
 });
 
-describe('AuthService sign-up', () => {
-  // Who acts is "the administrator", the words the inactive-account message already uses (project owner, 9 Dec 2026).
-  it('sends someone who is not on the staff list to the administrator, and makes no account', async () => {
-    const { service, calls, emailChannel } = build([ok(null)]);
-
-    await expect(service.signup('stranger@example.test', 'PERMANENT', true)).rejects.toThrow(
-      new BadRequestException('No employee matches that email. Please contact the administrator.'),
-    );
-
-    expect(calls).toEqual(['employees']);
-    expect(emailChannel.send).not.toHaveBeenCalled();
-  });
-});
-
 describe('AuthService a sign-in that does not match', () => {
   // Someone on the staff list who had not signed up yet was only told the ID or password was invalid (project owner,
   // 9 Dec 2026). The hint is the same for everyone, so it never says which Employee IDs exist or have an account.

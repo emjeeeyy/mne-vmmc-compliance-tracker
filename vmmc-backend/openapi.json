@@ -73,6 +73,54 @@
         ]
       }
     },
+    "/api/auth/signup/verify": {
+      "post": {
+        "operationId": "AuthController_verifySignup",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/VerifySignupDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
+    "/api/auth/signup/complete": {
+      "post": {
+        "operationId": "AuthController_completeSignup",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/CompleteSignupDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "tags": [
+          "auth"
+        ]
+      }
+    },
     "/api/auth/first-login/change-password": {
       "post": {
         "operationId": "AuthController_firstLoginChangePassword",
@@ -2108,6 +2156,23 @@
             "type": "boolean",
             "example": true,
             "description": "Acknowledgment of the VMMC privacy notice."
+          }
+        },
+        "required": [
+          "email",
+          "privacyAcknowledged"
+        ]
+      },
+      "VerifySignupDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "user@vmmc.gov.ph"
+          },
+          "otp": {
+            "type": "string",
+            "example": "123456"
           },
           "employmentType": {
             "type": "string",
@@ -2120,7 +2185,25 @@
         },
         "required": [
           "email",
-          "privacyAcknowledged"
+          "otp",
+          "employmentType"
+        ]
+      },
+      "CompleteSignupDto": {
+        "type": "object",
+        "properties": {
+          "signupToken": {
+            "type": "string",
+            "description": "Short-lived pass returned by /auth/signup/verify."
+          },
+          "password": {
+            "type": "string",
+            "minLength": 8
+          }
+        },
+        "required": [
+          "signupToken",
+          "password"
         ]
       },
       "FirstLoginPasswordChangeDto": {

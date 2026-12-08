@@ -7,6 +7,8 @@ import { ForgotPasswordDto } from './dto/forgot-password.dto';
 import { LoginDto } from './dto/login.dto';
 import { ResetPasswordDto } from './dto/reset-password.dto';
 import { SignupDto } from './dto/signup.dto';
+import { VerifySignupDto } from './dto/verify-signup.dto';
+import { CompleteSignupDto } from './dto/complete-signup.dto';
 import { VerifyLoginOtpDto } from './dto/verify-login-otp.dto';
 import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { SupabaseAuthGuard } from './guards/supabase-auth.guard';
@@ -51,7 +53,19 @@ export class AuthController {
   @Post('signup')
   @HttpCode(200)
   signup(@Body() dto: SignupDto) {
-    return this.authService.signup(dto.email, dto.employmentType, dto.privacyAcknowledged);
+    return this.authService.signup(dto.email, dto.privacyAcknowledged);
+  }
+
+  @Post('signup/verify')
+  @HttpCode(200)
+  verifySignup(@Body() dto: VerifySignupDto) {
+    return this.authService.verifySignupCode(dto.email, dto.otp, dto.employmentType);
+  }
+
+  @Post('signup/complete')
+  @HttpCode(200)
+  completeSignup(@Body() dto: CompleteSignupDto) {
+    return this.authService.completeSignup(dto.signupToken, dto.password);
   }
 
   @Post('first-login/change-password')

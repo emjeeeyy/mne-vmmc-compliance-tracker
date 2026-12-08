@@ -1,188 +1,309 @@
 'use client'
 
 import Link from 'next/link'
-import { useState } from 'react'
+import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion } from 'framer-motion'
-import { ArrowLeft, BriefcaseBusiness, Building2, CheckCircle2 } from 'lucide-react'
+import { ArrowLeft, BriefcaseBusiness, Building2, CheckCircle2, Eye, EyeOff } from 'lucide-react'
 import VmmcSeal from '@/components/VmmcSeal'
+import OtpInput from '@/components/OtpInput'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
+import { passwordProblem, typeMismatchNotice, type EmploymentType } from '@/lib/signup'
 
-const emailHelp = {
-  PERMANENT: 'Use your official VMMC email address so the system can assign your permanent employee ID.',
-  COS: 'Use your official VMMC email address so the system can assign your COS employee ID.',
+/** Sign-up in three steps: ask for a code, prove the email with it, choose a password. */
+type Step = 'details' | 'code' | 'password' | 'done'
+
+interface Proof {
+  signupToken: string
+  employeeId: string | null
+  recordType: EmploymentType | null
+  typeMatches: boolean
+}
+
+const RESEND_COOLDOWN_SECONDS = 30
+
+const TITLES: Record<Step, string> = {
+  details: 'Create your account',
+  code: 'Check your email',
+  password: 'Choose your password',
+  done: 'Account ready',
+}
+
+const TYPE_CHOICES = [
+  { value: 'PERMANENT' as const, name: 'Permanent Staff', format: 'VMMC-YY-NNNN', Icon: Building2 },
+  { value: 'COS' as const, name: 'COS Staff', format: 'VMMC-COS-YY-NNNN', Icon: BriefcaseBusiness },
+]
+
+const labelStyle = { display: 'block', fontSize: 12, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#1f3151', marginBottom: 6 } as const
+const inputStyle = { width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, boxSizing: 'border-box', color: '#1f3151', background: '#fff' } as const
+const inputClass = 'outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#006042]'
+const primaryStyle = { width: '100%', padding: '15px 0', minHeight: 44, borderRadius: 12, border: 'none', background: 'linear-gradient(to right, #1f3151 0%, #29476b 40%, #0c4f38 75%, #00703f 100%)', color: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 700 } as const
+const linkStyle = { background: 'none', border: 'none', padding: '0 4px', minHeight: 44, cursor: 'pointer', color: '#047857', fontSize: 13, fontWeight: 700, textDecoration: 'underline' } as const
+
+function errorText(err: unknown, fallback: string) {
+  if (err instanceof ApiError) return err.message || fallback
+  if (err instanceof ApiConnectionError) return 'Connection is slow or unavailable. Please try again.'
+  return fallback
 }
 
 export default function Signup() {
   const router = useRouter()
-  const [employmentType, setEmploymentType] = useState<'PERMANENT' | 'COS'>('PERMANENT')
+  const [step, setStep] = useState<Step>('details')
+  const [employmentType, setEmploymentType] = useState<EmploymentType | null>(null)
   const [email, setEmail] = useState('')
-  const [submitting, setSubmitting] = useState(false)
-  const [done, setDone] = useState(false)
-  const [apiError, setApiError] = useState('')
-  const [assignedEmployeeId, setAssignedEmployeeId] = useState('')
-  const [emailStatus, setEmailStatus] = useState<'SENT' | 'FAILED' | 'LOGGED'>('LOGGED')
   const [privacyAcknowledged, setPrivacyAcknowledged] = useState(false)
+  const [otp, setOtp] = useState('')
+  const [proof, setProof] = useState<Proof | null>(null)
+  const [password, setPassword] = useState('')
+  const [confirmation, setConfirmation] = useState('')
+  const [showPassword, setShowPassword] = useState(false)
+  const [employeeId, setEmployeeId] = useState('')
+  const [submitting, setSubmitting] = useState(false)
+  const [error, setError] = useState('')
 
-  const handleSignup = async () => {
-    setApiError('')
-    if (!privacyAcknowledged) {
-      setApiError('Please read and acknowledge the Privacy Notice before creating your account.')
-      return
+  // The cooldown keeps the time the button unlocks, not a tick count: phones pause timers while the person is in their email.
+  const [resendAt, setResendAt] = useState(0)
+  const [now, setNow] = useState(0)
+  const [resent, setResent] = useState(false)
+  const resendIn = Math.max(0, Math.ceil((resendAt - now) / 1000))
+  const startCooldown = () => {
+    const t = Date.now()
+    setNow(t)
+    setResendAt(t + RESEND_COOLDOWN_SECONDS * 1000)
+  }
+  useEffect(() => {
+    if (resendAt <= Date.now()) return
+    const sync = () => {
+      const t = Date.now()
+      setNow(t)
+      if (t >= resendAt) clearInterval(timer)
     }
-    const trimmed = email.trim()
-    if (!trimmed || !trimmed.includes('@')) {
-      setApiError('Please enter a valid email address.')
-      return
+    const timer = setInterval(sync, 500)
+    document.addEventListener('visibilitychange', sync)
+    return () => {
+      clearInterval(timer)
+      document.removeEventListener('visibilitychange', sync)
     }
+  }, [resendAt])
+
+  const askForCode = () => api.post('/auth/signup', { email: email.trim(), privacyAcknowledged })
+
+  const handleDetails = async () => {
+    setError('')
+    if (!employmentType) return setError('Please choose Permanent Staff or COS Staff.')
+    if (!email.trim().includes('@')) return setError('Please enter a valid email address.')
+    if (!privacyAcknowledged) return setError('Please read and acknowledge the Privacy Notice before creating your account.')
     if (submitting) return
-
     setSubmitting(true)
     try {
-      const result = await api.post<{ employeeId: string; emailStatus: 'SENT' | 'FAILED' | 'LOGGED'; message: string }>('/auth/signup', {
-        email: trimmed,
-        employmentType,
-        privacyAcknowledged,
-      })
-      setAssignedEmployeeId(result.employeeId)
-      setEmailStatus(result.emailStatus)
-      setDone(true)
+      await askForCode()
+      setOtp('')
+      setResent(false)
+      startCooldown()
+      setStep('code')
     } catch (err) {
-      if (err instanceof ApiError) {
-        setApiError(err.message || 'Unable to create the account.')
-      } else if (err instanceof ApiConnectionError) {
-        setApiError('Connection is slow or unavailable. Please try again.')
-      } else {
-        setApiError('Something went wrong. Please try again.')
-      }
+      setError(errorText(err, 'Could not send the code. Please try again.'))
     } finally {
       setSubmitting(false)
     }
   }
 
+  const handleResend = async () => {
+    if (resendIn > 0 || submitting) return
+    setError('')
+    setSubmitting(true)
+    try {
+      await askForCode()
+      setOtp('')
+      setResent(true)
+      startCooldown()
+    } catch (err) {
+      setError(errorText(err, 'Could not send the code. Please try again.'))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handleCode = async () => {
+    if (submitting) return
+    if (otp.length !== 6) return setError('Please enter the 6-digit code.')
+    setError('')
+    setSubmitting(true)
+    try {
+      const result = await api.post<Proof>('/auth/signup/verify', { email: email.trim(), otp, employmentType })
+      setProof(result)
+      setStep('password')
+    } catch (err) {
+      setError(errorText(err, 'That code is not right, or it has expired.'))
+      // A refused code is useless to edit digit by digit. A dropped connection keeps what was typed.
+      if (err instanceof ApiError) setOtp('')
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const handlePassword = async () => {
+    if (submitting || !proof) return
+    const problem = passwordProblem(password, confirmation)
+    if (problem) return setError(problem)
+    setError('')
+    setSubmitting(true)
+    try {
+      const result = await api.post<{ employeeId: string }>('/auth/signup/complete', { signupToken: proof.signupToken, password })
+      setEmployeeId(result.employeeId)
+      setStep('done')
+    } catch (err) {
+      setError(errorText(err, 'Unable to create the account.'))
+    } finally {
+      setSubmitting(false)
+    }
+  }
+
+  const startOver = () => {
+    setError('')
+    setOtp('')
+    setProof(null)
+    setPassword('')
+    setConfirmation('')
+    setStep('details')
+  }
+
   const backButton = (
-    <button onClick={() => router.push('/login')} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: 'none', border: 'none', cursor: 'pointer', color: '#1f3151', fontWeight: 700, padding: 0, minHeight: 44, marginBottom: 18 }}>
+    <button type="button" onClick={() => router.push('/login')} style={{ display: 'inline-flex', alignItems: 'center', gap: 8, background: 'none', border: 'none', cursor: 'pointer', color: '#1f3151', fontWeight: 700, padding: 0, minHeight: 44, marginBottom: 18 }}>
       <ArrowLeft size={16} />
       Back to sign in
     </button>
   )
 
-  const employmentTypeSelector = (
-    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 20 }}>
-      <button
-        onClick={() => setEmploymentType('PERMANENT')}
-        style={{
-          border: employmentType === 'PERMANENT' ? '2px solid #008d46' : '1px solid #e2e8f0',
-          background: employmentType === 'PERMANENT' ? '#e6f9ee' : '#fff',
-          borderRadius: 14,
-          padding: '18px 14px',
-          cursor: 'pointer',
-          color: '#1f3151',
-          textAlign: 'left',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-          <Building2 size={18} color={employmentType === 'PERMANENT' ? '#008d46' : '#1f3151'} />
-          <span style={{ fontFamily: 'Poppins,sans-serif', fontWeight: 700 }}>Permanent Staff</span>
-        </div>
-        <div style={{ fontSize: 12, color: '#4a5568' }}>VMMC-YY-NNNN</div>
-      </button>
-
-      <button
-        onClick={() => setEmploymentType('COS')}
-        style={{
-          border: employmentType === 'COS' ? '2px solid #008d46' : '1px solid #e2e8f0',
-          background: employmentType === 'COS' ? '#e6f9ee' : '#fff',
-          borderRadius: 14,
-          padding: '18px 14px',
-          cursor: 'pointer',
-          color: '#1f3151',
-          textAlign: 'left',
-        }}
-      >
-        <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
-          <BriefcaseBusiness size={18} color={employmentType === 'COS' ? '#008d46' : '#1f3151'} />
-          <span style={{ fontFamily: 'Poppins,sans-serif', fontWeight: 700 }}>COS Staff</span>
-        </div>
-        <div style={{ fontSize: 12, color: '#4a5568' }}>VMMC-COS-YY-NNNN</div>
-      </button>
-    </div>
-  )
-
-  const emailField = (
-    <div style={{ marginBottom: 20 }}>
-      <label style={{ display: 'block', fontSize: 12, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#1f3151', marginBottom: 6 }}>Email address</label>
-      <input
-        value={email}
-        onChange={e => setEmail(e.target.value)}
-        placeholder="name@vmmc.gov.ph"
-        style={{ width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, outline: 'none', boxSizing: 'border-box' }}
-      />
-      <div style={{ fontSize: 12, color: '#5a6678', marginTop: 8 }}>{emailHelp[employmentType]}</div>
-    </div>
-  )
-
-  const errorMessage = apiError && (
-    <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 12, fontWeight: 700, color: '#c53030', marginBottom: 16, textAlign: 'center' }}>
-      {apiError}
+  const errorMessage = error && (
+    <motion.p role="alert" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 12, fontWeight: 700, color: '#c53030', margin: '0 0 16px', textAlign: 'center', lineHeight: 1.6 }}>
+      {error}
     </motion.p>
   )
 
-  const privacyAcknowledgment = (
-    <div style={{ margin: '0 0 16px' }}>
-      <label htmlFor="signup-privacy-acknowledgment" style={{ display: 'flex', alignItems: 'flex-start', gap: 10, color: '#40546b', fontSize: 13, lineHeight: 1.55, cursor: 'pointer' }}>
-        <input
-          id="signup-privacy-acknowledgment"
-          type="checkbox"
-          checked={privacyAcknowledged}
-          onChange={(event) => {
-            setPrivacyAcknowledged(event.target.checked)
-            if (event.target.checked) setApiError('')
-          }}
-          style={{ width: 18, height: 18, flex: '0 0 18px', marginTop: 1, accentColor: '#008d46' }}
-        />
-        <span>I have read the Privacy Notice and acknowledge how my information is used to provide this system.</span>
-      </label>
-      <Link href="/privacy" style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, marginLeft: 28, color: '#1d3d93', fontSize: 13, fontWeight: 700, textDecoration: 'underline' }}>
-        Read the Privacy Notice
-      </Link>
-    </div>
-  )
-
-  const submitButton = (
-    <button onClick={handleSignup} disabled={submitting} style={{ width: '100%', padding: '15px 0', minHeight: 44, borderRadius: 12, border: 'none', cursor: submitting ? 'default' : 'pointer', background: 'linear-gradient(to right, #1f3151 0%, #29476b 40%, #0c4f38 75%, #00703f 100%)', color: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 700 }}>
-      {submitting ? 'Creating account…' : 'Create account'}
+  const primaryButton = (label: string, busyLabel: string) => (
+    <button type="submit" disabled={submitting} style={{ ...primaryStyle, cursor: submitting ? 'default' : 'pointer', opacity: submitting ? 0.75 : 1 }}>
+      {submitting ? busyLabel : label}
     </button>
   )
 
-  const doneView = (
-    <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} style={{ textAlign: 'center', padding: '8px 0' }}>
-      <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 16 }}>
-        <CheckCircle2 size={52} color="#008d46" />
-      </div>
-      <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 24, fontWeight: 800, color: '#1f3151' }}>Account ready</div>
-      <div style={{ fontSize: 14, color: '#4a5568', lineHeight: 1.7, marginTop: 12 }}>
-        {emailStatus === 'SENT' ? (
-          <>Your account has been created. Your assigned employee ID is <strong>{assignedEmployeeId}</strong>. The account details email was accepted for delivery; check your inbox and spam folder.</>
-        ) : (
-          <>Your account has been created, but the email was not sent. Your assigned employee ID is <strong>{assignedEmployeeId}</strong> and your default password is <strong>password123</strong>. You will be required to change it after verifying the login code.</>
-        )}
-      </div>
-      <button onClick={() => router.push('/login')} style={{ width: '100%', marginTop: 18, padding: '15px 0', minHeight: 44, borderRadius: 12, border: 'none', cursor: 'pointer', background: 'linear-gradient(to right, #1f3151 0%, #29476b 40%, #0c4f38 75%, #00703f 100%)', color: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 700 }}>
-        Go to sign in
-      </button>
-    </motion.div>
-  )
+  const paragraph = { fontSize: 13, color: '#4a5568', lineHeight: 1.7, margin: '0 0 18px', textAlign: 'center' } as const
 
-  const formBody = !done ? (
-    <>
-      {employmentTypeSelector}
-      {emailField}
-      {privacyAcknowledgment}
-      {errorMessage}
-      {submitButton}
-    </>
-  ) : doneView
+  // The phone and the tablet/desktop layouts both hold the form, so every id carries the layout it belongs to.
+  const formBody = (layout: 'phone' | 'wide') => {
+    if (step === 'details') {
+      return (
+        <form noValidate onSubmit={e => { e.preventDefault(); handleDetails() }}>
+          <div role="group" aria-label="Type of staff" style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 20 }}>
+            {TYPE_CHOICES.map(({ value, name, format, Icon }) => {
+              const chosen = employmentType === value
+              return (
+                <button key={value} type="button" aria-pressed={chosen} onClick={() => { setEmploymentType(value); setError('') }} style={{ border: chosen ? '2px solid #008d46' : '1px solid #e2e8f0', background: chosen ? '#e6f9ee' : '#fff', borderRadius: 14, padding: '18px 14px', cursor: 'pointer', color: '#1f3151', textAlign: 'left' }}>
+                  <span style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 6 }}>
+                    <Icon size={18} color={chosen ? '#008d46' : '#1f3151'} />
+                    <span style={{ fontFamily: 'Poppins,sans-serif', fontWeight: 700 }}>{name}</span>
+                  </span>
+                  <span style={{ display: 'block', fontSize: 12, color: '#4a5568' }}>{format}</span>
+                </button>
+              )
+            })}
+          </div>
+
+          <div style={{ marginBottom: 20 }}>
+            <label htmlFor={`${layout}-signup-email`} style={labelStyle}>Email address</label>
+            <input id={`${layout}-signup-email`} type="email" autoComplete="email" value={email} onChange={e => setEmail(e.target.value)} placeholder="name@vmmc.gov.ph" aria-describedby={`${layout}-signup-email-help`} className={inputClass} style={inputStyle} />
+            <div id={`${layout}-signup-email-help`} style={{ fontSize: 12, color: '#5a6678', marginTop: 8 }}>Use the email address on the hospital&apos;s staff list.</div>
+          </div>
+
+          <div style={{ margin: '0 0 16px' }}>
+            <label htmlFor={`${layout}-signup-privacy`} style={{ display: 'flex', alignItems: 'flex-start', gap: 10, color: '#40546b', fontSize: 13, lineHeight: 1.55, cursor: 'pointer' }}>
+              <input id={`${layout}-signup-privacy`} type="checkbox" checked={privacyAcknowledged} onChange={e => { setPrivacyAcknowledged(e.target.checked); if (e.target.checked) setError('') }} style={{ width: 18, height: 18, flex: '0 0 18px', marginTop: 1, accentColor: '#008d46' }} />
+              <span>I have read the Privacy Notice and acknowledge how my information is used to provide this system.</span>
+            </label>
+            <Link href="/privacy" style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, marginLeft: 28, color: '#1d3d93', fontSize: 13, fontWeight: 700, textDecoration: 'underline' }}>
+              Read the Privacy Notice
+            </Link>
+          </div>
+
+          {errorMessage}
+          {primaryButton('Send me a code', 'Sending…')}
+        </form>
+      )
+    }
+
+    if (step === 'code') {
+      return (
+        <form noValidate onSubmit={e => { e.preventDefault(); handleCode() }}>
+          <p style={paragraph}>
+            If <strong style={{ overflowWrap: 'anywhere' }}>{email.trim()}</strong> is on the staff list, we have sent a message to it. Enter the 6-digit code from that email.
+          </p>
+          <OtpInput value={otp} onChange={v => { setOtp(v); if (error) setError('') }} onEnter={handleCode} invalid={!!error} disabled={submitting} label="Sign-up code" labelHidden autoFocus />
+          <div style={{ marginTop: 16 }}>{errorMessage}</div>
+          {primaryButton('Confirm code', 'Checking…')}
+          <div style={{ display: 'flex', flexWrap: 'wrap', justifyContent: 'center', gap: 12, marginTop: 8 }}>
+            <button type="button" onClick={handleResend} disabled={resendIn > 0 || submitting} style={{ ...linkStyle, cursor: resendIn > 0 ? 'default' : 'pointer', color: resendIn > 0 ? '#5a6678' : '#047857' }}>
+              {resendIn > 0 ? `Send a new code in ${resendIn}s` : 'Send a new code'}
+            </button>
+            <button type="button" onClick={startOver} style={linkStyle}>Use a different email</button>
+          </div>
+          <p role="status" style={{ ...paragraph, fontSize: 12, margin: '8px 0 0' }}>
+            {resent ? 'We have sent it again. ' : ''}Nothing arrived? Check the address, or contact the administrator.
+          </p>
+        </form>
+      )
+    }
+
+    if (step === 'password' && proof) {
+      const mismatch = typeMismatchNotice(employmentType, proof)
+      const passwordField = (key: string, label: string, value: string, onChange: (v: string) => void) => (
+        <div style={{ marginBottom: 16 }}>
+          <label htmlFor={`${layout}-signup-${key}`} style={labelStyle}>{label}</label>
+          <div style={{ position: 'relative' }}>
+            <input id={`${layout}-signup-${key}`} type={showPassword ? 'text' : 'password'} autoComplete="new-password" value={value} onChange={e => { onChange(e.target.value); if (error) setError('') }} className={inputClass} style={{ ...inputStyle, paddingRight: 48 }} />
+            {key === 'password' && (
+              <button type="button" onClick={() => setShowPassword(v => !v)} aria-label={showPassword ? 'Hide password' : 'Show password'} aria-pressed={showPassword} style={{ position: 'absolute', right: 2, top: '50%', transform: 'translateY(-50%)', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', cursor: 'pointer', color: '#1f3151', padding: 0 }}>
+                {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
+              </button>
+            )}
+          </div>
+        </div>
+      )
+      return (
+        <form noValidate onSubmit={e => { e.preventDefault(); handlePassword() }}>
+          <p style={paragraph}>
+            {proof.employeeId ? <>Your Employee ID is <strong>{proof.employeeId}</strong>. </> : null}
+            Choose a password of at least 8 characters.
+          </p>
+          {mismatch && (
+            <p style={{ fontSize: 12, lineHeight: 1.6, color: '#764000', background: '#fffaf0', border: '1px solid #feebc8', borderRadius: 10, padding: '12px 14px', margin: '0 0 18px' }}>{mismatch}</p>
+          )}
+          {passwordField('password', 'New password', password, setPassword)}
+          {passwordField('confirm', 'Type it again', confirmation, setConfirmation)}
+          {errorMessage}
+          {primaryButton('Create account', 'Creating account…')}
+          <div style={{ textAlign: 'center', marginTop: 8 }}>
+            <button type="button" onClick={startOver} style={linkStyle}>Start again</button>
+          </div>
+        </form>
+      )
+    }
+
+    return (
+      <motion.div initial={{ opacity: 0, y: 10 }} animate={{ opacity: 1, y: 0 }} style={{ textAlign: 'center' }}>
+        <div style={{ display: 'flex', justifyContent: 'center', marginBottom: 16 }}>
+          <CheckCircle2 size={52} color="#008d46" />
+        </div>
+        <p style={{ ...paragraph, fontSize: 14 }}>
+          Log in with your Employee ID, <strong>{employeeId}</strong>, and the password you chose.
+        </p>
+        <button type="button" onClick={() => router.push('/login')} style={{ ...primaryStyle, cursor: 'pointer' }}>
+          Go to sign in
+        </button>
+      </motion.div>
+    )
+  }
+
+  const subtitle = step === 'details' ? 'Set up your account with the email on the hospital’s staff list.' : null
 
   return (
     <>
@@ -206,19 +327,17 @@ export default function Signup() {
               <span style={{ fontFamily: 'Poppins,sans-serif', fontWeight: 800, fontSize: 24, color: '#1f3151', letterSpacing: '-0.02em' }}>VMMC</span>
               <span style={{ fontFamily: 'Poppins,sans-serif', fontWeight: 800, fontSize: 24, color: '#3a7d44', letterSpacing: '-0.02em' }}>TRACKER</span>
             </div>
-            <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 20, fontWeight: 800, color: '#1f3151', textAlign: 'center', marginTop: 20 }}>Create your account</div>
-            <div style={{ fontSize: 13, color: '#4a5568', marginTop: 8, lineHeight: 1.6, textAlign: 'center' }}>
-              Complete your employee setup using your official VMMC email address.
-            </div>
+            <h1 style={{ fontFamily: 'Poppins,sans-serif', fontSize: 20, fontWeight: 800, color: '#1f3151', textAlign: 'center', margin: '20px 0 0' }}>{TITLES[step]}</h1>
+            {subtitle && <div style={{ fontSize: 13, color: '#4a5568', marginTop: 8, lineHeight: 1.6, textAlign: 'center' }}>{subtitle}</div>}
           </motion.div>
 
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay: 0.15 }} style={{ marginTop: 28 }}>
-            {formBody}
+            {formBody('phone')}
           </motion.div>
         </div>
       </div>
 
-      {/* Tablet / desktop signup — floating card design, unchanged from before this pass. */}
+      {/* Tablet / desktop signup — floating card design. */}
       <div className="hidden sm:flex" style={{ minHeight: '100vh', background: 'linear-gradient(180deg, #edf5f2 0%, #ffffff 45%, #f8fafc 100%)', alignItems: 'center', justifyContent: 'center', padding: 32 }}>
         <motion.div initial={{ opacity: 0, y: 16 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.35 }} style={{ width: '100%', maxWidth: 540, background: '#fff', borderRadius: 28, boxShadow: '0 20px 60px rgba(0,0,0,0.08)', border: '1px solid #e2e8f0', padding: 32 }}>
           {backButton}
@@ -228,13 +347,11 @@ export default function Signup() {
           </div>
 
           <div style={{ textAlign: 'center', marginBottom: 24 }}>
-            <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 28, fontWeight: 800, color: '#1f3151' }}>Create your account</div>
-            <div style={{ fontSize: 13, color: '#4a5568', marginTop: 8, lineHeight: 1.6 }}>
-              Complete your employee setup using your official VMMC email address.
-            </div>
+            <h1 style={{ fontFamily: 'Poppins,sans-serif', fontSize: 28, fontWeight: 800, color: '#1f3151', margin: 0 }}>{TITLES[step]}</h1>
+            {subtitle && <div style={{ fontSize: 13, color: '#4a5568', marginTop: 8, lineHeight: 1.6 }}>{subtitle}</div>}
           </div>
 
-          {formBody}
+          {formBody('wide')}
         </motion.div>
       </div>
     </>

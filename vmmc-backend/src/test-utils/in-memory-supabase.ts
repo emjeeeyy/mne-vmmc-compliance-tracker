@@ -216,6 +216,10 @@ const TABLES: Record<string, TableSpec> = {
       },
     ],
   },
+  signup_otps: {
+    columns: ['id', 'employee_id', 'otp_hash', 'expires_at', 'consumed_at', 'attempt_count', 'created_at'],
+    defaults: () => ({ consumed_at: null, attempt_count: 0, created_at: now() }),
+  },
   notifications: {
     columns: [
       'id',
@@ -639,8 +643,12 @@ class Query implements PromiseLike<Result> {
     this.rangeWindow = { from, to };
     return this;
   }
-  like() {
-    return unsupported('.like()');
+  /** Only a leading text followed by `%` ("starts with"), which is what the services write. */
+  like(column: string, pattern: string) {
+    const prefix = pattern.endsWith('%') ? pattern.slice(0, -1) : null;
+    if (prefix === null || prefix.includes('%') || prefix.includes('_'))
+      return unsupported(`.like(..., "${pattern}")`);
+    return this.where(column, (v) => typeof v === 'string' && v.startsWith(prefix));
   }
   ilike() {
     return unsupported('.ilike()');
