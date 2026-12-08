@@ -14,6 +14,9 @@ export interface ScreeningChecklistItem {
   /** True on the Hep B row when the approved titer needs a follow-up. The row's status stays VERIFIED so the progress count
    * is unchanged; the screen shows the detail text instead of "Verified". Optional, so an older client simply ignores it. */
   followUp?: boolean;
+  /** True when sending a document for this row is what the person can do now. False once it is verified, waiting for
+   * review or under clinical review. Optional, so an older client simply ignores it. */
+  canSubmit?: boolean;
 }
 
 export interface ScreeningProgress {
@@ -45,15 +48,15 @@ export interface ClearanceStatus {
 export interface StaffOverview {
   role: 'staff';
   employeeId: string;
-  totalPersonnel: number;
-  lastAuditedAt: string | null;
   nextDue: { date: string; progressPercent: number; triggerLabel: string } | null;
-  department: { name: string; code: string; complianceRate: number; pendingStaffCount: number };
-  urgentActiveActions: number;
-  registryCompliance: number;
-  reportsVerifiedToday: number;
+  /** The section's name for everyone; its two figures for a unit head only. */
+  department: { name: string; code: string; complianceRate?: number; pendingStaffCount?: number };
+  /** These four are the unit head's department figures. Plain staff see only their own record, so they are not sent. */
+  urgentActiveActions?: number;
+  registryCompliance?: number;
+  reportsVerifiedToday?: number;
+  monthlyTrend?: MonthlyPoint[];
   pendingActions: string;
-  monthlyTrend: MonthlyPoint[];
   screeningProgress: ScreeningProgress;
   clearance: ClearanceStatus;
 }

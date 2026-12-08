@@ -3,7 +3,7 @@
 import { useEffect, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
-import { AlertTriangle, CheckCircle2, FileText, ShieldCheck, Clock, Users, AlertCircle, BarChart3, TrendingDown, TrendingUp, ChevronLeft, Siren, Download, Check, Upload, User, CalendarDays, ArrowRight } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, FileText, ShieldCheck, Clock, Users, AlertCircle, BarChart3, TrendingDown, TrendingUp, ChevronLeft, Siren, Download, Check, Upload, CalendarDays } from 'lucide-react'
 import { fadeRise } from '@/lib/motion'
 import { getRole, getPreciseRole } from '@/lib/auth'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
@@ -13,7 +13,7 @@ import AdminLanding, { AdminPhoneOverview, type AdminOverview } from './AdminLan
 import { DEFAULT_TARGET_PERCENT, targetStatus } from '@/lib/compliance-target'
 import { formatFullDate, toCsv } from '@/lib/format'
 import { screeningRowLook } from '@/lib/screening-row'
-import { clearanceCard, pendingRequirements, type ClearanceCard, type ClearanceStatus, type Tone } from '@/lib/clearance-card'
+import { clearanceCard, pendingRequirements, somethingToSend, type ClearanceCard, type ClearanceStatus, type Tone } from '@/lib/clearance-card'
 
 interface Escalation {
   id: string
@@ -34,6 +34,8 @@ interface ScreeningChecklistItem {
   reason?: string | null
   /** True on the Hep B row when the approved titer needs a follow-up. Optional: an older backend does not send it. */
   followUp?: boolean
+  /** Whether sending a document is what the person can do now. Optional: an older backend does not send it. */
+  canSubmit?: boolean
 }
 
 interface ScreeningProgress {
@@ -46,15 +48,10 @@ interface ScreeningProgress {
 interface StaffOverview {
   role: 'staff'
   employeeId: string
-  totalPersonnel: number
-  lastAuditedAt: string | null
   nextDue: { date: string; progressPercent: number; triggerLabel: string } | null
-  department: { name: string; code: string; complianceRate: number; pendingStaffCount: number }
-  urgentActiveActions: number
-  registryCompliance: number
-  reportsVerifiedToday: number
+  /** The two figures are sent to a unit head only. */
+  department: { name: string; code: string; complianceRate?: number; pendingStaffCount?: number }
   pendingActions: string
-  monthlyTrend: MonthlyPoint[]
   screeningProgress: ScreeningProgress
   /** Optional: an older backend does not send it. */
   clearance?: ClearanceStatus
@@ -346,16 +343,13 @@ export default function Dashboard() {
   // below has to be the right role's shape from the very first frame.
   const [role] = useState<'staff' | 'admin'>(() => getRole())
   const [showAnalytics, setShowAnalytics] = useState(false)
-  const [isUnitHead, setIsUnitHead] = useState(false)
+  // Read with the role: a unit head's page has the department tiles, and the skeleton must have the same shape.
+  const [isUnitHead] = useState(() => getPreciseRole() === 'UNIT_HEAD')
   const [escalations, setEscalations] = useState<Escalation[]>([])
   const [acknowledging, setAcknowledging] = useState<string | null>(null)
   const [overview, setOverview] = useState<Overview | null>(null)
   const [loadError, setLoadError] = useState('')
   const [loadAttempt, setLoadAttempt] = useState(0)
-
-  useEffect(() => {
-    setIsUnitHead(getPreciseRole() === 'UNIT_HEAD')
-  }, [])
 
   // A failed load used to be swallowed, which left the grey skeleton on screen for ever with no way out.
   useEffect(() => {
@@ -396,12 +390,15 @@ export default function Dashboard() {
     )
   }
   if (!overview) {
-    return <DashboardSkeleton role={role} />
+    return <DashboardSkeleton role={role} unitHead={isUnitHead} />
   }
   const adminData = overview.role === 'admin' ? overview : null
   const staffData = overview.role === 'staff' ? overview : null
   const card = clearanceCard(staffData?.clearance, staffData?.nextDue?.date ?? null)
   const pending = pendingRequirements(staffData?.screeningProgress.items ?? [])
+  const canSend = somethingToSend(staffData?.screeningProgress.items ?? [])
+  // The paper asks for a completion percentage on the ring; it sits under the count, in the same word the rows use.
+  const ringCaption = `${staffData?.screeningProgress.percent ?? 0}% VERIFIED`
   const adminMonthly = adminData?.annualClearanceProgress.monthlyBreakdown ?? []
   const adminStats = monthlyStats(adminMonthly)
 
@@ -574,9 +571,6 @@ export default function Dashboard() {
               </h1>
               <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                 <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'rgba(255,255,255,0.1)', borderRadius: 999, padding: '6px 12px', fontSize: 11, fontWeight: 700 }}>
-                  <Users size={12} /> {staffData?.totalPersonnel ?? 0} Staff
-                </span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, background: 'rgba(255,255,255,0.1)', borderRadius: 999, padding: '6px 12px', fontSize: 11, fontWeight: 700 }}>
                   <Clock size={12} /> Birth-Month APE Cycle
                 </span>
               </div>
@@ -590,16 +584,12 @@ export default function Dashboard() {
               <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#cbd5e0', marginBottom: 6 }}>{card.dateLabel}</div>
               <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 26, fontWeight: 800, marginBottom: 10 }}>{card.date ? formatFullDate(card.date) : '—'}</div>
               <div style={{ marginBottom: 14 }}><StatusMessage card={card} fontSize={13} /></div>
-              <div style={{ background: '#16233c', borderRadius: 10, padding: '12px 14px', marginBottom: 14, display: 'flex' }}>
+              <div style={{ background: '#16233c', borderRadius: 10, padding: '12px 14px', display: 'flex' }}>
                 <PendingList pending={pending} />
               </div>
-              <button onClick={() => router.push('/upload')}
-                style={{ width: '100%', minHeight: 44, background: '#008541', color: '#fff', border: 'none', borderRadius: 10, fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
-              >
-                Submit File
-              </button>
             </motion.div>
 
+            {isUnitHead && (
             <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
               <motion.div custom={2} variants={fadeRise} initial="hidden" animate="visible" style={{ background: '#fff', borderRadius: 16, padding: 16, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
                 <ShieldCheck size={18} color="#4299e1" />
@@ -612,28 +602,26 @@ export default function Dashboard() {
                 <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 22, fontWeight: 800, color: '#e53e3e', marginTop: 4 }}>{String(staffData?.department.pendingStaffCount ?? 0).padStart(2, '0')}</div>
               </motion.div>
             </div>
+            )}
 
             <motion.div custom={4} variants={fadeRise} initial="hidden" animate="visible" style={{ background: '#fff', borderRadius: 20, border: '1px solid #e2e8f0', padding: 20, boxShadow: '0 2px 4px rgba(0,0,0,0.02)', marginBottom: 16 }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-                <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 15, fontWeight: 800, color: '#1f3151' }}>My Screening Progress</div>
-                <span style={{ border: '1px solid #00b06b', background: '#e6f9ee', color: '#047857', borderRadius: 999, padding: '3px 10px', fontSize: 11, fontWeight: 700 }}>
-                  {staffData?.screeningProgress.percent ?? 0}% Complete
-                </span>
-              </div>
+              <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 15, fontWeight: 800, color: '#1f3151', marginBottom: 12 }}>My Screening Progress</div>
               <AnimatedRing
                 size={140}
                 percent={staffData?.screeningProgress.percent ?? 0}
                 centerValue={`${staffData?.screeningProgress.verifiedCount ?? 0}/${staffData?.screeningProgress.total ?? 3}`}
-                caption="REQUIREMENTS"
+                caption={ringCaption}
               />
               <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
                 {(staffData?.screeningProgress.items ?? []).map(item => <ScreeningChecklistRow key={item.key} item={item} />)}
               </div>
-              <button onClick={() => router.push('/upload')}
-                style={{ width: '100%', minHeight: 44, marginTop: 12, background: '#111827', color: '#fff', border: 'none', borderRadius: 10, fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
-              >
-                <Upload size={14} /> Submit Missing Document
-              </button>
+              {canSend && (
+                <button onClick={() => router.push('/upload')}
+                  style={{ width: '100%', minHeight: 44, marginTop: 12, background: '#111827', color: '#fff', border: 'none', borderRadius: 10, fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 700, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8 }}
+                >
+                  <Upload size={14} /> Submit Missing Document
+                </button>
+              )}
             </motion.div>
 
             {isUnitHead && (
@@ -743,7 +731,7 @@ export default function Dashboard() {
           <HeroBand
             title={<>My <span style={{ color: '#80d4aa' }}>Health Clearance</span><br />&amp; Screening Center</>}
             description="View your personal annual physical exam status, submit diagnostic files (Chest X-Rays, Hep B titers), and check pending clearance approvals."
-            chips={[{ icon: User, text: `${staffData?.totalPersonnel ?? 0} Staff Registered` }, { icon: CalendarDays, text: 'Birth-Month APE Cycle' }]}
+            chips={[{ icon: CalendarDays, text: 'Birth-Month APE Cycle' }]}
           />
 
           <div className="px-6 lg:px-[2.7vw]" style={{ paddingTop: 'clamp(24px, 2.9vw, 60px)' }}>
@@ -761,58 +749,38 @@ export default function Dashboard() {
                 <div style={{ marginTop: 'clamp(24px, 3vw, 44px)', fontSize: 12, fontWeight: 500, letterSpacing: '0.03em', textTransform: 'uppercase', color: '#8aa1b3' }}>{card.dateLabel}</div>
                 <div style={{ fontSize: 'clamp(28px, 2.5vw, 56px)', fontWeight: 700, lineHeight: 1.17, letterSpacing: '-0.01em', marginTop: 2 }}>{card.date ? formatFullDate(card.date) : '—'}</div>
                 <div style={{ marginTop: 10 }}><StatusMessage card={card} fontSize={14} /></div>
-                <div style={{ marginTop: 24, background: '#16233c', borderRadius: 10, padding: '14px 20px 14px 16px', display: 'flex', alignItems: 'center', gap: 14 }}>
+                {/* The pending list sits at the foot of the card, so the card ends level with the progress card. */}
+                <div style={{ flex: 1, minHeight: 24 }} />
+                <div style={{ background: '#16233c', borderRadius: 10, padding: '14px 20px 14px 16px', display: 'flex', alignItems: 'center', gap: 14 }}>
                   <span aria-hidden="true" style={{ width: 44, height: 44, borderRadius: '50%', background: '#1b2a48', border: '1px solid rgba(255,255,255,0.04)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
                     {pending.length === 0 ? <CheckCircle2 size={20} color="#64d09e" strokeWidth={2} /> : <AlertTriangle size={20} color="#e1a13c" strokeWidth={2} />}
                   </span>
                   <PendingList pending={pending} />
-                  <motion.button onClick={() => router.push('/upload')}
-                    whileHover={{ filter: 'brightness(1.1)' }} whileTap={{ scale: 0.97 }}
-                    style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 5, background: '#007a53', color: '#fff', border: 'none', borderRadius: 4, padding: '4px 10px', fontFamily: 'Poppins,sans-serif', fontSize: 11, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}
-                  >
-                    Submit File <ArrowRight size={12} strokeWidth={2.5} />
-                  </motion.button>
-                </div>
-                <div style={{ flex: 1, minHeight: 32 }} />
-                <div style={{ borderTop: '1px solid #29364d', paddingTop: 18, display: 'grid', gridTemplateColumns: '28% 31% 1fr' }}>
-                  {[
-                    { label: 'Department:', value: staffData?.department.name ?? '—' },
-                    { label: 'Staff ID', value: staffData?.employeeId ?? '—' },
-                    { label: 'Last Audited', value: staffData?.lastAuditedAt ? formatFullDate(staffData.lastAuditedAt) : '—' },
-                  ].map(item => (
-                    <div key={item.label} style={{ minWidth: 0 }}>
-                      <div style={{ fontSize: 13, color: '#8aa1b3' }}>{item.label}</div>
-                      <div style={{ fontSize: 14, fontWeight: 600, marginTop: 2 }}>{item.value}</div>
-                    </div>
-                  ))}
                 </div>
               </motion.div>
 
               <motion.div custom={3} variants={fadeRise} initial="hidden" animate="visible"
                 style={{ background: '#fff', borderRadius: 20, border: '1px solid #edf0f3', padding: '22px 22px 30px', boxShadow: '0 1px 3px rgba(16,24,40,0.05)', display: 'flex', flexDirection: 'column' }}
               >
-                <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                  <div style={{ fontSize: 17, fontWeight: 700, color: '#111827' }}>My Screening Progress</div>
-                  <span style={{ border: '1px solid #a8ead0', background: '#e4fcf3', color: '#047857', borderRadius: 999, padding: '4px 12px', fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' }}>
-                    {staffData?.screeningProgress.percent ?? 0}% Complete
-                  </span>
-                </div>
+                <div style={{ fontSize: 17, fontWeight: 700, color: '#111827' }}>My Screening Progress</div>
                 <div style={{ height: 1, background: '#f0f2f5', marginTop: 14, marginBottom: 26 }} />
                 <AnimatedRing
                   fluid
                   percent={staffData?.screeningProgress.percent ?? 0}
                   centerValue={`${staffData?.screeningProgress.verifiedCount ?? 0}/${staffData?.screeningProgress.total ?? 3}`}
-                  caption="REQUIREMENTS"
+                  caption={ringCaption}
                 />
                 <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 8 }}>
                   {(staffData?.screeningProgress.items ?? []).map(item => <ScreeningChecklistRow key={item.key} item={item} />)}
                 </div>
-                <motion.button onClick={() => router.push('/upload')}
-                  whileHover={{ filter: 'brightness(1.25)' }} whileTap={{ scale: 0.98 }}
-                  style={{ marginTop: 14, width: '100%', height: 34, background: '#111625', color: '#fff', border: 'none', borderRadius: 7, fontFamily: 'Poppins,sans-serif', fontSize: 14, fontWeight: 500, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}
-                >
-                  <Upload size={16} color="#80d4aa" /> Submit Missing Document
-                </motion.button>
+                {canSend && (
+                  <motion.button onClick={() => router.push('/upload')}
+                    whileHover={{ filter: 'brightness(1.25)' }} whileTap={{ scale: 0.98 }}
+                    style={{ marginTop: 14, width: '100%', height: 34, background: '#111625', color: '#fff', border: 'none', borderRadius: 7, fontFamily: 'Poppins,sans-serif', fontSize: 14, fontWeight: 500, cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 10 }}
+                  >
+                    <Upload size={16} color="#80d4aa" /> Submit Missing Document
+                  </motion.button>
+                )}
               </motion.div>
             </div>
 

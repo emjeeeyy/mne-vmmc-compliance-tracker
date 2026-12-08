@@ -44,7 +44,7 @@ function RingSkeleton({ size, fluid }: { size?: number; fluid?: boolean }) {
 // Staff
 // ---------------------------------------------------------------------------------------------------------------
 
-function StaffPhone() {
+function StaffPhone({ unitHead }: { unitHead: boolean }) {
   return (
     <div className="sm:hidden">
       {/* Hero */}
@@ -54,10 +54,7 @@ function StaffPhone() {
           <Line width="78%" line={27.5} bar={20} tone={dark} />
           <Line width="54%" line={27.5} bar={20} tone={dark} />
         </div>
-        <div style={{ display: 'flex', gap: 8 }}>
-          <SkeletonBlock width={104} height={28} radius={999} style={dark} />
-          <SkeletonBlock width={156} height={28} radius={999} style={dark} />
-        </div>
+        <SkeletonBlock width={156} height={28} radius={999} style={dark} />
       </div>
 
       {/* Deadline */}
@@ -74,21 +71,24 @@ function StaffPhone() {
           <Line width="94%" line={18} bar={12} tone={dark} />
           <Line width="46%" line={18} bar={12} tone={dark} />
         </div>
-        <SkeletonBlock height={44} radius={10} style={dark} />
+        {/* Pending requirements */}
+        <div style={{ background: '#16233c', borderRadius: 10, padding: '12px 14px' }}>
+          <SkeletonBlock width="62%" height={13} style={{ ...dark, marginBottom: 8 }} />
+          <SkeletonBlock width="88%" height={12} style={dark} />
+        </div>
       </div>
 
-      {/* Two numbers */}
-      <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
-        <SkeletonStatTile />
-        <SkeletonStatTile />
-      </div>
+      {/* The unit head's two department numbers */}
+      {unitHead && (
+        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
+          <SkeletonStatTile />
+          <SkeletonStatTile />
+        </div>
+      )}
 
       {/* Screening progress */}
       <div style={{ background: '#fff', borderRadius: 20, border: '1px solid #e2e8f0', padding: 20, boxShadow: '0 2px 4px rgba(0,0,0,0.02)', marginBottom: 16 }}>
-        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 12 }}>
-          <SkeletonBlock width={150} height={17} />
-          <SkeletonBlock width={96} height={24} radius={999} />
-        </div>
+        <SkeletonBlock width={150} height={17} style={{ marginBottom: 12 }} />
         <RingSkeleton size={140} />
         <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
           <ChecklistRowSkeleton /><ChecklistRowSkeleton /><ChecklistRowSkeleton />
@@ -103,7 +103,7 @@ function StaffDesktop() {
   return (
     <div className="hidden sm:block">
       <div className="sm:-mx-6 sm:-mt-6 lg:-mx-12 lg:-mt-12" style={{ fontFamily: 'Poppins,sans-serif' }}>
-        <HeroBandSkeleton chipWidths={[158, 170]} />
+        <HeroBandSkeleton chipWidths={[170]} />
         <div className="px-6 lg:px-[2.7vw]" style={{ paddingTop: 'clamp(24px, 2.9vw, 60px)' }}>
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-6 xl:gap-[2.7vw]">
             {/* Deadline card */}
@@ -117,31 +117,19 @@ function StaffDesktop() {
                 <SkeletonBlock width="46%" height="72%" radius={8} style={dark} />
               </div>
               <Line width="58%" line={20} bar={12} tone={dark} style={{ marginTop: 10 }} />
-              <div style={{ marginTop: 24, background: '#16233c', borderRadius: 10, padding: '14px 20px 14px 16px', display: 'flex', alignItems: 'center', gap: 14 }}>
+              <div style={{ flex: 1, minHeight: 24 }} />
+              <div style={{ background: '#16233c', borderRadius: 10, padding: '14px 20px 14px 16px', display: 'flex', alignItems: 'center', gap: 14 }}>
                 <SkeletonBlock width={44} height={44} radius={999} style={dark} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <SkeletonBlock width="38%" height={13} style={{ ...dark, marginBottom: 7 }} />
                   <SkeletonBlock width="56%" height={12} style={dark} />
                 </div>
-                <SkeletonBlock width={98} height={26} radius={4} style={dark} />
-              </div>
-              <div style={{ flex: 1, minHeight: 32 }} />
-              <div style={{ borderTop: '1px solid #29364d', paddingTop: 18, display: 'grid', gridTemplateColumns: '28% 31% 1fr' }}>
-                {['60%', '50%', '58%'].map((w, i) => (
-                  <div key={i}>
-                    <Line width="56%" line={20} bar={12} tone={dark} />
-                    <Line width={w} line={21} bar={13} tone={dark} style={{ marginTop: 2 }} />
-                  </div>
-                ))}
               </div>
             </div>
 
             {/* Screening progress */}
             <div style={{ background: '#fff', borderRadius: 20, border: '1px solid #edf0f3', padding: '22px 22px 30px', boxShadow: '0 1px 3px rgba(16,24,40,0.05)', display: 'flex', flexDirection: 'column' }}>
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12 }}>
-                <SkeletonBlock width={170} height={18} />
-                <SkeletonBlock width={112} height={28} radius={999} />
-              </div>
+              <SkeletonBlock width={170} height={18} />
               <div style={{ height: 1, background: '#f0f2f5', marginTop: 14, marginBottom: 26 }} />
               <RingSkeleton fluid />
               <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 8 }}>
@@ -367,10 +355,10 @@ function AdminDesktop() {
   )
 }
 
-export function DashboardSkeleton({ role }: { role: 'staff' | 'admin' }) {
+export function DashboardSkeleton({ role, unitHead = false }: { role: 'staff' | 'admin'; unitHead?: boolean }) {
   return (
     <SkeletonRegion label="Loading your dashboard">
-      {role === 'admin' ? <><AdminPhone /><AdminDesktop /></> : <><StaffPhone /><StaffDesktop /></>}
+      {role === 'admin' ? <><AdminPhone /><AdminDesktop /></> : <><StaffPhone unitHead={unitHead} /><StaffDesktop /></>}
     </SkeletonRegion>
   )
 }

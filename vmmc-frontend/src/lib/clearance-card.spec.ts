@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { clearanceCard, pendingRequirements, type ClearanceStatus } from './clearance-card'
+import { clearanceCard, pendingRequirements, somethingToSend, type ClearanceStatus } from './clearance-card'
 
 const base: ClearanceStatus = {
   state: 'DUE_SOON',
@@ -136,5 +136,19 @@ describe('pendingRequirements', () => {
     expect(pendingRequirements([item({ key: 'HEPB_TITER', label: 'Hep B Titers', detail: 'Follow-up needed', followUp: true })])).toEqual([
       { key: 'HEPB_TITER', label: 'Hep B Titers', note: 'Follow-up needed. Speak with an administrator or your physician.' },
     ])
+  })
+})
+
+describe('somethingToSend (whether "Submit Missing Document" is offered)', () => {
+  it('yes when any row can take a document', () => {
+    expect(somethingToSend([{ canSubmit: false }, { canSubmit: true }, { canSubmit: false }])).toBe(true)
+  })
+
+  it('no when every row is verified, waiting or in the clinicians’ hands', () => {
+    expect(somethingToSend([{ canSubmit: false }, { canSubmit: false }, { canSubmit: false }])).toBe(false)
+  })
+
+  it('an older server does not say, so the button stays as it was', () => {
+    expect(somethingToSend([{}, {}, {}])).toBe(true)
   })
 })

@@ -176,12 +176,16 @@ export function pickImmunization(rows: DoseRow[], today: string = todayInManila(
   return overdue[0] ?? newestFirst[0];
 }
 
+/** Row wordings that also mean "there is nothing to send right now". */
+const PENDING_REVIEW = 'Pending review';
+const UNDER_CLINICAL_REVIEW = 'Under clinical review';
+
 /** The X-ray row, said the same way as the status card above it. */
 function apeRow(clearance: ClearanceStatus): ScreeningChecklistItem {
   const row = { key: 'APE' as const, label: 'APE Chest X-Ray' };
   if (clearance.state === 'CLEARED') return { ...row, status: 'VERIFIED', detail: null };
-  if (clearance.state === 'CLINICAL_REVIEW') return { ...row, status: 'DUE', detail: 'Under clinical review' };
-  if (clearance.submission === 'PENDING') return { ...row, status: 'DUE', detail: 'Pending review' };
+  if (clearance.state === 'CLINICAL_REVIEW') return { ...row, status: 'DUE', detail: UNDER_CLINICAL_REVIEW };
+  if (clearance.submission === 'PENDING') return { ...row, status: 'DUE', detail: PENDING_REVIEW };
   if (clearance.submission === 'REJECTED') return { ...row, status: 'DUE', detail: 'Rejected, resubmit', reason: clearance.reason };
   if (clearance.state === 'OVERDUE') return { ...row, status: 'DUE', detail: 'Overdue' };
   return clearance.dueDate
@@ -228,7 +232,7 @@ export function buildScreeningProgress(
         : { key: 'HEPB_TITER', label: 'Hep B Titers', status: 'VERIFIED', detail: null }
       : latestTiter.review_status === 'REJECTED'
         ? { key: 'HEPB_TITER', label: 'Hep B Titers', status: 'DUE', detail: 'Rejected, resubmit', reason: latestTiter.rejection_reason?.trim() || null }
-        : { key: 'HEPB_TITER', label: 'Hep B Titers', status: 'DUE', detail: 'Pending review' };
+        : { key: 'HEPB_TITER', label: 'Hep B Titers', status: 'DUE', detail: PENDING_REVIEW };
 
   const immunizationLabel = latestImmunization
     ? `${latestImmunization.quarter ?? ''} ${latestImmunization.vaccine_type} Immunization`.trim()
@@ -241,14 +245,17 @@ export function buildScreeningProgress(
       ? { key: 'IMMUNIZATION', label: immunizationLabel, status: 'VERIFIED', detail: null }
       : // Nothing on file, or the latest dose is overdue: a certificate already handed in is what the person needs to see.
         immunizationUpload?.review_status === 'PENDING'
-        ? { ...waiting, detail: 'Pending review' }
+        ? { ...waiting, detail: PENDING_REVIEW }
         : latestImmunization
           ? { key: 'IMMUNIZATION', label: immunizationLabel, status: 'DUE', detail: `Due ${formatDate(latestImmunization.next_due_date!)}` }
           : immunizationUpload?.review_status === 'REJECTED'
             ? { ...waiting, detail: 'Rejected, resubmit', reason: immunizationUpload.rejection_reason?.trim() || null }
             : { key: 'IMMUNIZATION', label: immunizationLabel, status: 'MISSING', detail: 'None on file' };
 
-  const items = [apeItem, titerItem, immunizationItem];
+  const items = [apeItem, titerItem, immunizationItem].map((item) => ({
+    ...item,
+    canSubmit: item.status !== 'VERIFIED' && item.detail !== PENDING_REVIEW && item.detail !== UNDER_CLINICAL_REVIEW,
+  }));
   const verifiedCount = items.filter((i) => i.status === 'VERIFIED').length;
   const total = 3;
 
@@ -282,17 +289,14 @@ export class DashboardService {
     const [
       { data: department },
       deptRecords,
-      { count: totalPersonnel },
       { data: titers },
       { data: doses },
       { data: immunizationUploads },
-      { data: lastAudited },
       { data: apeUploads, error: apeUploadsError },
       openFromBefore,
     ] = await Promise.all([
       client.from('departments').select('name, code').eq('id', currentUser.departmentId).maybeSingle(),
       this.fetchRecords(cycleYear, currentUser.departmentId),
-      client.from('employees').select('id', { count: 'exact', head: true }).eq('employment_status', ACTIVE_STATUS).neq('role', SCREENING_EXEMPT_ROLE),
       // Everything this person has on file for these two categories (a handful of rows each), newest first:
       // `pickTiter` / `pickImmunization` decide which row speaks for the category.
       client
@@ -313,14 +317,6 @@ export class DashboardService {
         .eq('employee_id', currentUser.id)
         .eq('doc_type', 'IMMUNIZATION')
         .order('uploaded_at', { ascending: false }),
-      client
-        .from('documents')
-        .select('reviewed_at')
-        .eq('employee_id', currentUser.id)
-        .not('reviewed_at', 'is', null)
-        .order('reviewed_at', { ascending: false })
-        .limit(1)
-        .maybeSingle(),
       // The person's own X-ray uploads: without them "waiting for review" looks the same as "never sent".
       client
         .from('documents')
@@ -334,23 +330,8 @@ export class DashboardService {
     // A failed read must not be shown as "you have not sent anything".
     if (apeUploadsError) throw apeUploadsError;
 
-    const registryCompliance = deptRecords.filter((r) => r.status === 'COMPLIANT').length;
-    const pendingStaffCount = deptRecords.filter((r) => r.status === 'PENDING' || r.status === 'NON_COMPLIANT').length;
-    const urgentActiveActions = deptRecords.filter((r) => r.status === 'OVERDUE' || r.clinical_status === 'CRITICAL').length;
-    const complianceRate = deptRecords.length > 0 ? Math.round((registryCompliance / deptRecords.length) * 100) : 0;
-
-    // Filtering embedded-relation columns directly is fragile (see ComplianceRecordService) —
-    // resolve the department's employee ids first, then filter documents on the plain column.
-    const deptEmployeeIds = deptRecords.map((r) => r.employee_id);
-    const todayStart = manilaDayStart(todayInManila());
-    const { count: reportsVerifiedToday } = deptEmployeeIds.length
-      ? await client
-          .from('documents')
-          .select('id', { count: 'exact', head: true })
-          .in('employee_id', deptEmployeeIds)
-          .in('review_status', ['APPROVED', 'REJECTED'])
-          .gte('reviewed_at', todayStart)
-      : { count: 0 };
+    // The department figures are the unit head's view; plain staff see only their own record (paper p.15).
+    const figures = currentUser.role === 'UNIT_HEAD' ? await this.departmentFigures(cycleYear, deptRecords) : null;
 
     const own = deptRecords.find((r) => r.employee_id === currentUser.id) ?? null;
     const nextDue = own
@@ -361,7 +342,6 @@ export class DashboardService {
         }
       : null;
 
-    const monthlyTrend = this.buildMonthlyTrend(cycleYear, deptRecords);
     const clearance = buildClearanceStatus({
       cycleYear,
       record: own,
@@ -380,22 +360,47 @@ export class DashboardService {
     return {
       role: 'staff',
       employeeId: currentUser.employeeId,
-      totalPersonnel: totalPersonnel ?? 0,
-      lastAuditedAt: lastAudited?.reviewed_at ?? null,
       nextDue,
       department: {
         name: department?.name ?? 'Unassigned',
         code: department?.code ?? '',
-        complianceRate,
-        pendingStaffCount,
+        ...figures?.department,
       },
-      urgentActiveActions,
-      registryCompliance,
-      reportsVerifiedToday: reportsVerifiedToday ?? 0,
+      ...figures?.totals,
       pendingActions: pendingSummary(screeningProgress.items),
       screeningProgress,
       clearance,
-      monthlyTrend,
+    };
+  }
+
+  /** What a unit head sees about their own section, from this year's records already read. */
+  private async departmentFigures(cycleYear: number, deptRecords: RecordRow[]) {
+    const registryCompliance = deptRecords.filter((r) => r.status === 'COMPLIANT').length;
+
+    // Filtering embedded-relation columns directly is fragile (see ComplianceRecordService) —
+    // resolve the department's employee ids first, then filter documents on the plain column.
+    const deptEmployeeIds = deptRecords.map((r) => r.employee_id);
+    const { count: reportsVerifiedToday } = deptEmployeeIds.length
+      ? await this.supabaseService
+          .getClient()
+          .from('documents')
+          .select('id', { count: 'exact', head: true })
+          .in('employee_id', deptEmployeeIds)
+          .in('review_status', ['APPROVED', 'REJECTED'])
+          .gte('reviewed_at', manilaDayStart(todayInManila()))
+      : { count: 0 };
+
+    return {
+      department: {
+        complianceRate: deptRecords.length > 0 ? Math.round((registryCompliance / deptRecords.length) * 100) : 0,
+        pendingStaffCount: deptRecords.filter((r) => r.status === 'PENDING' || r.status === 'NON_COMPLIANT').length,
+      },
+      totals: {
+        urgentActiveActions: deptRecords.filter((r) => r.status === 'OVERDUE' || r.clinical_status === 'CRITICAL').length,
+        registryCompliance,
+        reportsVerifiedToday: reportsVerifiedToday ?? 0,
+        monthlyTrend: this.buildMonthlyTrend(cycleYear, deptRecords),
+      },
     };
   }
 

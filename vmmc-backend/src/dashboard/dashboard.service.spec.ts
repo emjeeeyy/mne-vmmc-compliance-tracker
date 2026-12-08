@@ -533,7 +533,7 @@ describe('buildScreeningProgress: the Immunization row and an uploaded certifica
   const overdue = { vaccine_type: 'Influenza', quarter: 'Q2', next_due_date: '2026-01-01' };
 
   it('nothing on file and a certificate waiting: "Pending review", not "None on file"', () => {
-    expect(row(null, { review_status: 'PENDING' })).toEqual({ key: 'IMMUNIZATION', label: 'Immunization', status: 'DUE', detail: 'Pending review' });
+    expect(row(null, { review_status: 'PENDING' })).toEqual({ key: 'IMMUNIZATION', label: 'Immunization', status: 'DUE', detail: 'Pending review', canSubmit: false });
   });
 
   it('nothing on file and a rejected certificate: "Rejected, resubmit" with the reviewer\'s reason', () => {
@@ -543,21 +543,22 @@ describe('buildScreeningProgress: the Immunization row and an uploaded certifica
       status: 'DUE',
       detail: 'Rejected, resubmit',
       reason: 'The card is cut off.',
+      canSubmit: true,
     });
     expect(row(null, { review_status: 'REJECTED', rejection_reason: '   ' }).reason).toBeNull();
   });
 
   it('nothing on file and no certificate: unchanged, "None on file"', () => {
-    expect(row(null, null)).toEqual({ key: 'IMMUNIZATION', label: 'Immunization', status: 'MISSING', detail: 'None on file' });
+    expect(row(null, null)).toEqual({ key: 'IMMUNIZATION', label: 'Immunization', status: 'MISSING', detail: 'None on file', canSubmit: true });
   });
 
   it('an up-to-date dose stays Verified, with its own vaccine name, whatever else was uploaded', () => {
-    expect(row(upToDate, { review_status: 'PENDING' })).toEqual({ key: 'IMMUNIZATION', label: 'Q2 Influenza Immunization', status: 'VERIFIED', detail: null });
+    expect(row(upToDate, { review_status: 'PENDING' })).toEqual({ key: 'IMMUNIZATION', label: 'Q2 Influenza Immunization', status: 'VERIFIED', detail: null, canSubmit: false });
     expect(row(upToDate, { review_status: 'REJECTED', rejection_reason: 'x' })).toMatchObject({ status: 'VERIFIED', detail: null });
   });
 
   it('an overdue dose with a new certificate waiting says "Pending review" instead of a due date the person has already answered', () => {
-    expect(row(overdue, { review_status: 'PENDING' })).toEqual({ key: 'IMMUNIZATION', label: 'Immunization', status: 'DUE', detail: 'Pending review' });
+    expect(row(overdue, { review_status: 'PENDING' })).toEqual({ key: 'IMMUNIZATION', label: 'Immunization', status: 'DUE', detail: 'Pending review', canSubmit: false });
   });
 
   it('an overdue dose keeps saying when it was due, even after a rejection (the person still owes it)', () => {
@@ -566,6 +567,7 @@ describe('buildScreeningProgress: the Immunization row and an uploaded certifica
       label: 'Q2 Influenza Immunization',
       status: 'DUE',
       detail: 'Due January 1',
+      canSubmit: true,
     });
   });
 

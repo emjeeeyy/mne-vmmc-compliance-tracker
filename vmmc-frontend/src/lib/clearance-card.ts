@@ -91,6 +91,11 @@ export function clearanceCard(status: ClearanceStatus | undefined, fallbackDueDa
   }
 }
 
+/** Whether "Submit Missing Document" has anything to offer. An older server does not say, so the button stays. */
+export function somethingToSend(items: { canSubmit?: boolean }[]): boolean {
+  return items.some((item) => item.canSubmit !== false)
+}
+
 /** What the person still has to do or watch, from the same three rows as "My Screening Progress". */
 export function pendingRequirements(
   items: { key: string; label: string; status: 'VERIFIED' | 'DUE' | 'MISSING'; detail: string | null; followUp?: boolean }[],
