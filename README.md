@@ -173,14 +173,16 @@ Notes on the accounts:
 
 #### My Health Profile (your dashboard)
 
-Shows your **annual exam deadline**, whether your account is active, how many days remain, and **My Screening Progress**: a ring and checklist for the three requirements (Annual Physical Exam, Hepatitis B Titer, Immunization) showing which are verified, due or missing. **Submit File** takes you straight to the upload page.
+The top card says where you stand this year (**Cleared**, **Due soon**, **Overdue**, **Waiting for review**, **Sent back**, **Not due yet**, **No schedule yet** or **Under clinical review**), your exam deadline (once cleared, the next one), what to do, and anything still pending. When there is one, **Coming Up** shows your next vaccine dose date and any open post-exposure follow-up date.
+
+**My Screening Progress** shows how many of the three requirements (APE Chest X-Ray, Hep B Titers, Immunization) are verified. Tap a requirement that still needs a document to open the upload page with its category already chosen. **Submit Missing Document** appears only while there is something to send.
 
 #### Submit Health Documents
 
-1. Choose a **category**: **1. Annual Physical Exam (APE)** or **2. Hepatitis B Titer**.
-2. Enter a **Document Title**, the **Clinic / Facility Name**, and optional **Notes** for the reviewer.
+1. Choose a **category**: **1. Annual Physical Exam (APE)**, **2. Hepatitis B Titer** or **3. Immunization Certificate**.
+2. Enter the **date of the exam** (for an immunization certificate, the date the dose was given). You may add a **Document Title**, the **Clinic / Facility Name** and **Notes** for the reviewer.
 3. Attach the file: **PDF, PNG or JPEG, up to 5 MB**. On a phone you can take a photo directly.
-4. Press **Submit**.
+4. Press **Save Clearance Record**.
 
 You do **not** enter any test result. The TB DOTS administrator reads the document and records the result.
 
@@ -323,14 +325,14 @@ Result: ☐ Pass ☐ Fail  Notes: ____________________
 
 Open **My Health Profile**.
 
-*Expected:* your deadline and days remaining, **My Screening Progress** (three requirements), and your status are shown, and the numbers make sense for the account.
+*Expected:* your status, your exam deadline, what to do next and **My Screening Progress** (three requirements) are shown, and they make sense for the account. If a requirement still needs a document, tapping it opens the upload page with that category chosen.
 Result: ☐ Pass ☐ Fail  Notes: ____________________
 
 ---
 
 **UAT-04 · Submit a document and the file rules** *(Staff)*
 
-1. **Submit Health Documents** → category **Annual Physical Exam (APE)**, give a title and clinic, attach the dummy PDF, **Submit**.
+1. **Submit Health Documents** → category **Annual Physical Exam (APE)**, give a title, clinic and exam date, attach the dummy PDF, **Save Clearance Record**.
 2. Try the **.docx** file, then the **over-5 MB** file.
 3. Open **My Clearance & Logs**.
 
@@ -364,7 +366,7 @@ Result: ☐ Pass ☐ Fail  Notes: ____________________
 
 Submit with category **Hepatitis B Titer**; as administrator record **Reactive** or **Non-reactive** and approve.
 
-*Expected:* the form asks for the titer result only at review; after approval **My Screening Progress** shows Hepatitis B Titer as verified.
+*Expected:* the form asks for the titer result only at review; after approval **My Screening Progress** shows Hep B Titers as **Verified** (after a **Non-reactive** result, **Follow-up needed**).
 Result: ☐ Pass ☐ Fail  Notes: ____________________
 
 ---

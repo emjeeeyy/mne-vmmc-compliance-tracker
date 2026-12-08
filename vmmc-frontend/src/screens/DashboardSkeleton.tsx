@@ -21,7 +21,7 @@ const deskCard = { background: '#fff', borderRadius: 18, boxShadow: '0 3px 6px r
 /** One of the three checklist rows (APE, Hep B titer, immunization): a status dot, the label, the state. */
 function ChecklistRowSkeleton() {
   return (
-    <div style={{ display: 'flex', alignItems: 'center', gap: 11, minHeight: 32, padding: '0 14px 0 16px', borderRadius: 8, border: '1px solid #e8edf3', background: '#f7f9fc' }}>
+    <div style={{ display: 'flex', alignItems: 'center', gap: 11, minHeight: 44, padding: '0 14px 0 16px', borderRadius: 8, border: '1px solid #e8edf3', background: '#f7f9fc' }}>
       <SkeletonBlock width={16} height={16} radius={999} />
       <SkeletonBlock width="46%" height={12} />
       <div style={{ flex: 1 }} />

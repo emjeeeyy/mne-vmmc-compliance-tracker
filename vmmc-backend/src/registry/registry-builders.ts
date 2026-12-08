@@ -12,6 +12,7 @@ import type {
   RegistryPerson,
 } from './types';
 import { todayInManila } from '../common/manila-date';
+import { PEP_TERMINAL } from '../common/pep-status';
 
 /** An active employee as selected from `employees` with its department embedded. */
 export interface PersonRow {
@@ -70,7 +71,6 @@ export interface ImmunizationRow {
 }
 
 const BUCKET_RANK: Record<RegistryBucket, number> = { OVERDUE: 0, DUE_SOON: 1, NO_RECORD: 2, UP_TO_DATE: 3 };
-const PEP_TERMINAL = ['COMPLETED', 'DECLINED'];
 
 const today = () => todayInManila();
 

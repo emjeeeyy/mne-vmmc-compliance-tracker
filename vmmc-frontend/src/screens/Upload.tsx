@@ -8,6 +8,7 @@ import { SkeletonIconRow, SkeletonRegion } from '@/components/Skeleton'
 import { getRole } from '@/lib/auth'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { todayInManila } from '@/lib/format'
+import { uploadCategoryFrom, type UploadCategory } from '@/lib/dashboard-extras'
 import { ReviewQueueTable, VerificationModal, type ReviewQueueEntry, type ReviewAction } from './DocumentVerification'
 
 /** Backend shape from POST /documents and GET /me/documents. */
@@ -109,8 +110,6 @@ function FormSelect({ id, value, onChange, placeholder, children }: { id: string
     </div>
   )
 }
-
-type UploadCategory = 'APE' | 'HEPB_TITER' | 'IMMUNIZATION'
 
 interface UploadFormFieldsProps {
   category: '' | UploadCategory
@@ -241,6 +240,12 @@ export default function Upload() {
 
   useEffect(() => {
     setRole(getRole())
+  }, [])
+
+  // A screening row on the dashboard opens this page with its category already chosen.
+  useEffect(() => {
+    const asked = uploadCategoryFrom(window.location.search)
+    if (asked) setCategory(asked)
   }, [])
 
   useEffect(() => {

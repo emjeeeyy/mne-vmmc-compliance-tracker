@@ -47,7 +47,7 @@ describe('GET /dashboard/overview: who is sent the department figures', () => {
   it('plain staff are sent their own record and the name of their section, nothing about colleagues', async () => {
     const o = await overview(user('emp-1', 'STAFF'));
     // A list of what MAY be there, so a figure added later has to be allowed on purpose.
-    expect(Object.keys(o).sort()).toEqual(['clearance', 'department', 'employeeId', 'nextDue', 'pendingActions', 'role', 'screeningProgress']);
+    expect(Object.keys(o).sort()).toEqual(['clearance', 'department', 'employeeId', 'nextDue', 'pendingActions', 'role', 'screeningProgress', 'upcoming']);
     expect(o.department).toEqual({ name: 'Nursing', code: 'NUR' });
     expect(o.clearance.state).toBe('DUE_SOON');
   });

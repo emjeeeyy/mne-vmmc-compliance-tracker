@@ -45,6 +45,12 @@ export interface ClearanceStatus {
   reason: string | null;
 }
 
+/** The person's own dates still ahead. A post-exposure follow-up is only its date: no exposure details. */
+export interface Upcoming {
+  nextDose: { vaccine: string; date: string } | null;
+  exposureFollowUp: { date: string; overdue: boolean } | null;
+}
+
 export interface StaffOverview {
   role: 'staff';
   employeeId: string;
@@ -59,6 +65,7 @@ export interface StaffOverview {
   pendingActions: string;
   screeningProgress: ScreeningProgress;
   clearance: ClearanceStatus;
+  upcoming: Upcoming;
 }
 
 /** Where a current-cycle record stands for the admin landing page's charts. "Up to date" is cleared, or

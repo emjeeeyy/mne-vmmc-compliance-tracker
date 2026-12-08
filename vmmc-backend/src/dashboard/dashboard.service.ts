@@ -5,6 +5,7 @@ import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { SupabaseService } from '../supabase/supabase.service';
 import { AcknowledgmentStats, AdminOverview, ClearanceBucket, ClearanceStatus, DepartmentClearance, FollowUpEntry, MonthlyPoint, ScreeningChecklistItem, ScreeningProgress, StaffOverview } from './types';
 import { ApeUploadRow, buildClearanceStatus } from './clearance-status';
+import { exposureFollowUp, FollowUpRow, latestPerVaccine, nextDose } from './upcoming';
 import { ACTIVE_STATUS } from '../common/employment-status';
 import { manilaDayStart, manilaYear, todayInManila } from '../common/manila-date';
 import { earlierOpenCases } from '../common/open-cases';
@@ -161,19 +162,11 @@ export interface DoseRow {
  * overall labels it. Before, the single newest dose of ANY vaccine was used, so a flu shot last week hid an overdue
  * Hep B booster. A dose with no next-due date is a finished series and never overdue (same rule as the nightly job). */
 export function pickImmunization(rows: DoseRow[], today: string = todayInManila()): DoseRow | null {
-  if (rows.length === 0) return null;
-  const newestFirst = [...rows].sort(
-    (a, b) => (b.administered_date ?? '').localeCompare(a.administered_date ?? '') || (b.dose ?? 0) - (a.dose ?? 0),
-  );
-  const latestPerVaccine = new Map<string, DoseRow>();
-  for (const row of newestFirst) {
-    const key = row.vaccine_type.trim().toLowerCase();
-    if (!latestPerVaccine.has(key)) latestPerVaccine.set(key, row);
-  }
-  const overdue = [...latestPerVaccine.values()]
+  const latest = latestPerVaccine(rows);
+  const overdue = latest
     .filter((d) => d.next_due_date && d.next_due_date < today)
     .sort((a, b) => a.next_due_date!.localeCompare(b.next_due_date!));
-  return overdue[0] ?? newestFirst[0];
+  return overdue[0] ?? latest[0] ?? null;
 }
 
 /** Row wordings that also mean "there is nothing to send right now". */
@@ -290,10 +283,11 @@ export class DashboardService {
       { data: department },
       deptRecords,
       { data: titers },
-      { data: doses },
+      { data: doses, error: dosesError },
       { data: immunizationUploads },
       { data: apeUploads, error: apeUploadsError },
       openFromBefore,
+      { data: exposures, error: exposuresError },
     ] = await Promise.all([
       client.from('departments').select('name, code').eq('id', currentUser.departmentId).maybeSingle(),
       this.fetchRecords(cycleYear, currentUser.departmentId),
@@ -326,9 +320,13 @@ export class DashboardService {
         .order('uploaded_at', { ascending: false })
         .returns<ApeUploadRow[]>(),
       earlierOpenCases(client, cycleYear, currentUser.id),
+      // The person's own exposures, only for the follow-up date.
+      client.from('pep_logs').select('prophylaxis_status, follow_up_date').eq('employee_id', currentUser.id).returns<FollowUpRow[]>(),
     ]);
-    // A failed read must not be shown as "you have not sent anything".
+    // A failed read must not be shown as "you have not sent anything", or as "nothing coming up".
     if (apeUploadsError) throw apeUploadsError;
+    if (exposuresError) throw exposuresError;
+    if (dosesError) throw dosesError;
 
     // The department figures are the unit head's view; plain staff see only their own record (paper p.15).
     const figures = currentUser.role === 'UNIT_HEAD' ? await this.departmentFigures(cycleYear, deptRecords) : null;
@@ -370,6 +368,10 @@ export class DashboardService {
       pendingActions: pendingSummary(screeningProgress.items),
       screeningProgress,
       clearance,
+      upcoming: {
+        nextDose: nextDose(doses ?? [], todayInManila()),
+        exposureFollowUp: exposureFollowUp(exposures ?? [], todayInManila()),
+      },
     };
   }
 

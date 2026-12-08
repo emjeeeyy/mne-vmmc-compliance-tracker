@@ -1,9 +1,9 @@
 'use client'
 
-import { useEffect, useState } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
-import { AlertTriangle, CheckCircle2, FileText, ShieldCheck, Clock, Users, AlertCircle, BarChart3, TrendingDown, TrendingUp, ChevronLeft, Siren, Download, Check, Upload, CalendarDays } from 'lucide-react'
+import { AlertTriangle, CheckCircle2, FileText, ShieldCheck, Clock, Users, AlertCircle, BarChart3, TrendingDown, TrendingUp, ChevronLeft, Siren, Download, Check, Upload, CalendarDays, ChevronRight } from 'lucide-react'
 import { fadeRise } from '@/lib/motion'
 import { getRole, getPreciseRole } from '@/lib/auth'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
@@ -14,6 +14,7 @@ import { DEFAULT_TARGET_PERCENT, targetStatus } from '@/lib/compliance-target'
 import { formatFullDate, toCsv } from '@/lib/format'
 import { screeningRowLook } from '@/lib/screening-row'
 import { clearanceCard, pendingRequirements, somethingToSend, type ClearanceCard, type ClearanceStatus, type Tone } from '@/lib/clearance-card'
+import { shouldReloadDashboard, upcomingDates, uploadPath, type Upcoming, type UpcomingLine } from '@/lib/dashboard-extras'
 
 interface Escalation {
   id: string
@@ -55,6 +56,8 @@ interface StaffOverview {
   screeningProgress: ScreeningProgress
   /** Optional: an older backend does not send it. */
   clearance?: ClearanceStatus
+  /** Optional: an older backend does not send it. */
+  upcoming?: Upcoming
 }
 
 type Overview = StaffOverview | AdminOverview
@@ -229,24 +232,33 @@ function StatusDot({ verified }: { verified: boolean }) {
   )
 }
 
-function ScreeningChecklistRow({ item }: { item: ScreeningChecklistItem }) {
+/** One screening requirement. When a document can be sent for it, the whole row opens the upload page for that kind. */
+function ScreeningChecklistRow({ item, onSend }: { item: ScreeningChecklistItem; onSend: (category: ScreeningChecklistItem['key']) => void }) {
   // `done` is the green look. A Hep B titer that was approved but needs a follow-up counts in the ring yet is drawn amber.
   const { done: verified, label } = screeningRowLook(item)
   const ink = verified ? '#101010' : '#7b381b'
-  return (
-    <div style={{ borderRadius: 8, border: `1px solid ${verified ? '#e8edf3' : '#f6e2a3'}`, background: verified ? '#f7f9fc' : '#fffbe8', fontFamily: 'Poppins,sans-serif' }}>
-      <div style={{ display: 'flex', alignItems: 'center', gap: 11, minHeight: 30, padding: '0 14px 0 16px' }}>
+  const style = { display: 'block', width: '100%', padding: 0, textAlign: 'left', borderRadius: 8, border: `1px solid ${verified ? '#e8edf3' : '#f6e2a3'}`, background: verified ? '#f7f9fc' : '#fffbe8', fontFamily: 'Poppins,sans-serif' } as const
+  // Spans, not divs: the same content sits inside a button when the row can be tapped.
+  const body = (
+    <>
+      <span style={{ display: 'flex', alignItems: 'center', gap: 11, minHeight: 42, padding: '4px 14px 4px 16px' }}>
         <StatusDot verified={verified} />
-        <div style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 400, color: ink, whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{item.label}</div>
-        <div style={{ fontSize: 12, fontWeight: 600, color: verified ? '#006042' : ink, flexShrink: 0 }}>
-          {label}
-        </div>
-      </div>
+        <span style={{ flex: 1, minWidth: 0, fontSize: 14, fontWeight: 400, lineHeight: 1.35, color: ink }}>{item.label}</span>
+        <span style={{ fontSize: 12, fontWeight: 600, color: verified ? '#006042' : ink, flexShrink: 0 }}>{label}</span>
+        {item.canSubmit && <ChevronRight size={16} color={ink} aria-hidden="true" style={{ flexShrink: 0, marginLeft: -4 }} />}
+      </span>
       {/* Why a document was rejected, in the reviewer's own words, so the person knows what to fix before resubmitting. */}
       {!verified && item.reason && (
-        <div style={{ padding: '0 14px 8px 43px', fontSize: 12, lineHeight: 1.4, color: ink, overflowWrap: 'anywhere' }}>Reason: {item.reason}</div>
+        <span style={{ display: 'block', padding: '0 14px 8px 43px', fontSize: 12, lineHeight: 1.4, color: ink, overflowWrap: 'anywhere' }}>Reason: {item.reason}</span>
       )}
-    </div>
+    </>
+  )
+  if (!item.canSubmit) return <div style={style}>{body}</div>
+  return (
+    <button type="button" onClick={() => onSend(item.key)} style={{ ...style, cursor: 'pointer' }}>
+      {body}
+      <span className="sr-only">, send this document</span>
+    </button>
   )
 }
 
@@ -327,6 +339,23 @@ function PendingList({ pending }: { pending: ReturnType<typeof pendingRequiremen
   )
 }
 
+/** The person's own dates still ahead: next vaccine dose, open post-exposure follow-up. Drawn only when there are some. */
+function ComingUp({ lines }: { lines: UpcomingLine[] }) {
+  return (
+    <div>
+      <h2 style={{ margin: 0, fontSize: 12, fontWeight: 600, letterSpacing: '0.03em', textTransform: 'uppercase', color: '#a8bccb' }}>Coming Up</h2>
+      <ul style={{ listStyle: 'none', margin: '8px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 6 }}>
+        {lines.map(line => (
+          <li key={line.key} style={{ display: 'flex', gap: 8, fontSize: 13, lineHeight: 1.5, color: line.late ? TONE_COLOR.red : '#cbd5e0' }}>
+            <CalendarDays size={16} aria-hidden="true" style={{ flexShrink: 0, marginTop: 2 }} />
+            <span><span style={{ color: '#fff', fontWeight: 600 }}>{line.label}:</span> {line.text}</span>
+          </li>
+        ))}
+      </ul>
+    </div>
+  )
+}
+
 function monthlyStats(data: MonthlyPoint[]) {
   if (data.length === 0) {
     return { highest: { label: '—', value: 0 }, lowest: { label: '—', value: 0 }, average: 0 }
@@ -350,6 +379,7 @@ export default function Dashboard() {
   const [overview, setOverview] = useState<Overview | null>(null)
   const [loadError, setLoadError] = useState('')
   const [loadAttempt, setLoadAttempt] = useState(0)
+  const loadedAt = useRef(0)
 
   // A failed load used to be swallowed, which left the grey skeleton on screen for ever with no way out.
   useEffect(() => {
@@ -357,10 +387,29 @@ export default function Dashboard() {
     setLoadError('')
     api
       .get<Overview>('/dashboard/overview')
-      .then((data) => { if (!cancelled) setOverview(data) })
+      .then((data) => { if (!cancelled) { loadedAt.current = Date.now(); setOverview(data) } })
       .catch((err) => { if (!cancelled) setLoadError(failureMessage(err, 'The dashboard could not be loaded.')) })
     return () => { cancelled = true }
   }, [loadAttempt])
+
+  // A staff member who left the tab open sees what changed on coming back (a document approved, a dose recorded).
+  useEffect(() => {
+    if (role !== 'staff') return
+    let cancelled = false
+    const comeBack = () => {
+      if (document.visibilityState !== 'visible' || !loadedAt.current || !shouldReloadDashboard(loadedAt.current, Date.now())) return
+      loadedAt.current = Date.now()
+      // A reload that fails keeps what is on screen.
+      api.get<Overview>('/dashboard/overview').then((data) => { if (!cancelled) setOverview(data) }).catch(() => {})
+    }
+    document.addEventListener('visibilitychange', comeBack)
+    window.addEventListener('focus', comeBack)
+    return () => {
+      cancelled = true
+      document.removeEventListener('visibilitychange', comeBack)
+      window.removeEventListener('focus', comeBack)
+    }
+  }, [role])
 
   useEffect(() => {
     if (!isUnitHead) return
@@ -397,6 +446,8 @@ export default function Dashboard() {
   const card = clearanceCard(staffData?.clearance, staffData?.nextDue?.date ?? null)
   const pending = pendingRequirements(staffData?.screeningProgress.items ?? [])
   const canSend = somethingToSend(staffData?.screeningProgress.items ?? [])
+  const coming = upcomingDates(staffData?.upcoming)
+  const sendFor = (category: ScreeningChecklistItem['key']) => router.push(uploadPath(category))
   // The paper asks for a completion percentage on the ring; it sits under the count, in the same word the rows use.
   const ringCaption = `${staffData?.screeningProgress.percent ?? 0}% VERIFIED`
   const adminMonthly = adminData?.annualClearanceProgress.monthlyBreakdown ?? []
@@ -584,6 +635,7 @@ export default function Dashboard() {
               <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#cbd5e0', marginBottom: 6 }}>{card.dateLabel}</div>
               <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 26, fontWeight: 800, marginBottom: 10 }}>{card.date ? formatFullDate(card.date) : '—'}</div>
               <div style={{ marginBottom: 14 }}><StatusMessage card={card} fontSize={13} /></div>
+              {coming.length > 0 && <div style={{ marginBottom: 14 }}><ComingUp lines={coming} /></div>}
               <div style={{ background: '#16233c', borderRadius: 10, padding: '12px 14px', display: 'flex' }}>
                 <PendingList pending={pending} />
               </div>
@@ -613,7 +665,7 @@ export default function Dashboard() {
                 caption={ringCaption}
               />
               <div style={{ marginTop: 16, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                {(staffData?.screeningProgress.items ?? []).map(item => <ScreeningChecklistRow key={item.key} item={item} />)}
+                {(staffData?.screeningProgress.items ?? []).map(item => <ScreeningChecklistRow key={item.key} item={item} onSend={sendFor} />)}
               </div>
               {canSend && (
                 <button onClick={() => router.push('/upload')}
@@ -749,6 +801,7 @@ export default function Dashboard() {
                 <div style={{ marginTop: 'clamp(24px, 3vw, 44px)', fontSize: 12, fontWeight: 500, letterSpacing: '0.03em', textTransform: 'uppercase', color: '#8aa1b3' }}>{card.dateLabel}</div>
                 <div style={{ fontSize: 'clamp(28px, 2.5vw, 56px)', fontWeight: 700, lineHeight: 1.17, letterSpacing: '-0.01em', marginTop: 2 }}>{card.date ? formatFullDate(card.date) : '—'}</div>
                 <div style={{ marginTop: 10 }}><StatusMessage card={card} fontSize={14} /></div>
+                {coming.length > 0 && <div style={{ marginTop: 24 }}><ComingUp lines={coming} /></div>}
                 {/* The pending list sits at the foot of the card, so the card ends level with the progress card. */}
                 <div style={{ flex: 1, minHeight: 24 }} />
                 <div style={{ background: '#16233c', borderRadius: 10, padding: '14px 20px 14px 16px', display: 'flex', alignItems: 'center', gap: 14 }}>
@@ -771,7 +824,7 @@ export default function Dashboard() {
                   caption={ringCaption}
                 />
                 <div style={{ marginTop: 24, display: 'flex', flexDirection: 'column', gap: 8 }}>
-                  {(staffData?.screeningProgress.items ?? []).map(item => <ScreeningChecklistRow key={item.key} item={item} />)}
+                  {(staffData?.screeningProgress.items ?? []).map(item => <ScreeningChecklistRow key={item.key} item={item} onSend={sendFor} />)}
                 </div>
                 {canSend && (
                   <motion.button onClick={() => router.push('/upload')}
