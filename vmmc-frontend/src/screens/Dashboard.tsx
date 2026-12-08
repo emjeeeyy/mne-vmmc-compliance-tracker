@@ -13,6 +13,7 @@ import AdminLanding, { AdminPhoneOverview, type AdminOverview } from './AdminLan
 import { DEFAULT_TARGET_PERCENT, targetStatus } from '@/lib/compliance-target'
 import { formatFullDate, toCsv } from '@/lib/format'
 import { screeningRowLook } from '@/lib/screening-row'
+import { clearanceCard, pendingRequirements, type ClearanceCard, type ClearanceStatus, type Tone } from '@/lib/clearance-card'
 
 interface Escalation {
   id: string
@@ -55,6 +56,8 @@ interface StaffOverview {
   pendingActions: string
   monthlyTrend: MonthlyPoint[]
   screeningProgress: ScreeningProgress
+  /** Optional: an older backend does not send it. */
+  clearance?: ClearanceStatus
 }
 
 type Overview = StaffOverview | AdminOverview
@@ -282,28 +285,49 @@ function TrendBars({ data }: { data: MonthlyPoint[] }) {
   )
 }
 
-function daysRemaining(dateStr: string): number {
-  const due = new Date(dateStr)
-  const today = new Date()
-  due.setHours(0, 0, 0, 0)
-  today.setHours(0, 0, 0, 0)
-  return Math.round((due.getTime() - today.getTime()) / 86_400_000)
+/** Traffic-light colours that read on the dark status card. */
+const TONE_COLOR: Record<Tone, string> = { green: '#64d09e', yellow: '#e1a13c', red: '#fc8181', grey: '#cbd5e0' }
+
+function StatusChip({ card }: { card: ClearanceCard }) {
+  if (!card.chip) return null
+  const color = TONE_COLOR[card.tone]
+  return (
+    <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minHeight: 28, padding: '0 14px', borderRadius: 999, background: '#121c2e', border: `1px solid ${color}`, color, fontSize: 12, fontWeight: 700 }}>
+      <span aria-hidden="true" style={{ width: 8, height: 8, borderRadius: '50%', background: color, flexShrink: 0 }} />
+      {card.chip}
+    </span>
+  )
 }
 
-function monthName(dateStr: string): string {
-  return new Date(dateStr).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })
+/** What to do now, in the traffic-light colour, with the reviewer's reason when a result was sent back. */
+function StatusMessage({ card, fontSize }: { card: ClearanceCard; fontSize: number }) {
+  if (!card.message) return null
+  return (
+    <div style={{ fontSize, fontWeight: 700, lineHeight: 1.5, color: TONE_COLOR[card.tone] }}>
+      {card.message}
+      {card.reason && <div style={{ fontWeight: 500, color: '#cbd5e0', overflowWrap: 'anywhere' }}>Reason: {card.reason}</div>}
+    </div>
+  )
 }
 
-/** A raw day-count against `nextDue.date` goes negative once the deadline passes — meaningless
- * once the employee has actually cleared this cycle (the date itself doesn't move forward until
- * next year's record exists), and needs "Overdue" framing rather than a bare negative number
- * when they haven't cleared it. `apeVerified` comes from screeningProgress, not nextDue itself,
- * since nextDue's own progressPercent/date can't distinguish "cleared" from "deadline passed". */
-function screeningCycleStatusText(dateStr: string, apeVerified: boolean): string {
-  if (apeVerified) return `Cleared for this cycle (Birth-Month ${monthName(dateStr)} Schedule)`
-  const days = daysRemaining(dateStr)
-  if (days < 0) return `Overdue by ${Math.abs(days)} Day${Math.abs(days) === 1 ? '' : 's'} (Birth-Month ${monthName(dateStr)} Schedule)`
-  return `Next Screening Due: ${days} Day${days === 1 ? '' : 's'} Remaining (Birth-Month ${monthName(dateStr)} Schedule)`
+/** The banner's "pending requirements" (paper, staff screen): every item still owed, or a clear "nothing". */
+function PendingList({ pending }: { pending: ReturnType<typeof pendingRequirements> }) {
+  return (
+    <div style={{ flex: 1, minWidth: 0 }}>
+      <h2 style={{ margin: 0, fontSize: 13, fontWeight: 700, color: '#fff7f6' }}>
+        {pending.length === 0 ? 'No pending requirements' : pending.length === 1 ? 'Pending Health Requirement' : 'Pending Health Requirements'}
+      </h2>
+      {pending.length === 0 ? (
+        <div style={{ fontSize: 12, color: '#a8bccb', marginTop: 2 }}>Everything on your checklist is up to date.</div>
+      ) : (
+        <ul style={{ listStyle: 'none', margin: '4px 0 0', padding: 0, fontSize: 12, lineHeight: 1.5, color: '#a8bccb' }}>
+          {pending.map(item => (
+            <li key={item.key}><span style={{ color: '#fff', fontWeight: 600 }}>{item.label}:</span> {item.note}</li>
+          ))}
+        </ul>
+      )}
+    </div>
+  )
 }
 
 function monthlyStats(data: MonthlyPoint[]) {
@@ -376,6 +400,8 @@ export default function Dashboard() {
   }
   const adminData = overview.role === 'admin' ? overview : null
   const staffData = overview.role === 'staff' ? overview : null
+  const card = clearanceCard(staffData?.clearance, staffData?.nextDue?.date ?? null)
+  const pending = pendingRequirements(staffData?.screeningProgress.items ?? [])
   const adminMonthly = adminData?.annualClearanceProgress.monthlyBreakdown ?? []
   const adminStats = monthlyStats(adminMonthly)
 
@@ -558,24 +584,15 @@ export default function Dashboard() {
 
             <motion.div custom={1} variants={fadeRise} initial="hidden" animate="visible" style={{ background: 'linear-gradient(135deg, #1f3151 0%, #1c4b6e 100%)', borderRadius: 20, padding: 20, color: '#fff', marginBottom: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, gap: 8, flexWrap: 'wrap' }}>
-                <span style={{ background: '#111827', borderRadius: 999, padding: '5px 12px', fontSize: 11, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase' }}>Surveillance Cycle: {new Date().getFullYear()}</span>
-                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 5, background: '#008541', borderRadius: 999, padding: '5px 12px', fontSize: 11, fontWeight: 800 }}>
-                  <CheckCircle2 size={12} /> Account Active
-                </span>
+                <span style={{ background: '#111827', borderRadius: 999, padding: '5px 12px', fontSize: 11, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase' }}>Surveillance Cycle: {card.cycleYear}</span>
+                <StatusChip card={card} />
               </div>
-              <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#cbd5e0', marginBottom: 6 }}>Annual Physical Exam Deadline</div>
-              <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 26, fontWeight: 800, marginBottom: 14 }}>{staffData?.nextDue ? formatFullDate(staffData.nextDue.date) : '—'}</div>
-              {(() => {
-                const apeVerified = staffData?.screeningProgress.items.find(i => i.key === 'APE')?.status === 'VERIFIED'
-                const overdue = staffData?.nextDue && !apeVerified && daysRemaining(staffData.nextDue.date) < 0
-                const dotColor = overdue ? '#fc8181' : '#68d391'
-                return (
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 8, marginBottom: 14, fontSize: 12, fontWeight: 700, color: dotColor }}>
-                    <span style={{ width: 8, height: 8, borderRadius: '50%', background: dotColor, display: 'inline-block', flexShrink: 0 }} />
-                    {staffData?.nextDue ? screeningCycleStatusText(staffData.nextDue.date, apeVerified ?? false) : 'No active surveillance cycle'}
-                  </div>
-                )
-              })()}
+              <div style={{ fontSize: 12, fontWeight: 700, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#cbd5e0', marginBottom: 6 }}>{card.dateLabel}</div>
+              <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 26, fontWeight: 800, marginBottom: 10 }}>{card.date ? formatFullDate(card.date) : '—'}</div>
+              <div style={{ marginBottom: 14 }}><StatusMessage card={card} fontSize={13} /></div>
+              <div style={{ background: '#16233c', borderRadius: 10, padding: '12px 14px', marginBottom: 14, display: 'flex' }}>
+                <PendingList pending={pending} />
+              </div>
               <button onClick={() => router.push('/upload')}
                 style={{ width: '100%', minHeight: 44, background: '#008541', color: '#fff', border: 'none', borderRadius: 10, fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}
               >
@@ -737,36 +754,18 @@ export default function Dashboard() {
               >
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
                   <span style={{ display: 'inline-flex', alignItems: 'center', height: 28, padding: '0 16px', borderRadius: 999, background: '#121c2e', fontSize: 11, fontWeight: 700, letterSpacing: '0.02em', textTransform: 'uppercase' }}>
-                    Surveillance Cycle: {new Date().getFullYear()}
+                    Surveillance Cycle: {card.cycleYear}
                   </span>
-                  <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, height: 28, padding: '0 14px', borderRadius: 999, background: '#0e4337', border: '1px solid #00e2ae', color: '#00e2ae', fontSize: 12, fontWeight: 600 }}>
-                    <span style={{ width: 14, height: 14, borderRadius: '50%', background: '#00e2ae', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-                      <Check size={9} color="#0e4337" strokeWidth={4} />
-                    </span>
-                    Account Active
-                  </span>
+                  <StatusChip card={card} />
                 </div>
-                <div style={{ marginTop: 'clamp(24px, 3vw, 44px)', fontSize: 12, fontWeight: 500, letterSpacing: '0.03em', textTransform: 'uppercase', color: '#8aa1b3' }}>Annual Physical Exam Deadline</div>
-                <div style={{ fontSize: 'clamp(28px, 2.5vw, 56px)', fontWeight: 700, lineHeight: 1.17, letterSpacing: '-0.01em', marginTop: 2 }}>{staffData?.nextDue ? formatFullDate(staffData.nextDue.date) : '—'}</div>
-                {(() => {
-                  const apeVerified = staffData?.screeningProgress.items.find(i => i.key === 'APE')?.status === 'VERIFIED'
-                  const overdue = staffData?.nextDue && !apeVerified && daysRemaining(staffData.nextDue.date) < 0
-                  const dotColor = overdue ? '#fc8181' : '#64d09e'
-                  return (
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginTop: 10, fontSize: 13, fontWeight: 700, color: dotColor }}>
-                      <span style={{ width: 7, height: 7, borderRadius: '50%', background: dotColor, flexShrink: 0 }} />
-                      {staffData?.nextDue ? screeningCycleStatusText(staffData.nextDue.date, apeVerified ?? false) : 'No active surveillance cycle'}
-                    </div>
-                  )
-                })()}
+                <div style={{ marginTop: 'clamp(24px, 3vw, 44px)', fontSize: 12, fontWeight: 500, letterSpacing: '0.03em', textTransform: 'uppercase', color: '#8aa1b3' }}>{card.dateLabel}</div>
+                <div style={{ fontSize: 'clamp(28px, 2.5vw, 56px)', fontWeight: 700, lineHeight: 1.17, letterSpacing: '-0.01em', marginTop: 2 }}>{card.date ? formatFullDate(card.date) : '—'}</div>
+                <div style={{ marginTop: 10 }}><StatusMessage card={card} fontSize={14} /></div>
                 <div style={{ marginTop: 24, background: '#16233c', borderRadius: 10, padding: '14px 20px 14px 16px', display: 'flex', alignItems: 'center', gap: 14 }}>
-                  <span style={{ width: 44, height: 44, borderRadius: '50%', background: '#1b2a48', border: '1px solid rgba(255,255,255,0.04)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                    <AlertTriangle size={20} color="#e1a13c" strokeWidth={2} />
+                  <span aria-hidden="true" style={{ width: 44, height: 44, borderRadius: '50%', background: '#1b2a48', border: '1px solid rgba(255,255,255,0.04)', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                    {pending.length === 0 ? <CheckCircle2 size={20} color="#64d09e" strokeWidth={2} /> : <AlertTriangle size={20} color="#e1a13c" strokeWidth={2} />}
                   </span>
-                  <div style={{ flex: 1, minWidth: 0 }}>
-                    <div style={{ fontSize: 13, fontWeight: 700, color: '#fff7f6' }}>Pending Health Requirement</div>
-                    <div style={{ fontSize: 12, color: '#7f99ac', marginTop: 1 }}>{staffData?.pendingActions ?? '—'}</div>
-                  </div>
+                  <PendingList pending={pending} />
                   <motion.button onClick={() => router.push('/upload')}
                     whileHover={{ filter: 'brightness(1.1)' }} whileTap={{ scale: 0.97 }}
                     style={{ flexShrink: 0, display: 'inline-flex', alignItems: 'center', gap: 5, background: '#007a53', color: '#fff', border: 'none', borderRadius: 4, padding: '4px 10px', fontFamily: 'Poppins,sans-serif', fontSize: 11, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}

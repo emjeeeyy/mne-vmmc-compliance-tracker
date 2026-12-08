@@ -76,7 +76,6 @@ export default function ProfileMenu({
         onClick={onToggle}
         aria-expanded={open}
         aria-controls={open ? menuId : undefined}
-        aria-label={`Account menu for ${fullName}`}
         style={{ background: '#173d32', borderRadius: 999, display: 'flex', alignItems: 'center', gap: 10, height: 48, padding: '0 14px 0 5px', cursor: 'pointer', border: '1.5px solid #097542', fontFamily: 'Poppins,sans-serif', maxWidth: '100%', minWidth: 0 }}
       >
         <div aria-hidden="true" style={{ width: 36, height: 36, borderRadius: '50%', background: role === 'admin' ? 'linear-gradient(135deg, #2b6cb0 0%, #1b2a47 100%)' : 'linear-gradient(135deg, #1b2a47 0%, #29623a 100%)', display: 'flex', alignItems: 'center', justifyContent: 'center', fontWeight: 700, fontSize: 14, color: '#fff', flexShrink: 0 }}>{getInitials(fullName)}</div>
@@ -86,6 +85,9 @@ export default function ProfileMenu({
           <div title={fullName} style={{ color: '#fff', fontSize: 14, fontWeight: 700, lineHeight: '18px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{fullName}</div>
           <div style={{ color: role === 'admin' ? '#63b3ed' : '#6cb693', fontSize: 12, fontWeight: 400, lineHeight: '15px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{jobTitle}</div>
         </div>
+        {/* No aria-label: the button is named by its own words, so what a voice-control user sees is what it is called
+            (WCAG 2.5.3). This menu is only shown from 640px up; phones have their own header. */}
+        <span className="sr-only">, account menu</span>
         <motion.div animate={{ rotate: open ? 180 : 0 }} transition={{ duration: 0.2 }} style={{ display: 'flex', marginLeft: 4 }}>
           <ChevronDown size={16} color="#fff" />
         </motion.div>

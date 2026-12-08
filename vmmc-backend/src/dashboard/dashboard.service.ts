@@ -3,7 +3,8 @@ import { EmployeeContext } from '../auth/types/role';
 import { SlaSettingsService } from '../compliance/sla-settings.service';
 import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { SupabaseService } from '../supabase/supabase.service';
-import { AcknowledgmentStats, AdminOverview, ClearanceBucket, DepartmentClearance, FollowUpEntry, MonthlyPoint, ScreeningChecklistItem, ScreeningProgress, StaffOverview } from './types';
+import { AcknowledgmentStats, AdminOverview, ClearanceBucket, ClearanceStatus, DepartmentClearance, FollowUpEntry, MonthlyPoint, ScreeningChecklistItem, ScreeningProgress, StaffOverview } from './types';
+import { ApeUploadRow, buildClearanceStatus } from './clearance-status';
 import { ACTIVE_STATUS } from '../common/employment-status';
 import { manilaDayStart, manilaYear, todayInManila } from '../common/manila-date';
 import { earlierOpenCases } from '../common/open-cases';
@@ -11,6 +12,7 @@ import { earlierOpenCases } from '../common/open-cases';
 const MONTH_LABELS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
 
 interface RecordRow {
+  id: string;
   status: string;
   clinical_status: string;
   cleared_at: string | null;
@@ -174,6 +176,25 @@ export function pickImmunization(rows: DoseRow[], today: string = todayInManila(
   return overdue[0] ?? newestFirst[0];
 }
 
+/** The X-ray row, said the same way as the status card above it. */
+function apeRow(clearance: ClearanceStatus): ScreeningChecklistItem {
+  const row = { key: 'APE' as const, label: 'APE Chest X-Ray' };
+  if (clearance.state === 'CLEARED') return { ...row, status: 'VERIFIED', detail: null };
+  if (clearance.state === 'CLINICAL_REVIEW') return { ...row, status: 'DUE', detail: 'Under clinical review' };
+  if (clearance.submission === 'PENDING') return { ...row, status: 'DUE', detail: 'Pending review' };
+  if (clearance.submission === 'REJECTED') return { ...row, status: 'DUE', detail: 'Rejected, resubmit', reason: clearance.reason };
+  if (clearance.state === 'OVERDUE') return { ...row, status: 'DUE', detail: 'Overdue' };
+  return clearance.dueDate
+    ? { ...row, status: 'DUE', detail: `Due ${formatDate(clearance.dueDate)}` }
+    : { ...row, status: 'MISSING', detail: 'Not yet started' };
+}
+
+/** One line naming what is still owed. A follow-up counts: the item is verified but the person still has to act. */
+export function pendingSummary(items: ScreeningChecklistItem[]): string {
+  const owed = items.filter((item) => item.status !== 'VERIFIED' || item.followUp);
+  return owed.length === 0 ? 'No pending actions — clearance is up to date.' : `Pending: ${owed.map((item) => item.label).join(', ')}`;
+}
+
 /** The 3 screening categories this system actually tracks for an individual STAFF member —
  * deliberately fixed at 3, never padded to match a design mockup's literal count. The Immunization row is decided by the doses
  * on file (an administrator enters them, or records them when approving a staff member's uploaded certificate); an uploaded
@@ -187,8 +208,11 @@ export function buildScreeningProgress(
   latestImmunization: DoseRow | null,
   today: string = todayInManila(),
   immunizationUpload: TiterRow | null = null,
+  clearance: ClearanceStatus | null = null,
 ): ScreeningProgress {
-  const apeItem: ScreeningChecklistItem = own
+  const apeItem: ScreeningChecklistItem = clearance
+    ? apeRow(clearance)
+    : own
     ? own.status === 'COMPLIANT'
       ? { key: 'APE', label: 'APE Chest X-Ray', status: 'VERIFIED', detail: null }
       : { key: 'APE', label: 'APE Chest X-Ray', status: 'DUE', detail: `Due ${formatDate(own.due_date)}` }
@@ -263,6 +287,8 @@ export class DashboardService {
       { data: doses },
       { data: immunizationUploads },
       { data: lastAudited },
+      { data: apeUploads, error: apeUploadsError },
+      openFromBefore,
     ] = await Promise.all([
       client.from('departments').select('name, code').eq('id', currentUser.departmentId).maybeSingle(),
       this.fetchRecords(cycleYear, currentUser.departmentId),
@@ -295,7 +321,18 @@ export class DashboardService {
         .order('reviewed_at', { ascending: false })
         .limit(1)
         .maybeSingle(),
+      // The person's own X-ray uploads: without them "waiting for review" looks the same as "never sent".
+      client
+        .from('documents')
+        .select('compliance_record_id, review_status, rejection_reason, uploaded_at')
+        .eq('employee_id', currentUser.id)
+        .eq('doc_type', 'APE')
+        .order('uploaded_at', { ascending: false })
+        .returns<ApeUploadRow[]>(),
+      earlierOpenCases(client, cycleYear, currentUser.id),
     ]);
+    // A failed read must not be shown as "you have not sent anything".
+    if (apeUploadsError) throw apeUploadsError;
 
     const registryCompliance = deptRecords.filter((r) => r.status === 'COMPLIANT').length;
     const pendingStaffCount = deptRecords.filter((r) => r.status === 'PENDING' || r.status === 'NON_COMPLIANT').length;
@@ -324,18 +361,20 @@ export class DashboardService {
         }
       : null;
 
-    const pendingActions =
-      own?.status === 'COMPLIANT'
-        ? 'No pending actions — clearance is up to date.'
-        : 'Complete Chest X-Ray screening';
-
     const monthlyTrend = this.buildMonthlyTrend(cycleYear, deptRecords);
+    const clearance = buildClearanceStatus({
+      cycleYear,
+      record: own,
+      uploads: apeUploads ?? [],
+      earlierOpenCase: openFromBefore.size > 0,
+    });
     const screeningProgress = buildScreeningProgress(
       own,
       pickTiter(titers ?? []),
       pickImmunization(doses ?? []),
       undefined,
       pickImmunizationUpload(immunizationUploads ?? []),
+      clearance,
     );
 
     return {
@@ -353,8 +392,9 @@ export class DashboardService {
       urgentActiveActions,
       registryCompliance,
       reportsVerifiedToday: reportsVerifiedToday ?? 0,
-      pendingActions,
+      pendingActions: pendingSummary(screeningProgress.items),
       screeningProgress,
+      clearance,
       monthlyTrend,
     };
   }
@@ -496,7 +536,7 @@ export class DashboardService {
 
     const { data, error } = await client
       .from('compliance_records')
-      .select('status, clinical_status, cleared_at, due_date, birthday_date, window_open_date, employee_id')
+      .select('id, status, clinical_status, cleared_at, due_date, birthday_date, window_open_date, employee_id')
       .eq('cycle_year', cycleYear)
       .in('employee_id', employeeIds)
       .returns<RecordRow[]>();

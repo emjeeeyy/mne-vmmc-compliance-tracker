@@ -23,6 +23,25 @@ export interface ScreeningProgress {
   items: ScreeningChecklistItem[];
 }
 
+/** Where the person stands this year: the status card at the top of the staff dashboard (`clearance-status.ts`). */
+export interface ClearanceStatus {
+  state: 'CLINICAL_REVIEW' | 'CLEARED' | 'OVERDUE' | 'WAITING_REVIEW' | 'SENT_BACK' | 'DUE_SOON' | 'NOT_DUE' | 'NO_SCHEDULE';
+  cycleYear: number;
+  dueDate: string | null;
+  /** The day of the first reminder. */
+  windowOpenDate: string | null;
+  /** Next year's deadline, only once cleared. */
+  nextDueDate: string | null;
+  /** Calendar days from today (Manila) to the deadline; negative once it has passed. */
+  daysLeft: number | null;
+  /** What became of this year's X-ray upload. */
+  submission: 'NONE' | 'PENDING' | 'REJECTED';
+  /** The Manila day the waiting upload was sent. */
+  sentOn: string | null;
+  /** Why it was sent back, in the reviewer's words. */
+  reason: string | null;
+}
+
 export interface StaffOverview {
   role: 'staff';
   employeeId: string;
@@ -36,6 +55,7 @@ export interface StaffOverview {
   pendingActions: string;
   monthlyTrend: MonthlyPoint[];
   screeningProgress: ScreeningProgress;
+  clearance: ClearanceStatus;
 }
 
 /** Where a current-cycle record stands for the admin landing page's charts. "Up to date" is cleared, or
