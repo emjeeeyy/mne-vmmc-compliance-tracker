@@ -1,4 +1,5 @@
 import { BadRequestException } from '@nestjs/common';
+import { UNREAD_COUNT_PATH } from '../audit/audit.interceptor';
 import { MeController } from './me.controller';
 import {
   SecurityService,
@@ -41,5 +42,21 @@ describe('MeController two-factor route', () => {
       twoFactorEnabled: true,
     });
     expect(spy).toHaveBeenCalledWith(true);
+  });
+});
+
+describe('MeController unread count', () => {
+  it('is the very route the activity log leaves out, so a rename cannot quietly fill the log again', () => {
+    const route = Reflect.getMetadata('path', MeController.prototype.getMyUnreadCount) as string;
+    expect(`/api/${Reflect.getMetadata('path', MeController) as string}/${route}`).toBe(UNREAD_COUNT_PATH);
+  });
+
+  it('counts the caller’s own notices', async () => {
+    const countMineUnread = jest.fn().mockResolvedValue({ unread: 4 });
+    const nothing = {} as never;
+    const controller = new MeController(nothing, nothing, nothing, { countMineUnread } as never, nothing, nothing, nothing, nothing);
+
+    await expect(controller.getMyUnreadCount({ id: 'emp-1' } as never)).resolves.toEqual({ unread: 4 });
+    expect(countMineUnread).toHaveBeenCalledWith('emp-1');
   });
 });

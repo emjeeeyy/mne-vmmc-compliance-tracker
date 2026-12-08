@@ -65,6 +65,12 @@ export class MeController {
     return this.notificationDispatcherService.listMine(employee.id);
   }
 
+  /** Asked by the header bell by itself, about once a minute. Left out of the activity log: it carries no message. */
+  @Get('notifications/unread-count')
+  getMyUnreadCount(@CurrentUser() employee: EmployeeContext) {
+    return this.notificationDispatcherService.countMineUnread(employee.id);
+  }
+
   @Patch('notifications/read')
   markMyNotificationsRead(@CurrentUser() employee: EmployeeContext) {
     return this.notificationDispatcherService.markMineRead(employee.id);

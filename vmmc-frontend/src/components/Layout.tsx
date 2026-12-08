@@ -59,7 +59,7 @@ const NAV_CLASSES = {
 } as const
 
 // The phone header and the desktop header each hold a bell (CSS shows one of them), so each gets its own entry: a single
-// 'bell' would open both at once, and both would then send "mark as read".
+// 'bell' would open both at once.
 type OpenMenu = 'bell-phone' | 'bell-desktop' | 'profile' | 'nav' | null
 
 export default function Layout({ children }: { children: React.ReactNode }) {
@@ -73,7 +73,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const [employeeId, setEmployeeId] = useState('')
   const headerRef = useRef<HTMLElement>(null)
   const burgerRef = useRef<HTMLButtonElement>(null)
-  const notifications = useNotifications(pathname)
+  const notifications = useNotifications(pathname, openMenu === 'bell-phone' || openMenu === 'bell-desktop')
 
   useEffect(() => {
     const readUser = () => {

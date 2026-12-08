@@ -1,9 +1,9 @@
 'use client'
 
-import { useEffect, useId, useRef } from 'react'
+import { useId, useRef } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Bell } from 'lucide-react'
-import { notificationStyle, timeAgo } from '@/lib/notifications'
+import { bellBody, notificationStyle, timeAgo } from '@/lib/notifications'
 import type { NotificationsState } from '@/lib/useNotifications'
 import { useDismiss } from '@/lib/useDismiss'
 
@@ -17,6 +17,7 @@ function NotificationPanel({
   onViewAll: () => void
 }) {
   const { notifications, loadError, markError, retry } = state
+  const body = bellBody(notifications, loadError)
   return (
     <motion.div
       id={id}
@@ -32,30 +33,30 @@ function NotificationPanel({
         Notifications
       </div>
       {markError && <div role="alert" style={{ padding: '8px 12px', fontSize: 12, color: '#b42318' }}>{markError}</div>}
-      {loadError && notifications.length > 0 && (
+      {loadError && body === 'list' && (
         <div role="status" style={{ padding: '8px 12px', fontSize: 12, color: '#b42318' }}>
           Could not refresh. This list may be out of date.
         </div>
       )}
-      {notifications.length === 0 ? (
-        loadError ? (
-          // An unreachable server is not "no notifications": say so, and let the person try again.
-          <div style={{ padding: '16px 12px', textAlign: 'center' }}>
-            <div role="alert" style={{ fontSize: 13, color: '#b42318', fontWeight: 600 }}>Could not load notifications.</div>
-            <button
-              type="button"
-              onClick={retry}
-              style={{ marginTop: 10, minHeight: 44, padding: '0 18px', background: '#f4f7fb', border: '1px solid #cbd5e0', borderRadius: 10, cursor: 'pointer', color: '#1f3151', fontSize: 13, fontWeight: 700, fontFamily: 'Poppins, sans-serif' }}
-            >
-              Try again
-            </button>
-          </div>
-        ) : (
-          <div style={{ padding: '20px 12px', fontSize: 13, color: '#5f6b7d', textAlign: 'center' }}>No notifications yet.</div>
-        )
+      {body === 'loading' ? (
+        <div role="status" style={{ padding: '20px 12px', fontSize: 13, color: '#5f6b7d', textAlign: 'center' }}>Loading notifications…</div>
+      ) : body === 'failed' ? (
+        // An unreachable server is not "no notifications": say so, and let the person try again.
+        <div style={{ padding: '16px 12px', textAlign: 'center' }}>
+          <div role="alert" style={{ fontSize: 13, color: '#b42318', fontWeight: 600 }}>Could not load notifications.</div>
+          <button
+            type="button"
+            onClick={retry}
+            style={{ marginTop: 10, minHeight: 44, padding: '0 18px', background: '#f4f7fb', border: '1px solid #cbd5e0', borderRadius: 10, cursor: 'pointer', color: '#1f3151', fontSize: 13, fontWeight: 700, fontFamily: 'Poppins, sans-serif' }}
+          >
+            Try again
+          </button>
+        </div>
+      ) : body === 'empty' ? (
+        <div style={{ padding: '20px 12px', fontSize: 13, color: '#5f6b7d', textAlign: 'center' }}>No notifications yet.</div>
       ) : (
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
-          {notifications.map((n) => {
+          {(notifications ?? []).map((n) => {
             const style = notificationStyle(n.eventType)
             return (
               <div key={n.id} style={{ display: 'flex', gap: 10, padding: '10px 12px', borderRadius: 10 }}>
@@ -84,7 +85,7 @@ function NotificationPanel({
  * The header bell: the unread badge, and the panel under it. One component for the phone header and the desktop header
  * (they used to be two copies, and the phone's copy lacked aria-expanded).
  *
- * Opening the panel counts as reading it, as before. A notice that arrives while the panel is open is read the same way.
+ * Opening the panel counts as reading it, as before; `useNotifications` fetches the messages then and marks them.
  */
 export default function NotificationBell({
   variant,
@@ -104,13 +105,9 @@ export default function NotificationBell({
   const containerRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
   const panelId = useId()
-  const { unread, markAllRead } = state
+  const { unread } = state
 
   useDismiss(open, onClose, containerRef, triggerRef)
-
-  useEffect(() => {
-    if (open && unread > 0) void markAllRead()
-  }, [open, unread, markAllRead])
 
   const label = unread > 0 ? `Notifications (${unread} unread)` : 'Notifications'
   const badge =

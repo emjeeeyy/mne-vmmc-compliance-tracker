@@ -178,6 +178,21 @@ export class NotificationDispatcherService {
   }
 
   /** Powers the Layout notification bell — the employee's own in-app notifications. */
+  /** The number on the header bell, and nothing else: no message leaves the server, so this ask is not written to the
+   * activity log (audit.interceptor.ts). Counted to 30, the length of the list; the bell shows "9+" long before that. */
+  async countMineUnread(employeeId: string): Promise<{ unread: number }> {
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from('notifications')
+      .select('id')
+      .eq('employee_id', employeeId)
+      .eq('channel', 'IN_APP')
+      .is('read_at', null)
+      .limit(30);
+    if (error) throw error;
+    return { unread: (data ?? []).length };
+  }
+
   async listMine(employeeId: string) {
     const { data, error } = await this.supabaseService
       .getClient()

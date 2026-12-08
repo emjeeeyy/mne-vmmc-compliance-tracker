@@ -5,6 +5,10 @@ import { AuditService } from './audit.service';
 
 const SKIPPED_PREFIXES = ['/api/health', '/api/auth', '/api/docs'];
 
+/** The header bell asks for this by itself, about once a minute. It returns a number and no message, so nobody's record is
+ * read; logging it filled the append-only log with lines no person caused. Opening the messages is still logged. */
+export const UNREAD_COUNT_PATH = '/api/me/notifications/unread-count';
+
 /**
  * The `me` module fans out into many distinct personal sub-resources (profile, devices,
  * activity logs, login history, ...) that all shared one `'me'` entity_type before, so the
@@ -51,7 +55,8 @@ export class AuditInterceptor implements NestInterceptor {
   intercept(context: ExecutionContext, next: CallHandler): Observable<unknown> {
     const request = context.switchToHttp().getRequest<RequestWithEmployee>();
     const path: string = request.originalUrl?.split('?')[0] ?? request.url;
-    if (SKIPPED_PREFIXES.some((prefix) => path.startsWith(prefix))) {
+    const automaticCount = request.method === 'GET' && path === UNREAD_COUNT_PATH;
+    if (automaticCount || SKIPPED_PREFIXES.some((prefix) => path.startsWith(prefix))) {
       return next.handle();
     }
 

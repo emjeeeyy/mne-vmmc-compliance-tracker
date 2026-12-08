@@ -282,9 +282,9 @@ export class DashboardService {
     const [
       { data: department },
       deptRecords,
-      { data: titers },
+      { data: titers, error: titersError },
       { data: doses, error: dosesError },
-      { data: immunizationUploads },
+      { data: immunizationUploads, error: immunizationUploadsError },
       { data: apeUploads, error: apeUploadsError },
       openFromBefore,
       { data: exposures, error: exposuresError },
@@ -323,10 +323,9 @@ export class DashboardService {
       // The person's own exposures, only for the follow-up date.
       client.from('pep_logs').select('prophylaxis_status, follow_up_date').eq('employee_id', currentUser.id).returns<FollowUpRow[]>(),
     ]);
-    // A failed read must not be shown as "you have not sent anything", or as "nothing coming up".
-    if (apeUploadsError) throw apeUploadsError;
-    if (exposuresError) throw exposuresError;
-    if (dosesError) throw dosesError;
+    // A failed read must not be shown as "you have not sent anything", "none on file" or "nothing coming up".
+    const failedRead = apeUploadsError ?? titersError ?? immunizationUploadsError ?? dosesError ?? exposuresError;
+    if (failedRead) throw failedRead;
 
     // The department figures are the unit head's view; plain staff see only their own record (paper p.15).
     const figures = currentUser.role === 'UNIT_HEAD' ? await this.departmentFigures(cycleYear, deptRecords) : null;

@@ -78,3 +78,28 @@ describe('deriveEntityType', () => {
     expect(deriveEntityType('/api')).toBe('unknown');
   });
 });
+
+describe('the bell’s automatic count is not an "access" line', () => {
+  async function run(method: string, url: string, outcome: 'ok' | 'fails' = 'ok') {
+    const auditService = { log: jest.fn().mockResolvedValue(undefined) };
+    const context = {
+      switchToHttp: () => ({ getRequest: () => ({ originalUrl: url, url, method, employee: { id: 'employee-1' }, params: {}, headers: {} }) }),
+    } as ExecutionContext;
+    const handle = () => (outcome === 'ok' ? of('response') : throwError(() => new Error('database down')));
+    await lastValueFrom(new AuditInterceptor(auditService as never).intercept(context, { handle } as CallHandler)).catch(() => {});
+    return auditService.log.mock.calls.length;
+  }
+
+  it('writes nothing for the unread count, which carries no message', async () => {
+    expect(await run('GET', '/api/me/notifications/unread-count')).toBe(0);
+    expect(await run('GET', '/api/me/notifications/unread-count?at=1')).toBe(0);
+    expect(await run('GET', '/api/me/notifications/unread-count', 'fails')).toBe(0);
+  });
+
+  it('still records opening the messages, marking them read, and anything else nearby', async () => {
+    expect(await run('GET', '/api/me/notifications')).toBe(1);
+    expect(await run('PATCH', '/api/me/notifications/read')).toBe(1);
+    expect(await run('GET', '/api/me/notifications/unread-count-export')).toBe(1);
+    expect(await run('POST', '/api/me/notifications/unread-count')).toBe(1);
+  });
+});

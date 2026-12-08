@@ -338,6 +338,25 @@
         ]
       }
     },
+    "/api/me/notifications/unread-count": {
+      "get": {
+        "operationId": "MeController_getMyUnreadCount",
+        "parameters": [],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/notifications/read": {
       "patch": {
         "operationId": "MeController_markMyNotificationsRead",

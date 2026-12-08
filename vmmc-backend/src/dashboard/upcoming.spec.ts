@@ -107,4 +107,29 @@ describe('GET /dashboard/overview: coming up', () => {
     const client = { from: (table: string) => (table === unreadable ? broken : db.client.from(table)) };
     await expect(overview(client)).rejects.toThrow(`${unreadable} unreachable`);
   });
+
+  // One table holds all three kinds of upload, so only the query for one kind is made to fail.
+  it.each(['HEPB_TITER', 'IMMUNIZATION'])('fails the request rather than showing "None on file" when the %s uploads cannot be read', async (docType) => {
+    const db = world();
+    const from = (table: string) => {
+      const real = db.client.from(table);
+      if (table !== 'documents') return real;
+      let doomed = false;
+      const query: Record<string, unknown> = {};
+      Object.assign(query, {
+        select: (columns: string) => (real.select(columns), query),
+        eq: (column: string, value: unknown) => {
+          if (column === 'doc_type' && value === docType) doomed = true;
+          real.eq(column, value);
+          return query;
+        },
+        order: (column: string, options: { ascending?: boolean }) => (real.order(column, options), query),
+        returns: () => query,
+        then: (resolve: (value: unknown) => void, reject: (reason: unknown) => void) =>
+          doomed ? resolve({ data: null, error: new Error(`${docType} unreachable`) }) : real.then(resolve, reject),
+      });
+      return query;
+    };
+    await expect(overview({ from })).rejects.toThrow(`${docType} unreachable`);
+  });
 });

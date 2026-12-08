@@ -26,6 +26,13 @@ export function unreadCount(items: NotificationItem[]): number {
   return items.filter((item) => !item.readAt).length
 }
 
+/** What the bell panel shows. `items` is null until the messages have been fetched, which happens when it is opened. */
+export function bellBody(items: NotificationItem[] | null, loadError: boolean): 'loading' | 'failed' | 'empty' | 'list' {
+  if (items && items.length > 0) return 'list'
+  if (loadError) return 'failed'
+  return items ? 'empty' : 'loading'
+}
+
 export function notificationStyle(eventType: NotificationItem['eventType']) {
   if (eventType === 'EXCEPTION') return { bg: '#fff5f5', border: '#feb2b2', color: '#c53030' }
   if (eventType === 'WARNING') return { bg: '#fffbea', border: '#f6e05e', color: '#b7791f' }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { NOTIFICATION_MIN_GAP_MS, NOTIFICATION_REFRESH_MS, deliverySummary, eventTitle, formatStamp, shouldRefreshNotifications, timeAgo, unreadCount, type NotificationItem, type NotificationLogEntry } from './notifications'
+import { NOTIFICATION_MIN_GAP_MS, NOTIFICATION_REFRESH_MS, bellBody, deliverySummary, eventTitle, formatStamp, shouldRefreshNotifications, timeAgo, unreadCount, type NotificationItem, type NotificationLogEntry } from './notifications'
 
 describe('timeAgo', () => {
   const now = Date.parse('2026-10-22T12:00:00Z')
@@ -105,5 +105,23 @@ describe('formatStamp', () => {
   it("formats in Philippine time regardless of the viewer's zone", () => {
     expect(formatStamp('2026-08-20T06:05:00Z')).toBe('2026-08-20 14:05')
     expect(formatStamp('2026-08-20T17:30:00Z')).toBe('2026-08-21 01:30') // crosses midnight in Manila
+  })
+})
+
+describe('bellBody: what the bell panel shows', () => {
+  const one = [{ id: 'n1' }] as NotificationItem[]
+  it('says it is loading before the messages arrive, never "no notifications"', () => {
+    expect(bellBody(null, false)).toBe('loading')
+  })
+  it('says it could not load when there is nothing to show and the ask failed', () => {
+    expect(bellBody(null, true)).toBe('failed')
+    expect(bellBody([], true)).toBe('failed')
+  })
+  it('says there are none only when the server said so', () => {
+    expect(bellBody([], false)).toBe('empty')
+  })
+  it('keeps showing what it has, even if refreshing it failed', () => {
+    expect(bellBody(one, false)).toBe('list')
+    expect(bellBody(one, true)).toBe('list')
   })
 })

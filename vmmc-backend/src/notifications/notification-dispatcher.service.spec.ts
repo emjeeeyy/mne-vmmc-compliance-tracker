@@ -447,3 +447,42 @@ describe('NotificationDispatcherService: escalation notices', () => {
     expect(w.notices()).toHaveLength(0);
   });
 });
+
+describe('countMineUnread: the number on the bell', () => {
+  function world() {
+    const db = new InMemoryDatabase();
+    const add = (employee_id: string, channel: string, read_at: string | null) =>
+      db.seed('notifications', { employee_id, channel, read_at, status: 'SENT' });
+    add('me', 'IN_APP', null);
+    add('me', 'IN_APP', null);
+    add('me', 'IN_APP', '2026-12-01T00:00:00.000Z');
+    add('me', 'EMAIL', null);
+    add('someone-else', 'IN_APP', null);
+    return db;
+  }
+  const serviceOver = (client: unknown) =>
+    new NotificationDispatcherService(
+      { getClient: () => client } as never,
+      {} as never,
+      {} as never,
+      {} as never,
+      {} as never,
+    );
+
+  it('counts only the caller’s unread in-app notices, and hands back a number and nothing else', async () => {
+    expect(await serviceOver(world().client).countMineUnread('me')).toEqual({ unread: 2 });
+    expect(await serviceOver(world().client).countMineUnread('nobody')).toEqual({ unread: 0 });
+  });
+
+  it('fails rather than saying "nothing unread" when the notices cannot be read', async () => {
+    const broken: Record<string, unknown> = {};
+    Object.assign(broken, {
+      select: () => broken,
+      eq: () => broken,
+      is: () => broken,
+      limit: () => broken,
+      then: (resolve: (value: unknown) => void) => resolve({ data: null, error: new Error('notifications unreachable') }),
+    });
+    await expect(serviceOver({ from: () => broken }).countMineUnread('me')).rejects.toThrow('notifications unreachable');
+  });
+});
