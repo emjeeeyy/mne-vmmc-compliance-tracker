@@ -182,7 +182,7 @@ The top card says where you stand this year (**Cleared**, **Due soon**, **Overdu
 1. Choose a **category**: **1. Annual Physical Exam (APE)**, **2. Hepatitis B Titer** or **3. Immunization Certificate**.
 2. Enter the **date of the exam** (for an immunization certificate, the date the dose was given). You may add a **Document Title**, the **Clinic / Facility Name** and **Notes** for the reviewer.
 3. Attach the file: **PDF, PNG or JPEG, up to 5 MB**. On a phone you can take a photo directly.
-4. Press **Save Clearance Record**.
+4. Press **Submit for review**.
 
 You do **not** enter any test result. The TB DOTS administrator reads the document and records the result.
 
@@ -263,7 +263,7 @@ Found under **Profile** (on a phone: **Account Security** and **Privacy & Securi
 | **Request a Change** | Ask the administrator to change something you cannot edit yourself (job title, birth date, employment status, department). You can follow the request's status under **Your Requests** |
 | **Change Password** | At least 8 characters |
 | **Two-Factor Authentication** | Email code at sign-in. It is required for every account and cannot be turned off |
-| **Change PIN / Signed-in Devices** | Set a PIN. See and remove devices that signed in to your account |
+| **Signed-in Devices** | The browsers and computers you have signed in from, shown by name. Removing one only takes it off the list; it does not sign that device out |
 | **Activity Logs** | Your own recorded actions. **Download Data Log** saves them as a CSV file |
 | **Sync Profile** | Re-reads your profile and activity from the server |
 
@@ -332,7 +332,7 @@ Result: ☐ Pass ☐ Fail  Notes: ____________________
 
 **UAT-04 · Submit a document and the file rules** *(Staff)*
 
-1. **Submit Health Documents** → category **Annual Physical Exam (APE)**, give a title, clinic and exam date, attach the dummy PDF, **Save Clearance Record**.
+1. **Submit Health Documents** → category **Annual Physical Exam (APE)**, give a title, clinic and exam date, attach the dummy PDF, **Submit for review**.
 2. Try the **.docx** file, then the **over-5 MB** file.
 3. Open **My Clearance & Logs**.
 
@@ -494,9 +494,9 @@ Also mark how serious it is: **Blocker** (cannot do the task), **Major** (task w
 
 These are known and being tracked. Please do not log them as new faults, but do tell the team if they matter to you.
 
-1. **"Remember me" on the sign-in page does nothing.** Everyone stays signed in for up to 60 minutes regardless.
-2. **Data Privacy Settings** (Profile) switches are saved but do not yet change how the system behaves. They should not be read as active protection. The decision to reword, wire up or remove them is open. (They are not on the administrator's phone screen for this reason.)
-3. **Sessions end after 60 minutes** without a warning. You may only notice when a button stops working; sign in again.
+1. **"Remember my ID" on the sign-in page keeps only your Employee ID** on that browser, never the password. Everyone stays signed in for up to 60 minutes regardless.
+2. **The Data Privacy switches were removed** (9 December 2026): they were saved but did not change how the system behaves, and should not have been read as protection. Profile now has a **Privacy Notice** link instead.
+3. **Sessions end after 60 minutes**, with no warning beforehand. When one ends the site signs you out and the sign-in page says "Your session ended"; after you sign in again you return to the page you were on.
 4. **Approving a birth-date change** updates the person's profile, but **this year's already-calculated deadline dates do not move**.
 5. **Text messages (SMS):** the system builds and records every text, but a real SMS leaves the system only when the SMS provider is switched on, and only to numbers on its allowed list. Check the **Notification Dispatch Log**: a text shown as "logged only" was recorded, not delivered. Email is delivered for real.
 6. **Annual physical exams cannot be added by hand** in the registry. They come from verified uploads.
