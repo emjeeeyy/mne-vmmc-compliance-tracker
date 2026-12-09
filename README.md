@@ -255,7 +255,7 @@ The **Notification & Screening Reminder Engine**: what the system sends and when
 
 ### 3.5 Account and security (everyone)
 
-Found under **Profile** (on a phone: **Account Security** and **Privacy & Security**).
+Found under **Profile** (on a phone: **Edit Contact Details** and **Privacy & Security**).
 
 | Feature | What it does |
 |---|---|
