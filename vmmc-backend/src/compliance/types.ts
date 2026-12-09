@@ -11,6 +11,8 @@ export interface TrackerEntry {
   status: ComplianceState;
   clinicalStatus: ClinicalStatus;
   dueDate: string;
+  /** Where the exam stands in one word, by the rule the administrator's registry uses (common/clearance-bucket.ts). */
+  bucket: 'UP_TO_DATE' | 'DUE_SOON' | 'OVERDUE';
   cxrResult: CxrResult;
   genexpertResult: GeneXpertResult;
   examDate: string | null;

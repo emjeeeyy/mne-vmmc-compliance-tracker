@@ -345,3 +345,52 @@ describe('ComplianceRecordService.redoExamRecords - a staff list corrected the d
     await expect(service.redoExamRecords(['staff-1'], NOW)).rejects.toThrow('down');
   });
 });
+
+describe('ComplianceRecordService.getTracker - each person carries the bucket the administrator registry uses', () => {
+  // The unit head's section registry shows one word per person (Cleared, Due Soon, Overdue). It is worked out here, once, by the
+  // same rule as the administrator's registry (common/clearance-bucket.ts), so the two screens cannot disagree.
+  beforeEach(() => {
+    jest.useFakeTimers({ now: new Date('2026-06-10T04:00:00Z'), doNotFake: ['nextTick', 'queueMicrotask', 'setImmediate', 'clearImmediate', 'setTimeout', 'clearTimeout', 'setInterval', 'clearInterval'] });
+  });
+  afterEach(() => jest.useRealTimers());
+
+  const person = (id: string, record: Record<string, unknown>) => ({
+    id,
+    employee_id: `VMMC-25-000${id}`,
+    full_name: `Person ${id}`,
+    job_title: 'Nurse',
+    email: `p${id}@vmmc.test`,
+    phone: null,
+    department_id: 'd1',
+    departments: { id: 'd1', name: 'Oncology', code: 'ONC' },
+    compliance_records: [
+      { cycle_year: 2026, status: 'PENDING', clinical_status: 'PENDING', due_date: '2026-06-30', window_open_date: '2026-05-20', birthday_date: '2026-06-15', approved_document_id: null, ...record },
+    ],
+  });
+  const HEAD = { id: 'head-1', role: 'UNIT_HEAD', departmentId: 'd1' } as never;
+
+  it('says Up to Date for a cleared person, Due Soon for an exam still open or still ahead, and Overdue for a missed deadline or a Critical case', async () => {
+    const rows = [
+      person('1', { status: 'COMPLIANT', clinical_status: 'COMPLIANT' }),
+      person('2', { status: 'NON_COMPLIANT' }),
+      person('3', { status: 'PENDING', due_date: '2026-09-30', window_open_date: '2026-09-16' }),
+      person('4', { status: 'OVERDUE', due_date: '2026-05-31' }),
+      person('5', { status: 'NON_COMPLIANT', due_date: '2026-06-01' }),
+      person('6', { status: 'COMPLIANT', clinical_status: 'CRITICAL' }),
+    ];
+    const { service } = build([SLA, { data: [], error: null }, { data: rows, error: null }, { data: [], error: null }]);
+
+    const tracker = await service.getTracker(HEAD);
+
+    expect(tracker.map((entry) => entry.bucket)).toEqual(['UP_TO_DATE', 'DUE_SOON', 'DUE_SOON', 'OVERDUE', 'OVERDUE', 'OVERDUE']);
+  });
+
+  it('a case still open from an earlier year makes a cleared person Overdue, as it makes them Critical', async () => {
+    const rows = [person('7', { status: 'COMPLIANT', clinical_status: 'COMPLIANT' })];
+    const { service } = build([SLA, { data: [], error: null }, { data: rows, error: null }, { data: [{ employee_id: '7', cycle_year: 2025 }], error: null }]);
+
+    const [entry] = await service.getTracker(HEAD);
+
+    expect(entry).toMatchObject({ clinicalStatus: 'CRITICAL', bucket: 'OVERDUE' });
+  });
+});

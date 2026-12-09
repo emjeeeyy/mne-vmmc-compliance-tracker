@@ -1,3 +1,5 @@
+import type { PreciseRole } from './auth'
+
 export interface NotificationItem {
   id: string
   status: string
@@ -46,10 +48,17 @@ export const NOTIFICATION_KIND: Record<NotificationItem['eventType'], { label: s
   INFORMATIONAL: { label: 'Update', bg: '#dff3e6', fg: '#00643a' },
 }
 
-/** Where a notice can take the person to act on it. Only a document that was sent back has one: the Submit page opens with
- * that document listed at the top (its reason and a "Send again" button), so the notice does not have to carry the category. */
-export function notificationAction(eventSubtype: string): { label: string; href: string } | null {
-  return eventSubtype === 'DOCUMENT_REJECTED' ? { label: 'Send it again', href: '/upload' } : null
+/** Where a notice can take the person to act on it. A document that was sent back leads to the Submit page, which opens with
+ * that document listed at the top (its reason and a "Send again" button), so the notice does not have to carry the category.
+ * An Escalation Alert depends on who reads it: a unit head acknowledges it on the dashboard, an administrator on Notifications.
+ * Plain staff are never sent one, and cannot act on one, so it leads them nowhere. */
+export function notificationAction(eventSubtype: string, role?: PreciseRole | null): { label: string; href: string } | null {
+  if (eventSubtype === 'DOCUMENT_REJECTED') return { label: 'Send it again', href: '/upload' }
+  if (eventSubtype === 'ESCALATION_NOTICE') {
+    if (role === 'UNIT_HEAD') return { label: 'Review on your dashboard', href: '/dashboard' }
+    if (role === 'ADMIN') return { label: 'Open escalations', href: '/notifications' }
+  }
+  return null
 }
 
 export function timeAgo(iso: string, now = Date.now()) {

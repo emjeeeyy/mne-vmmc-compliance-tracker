@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { FOCUSABLE, tabTarget } from './dialog-focus'
+import { dialogKey, FOCUSABLE, tabTarget } from './dialog-focus'
 
 // Plain strings stand in for the elements: the rule only compares them.
 const WINDOW = 'window'
@@ -49,5 +49,30 @@ describe('FOCUSABLE: what counts as a control a person can Tab to', () => {
     for (const part of ['a[href]', 'button:not([disabled])', 'input:not([disabled])', 'select:not([disabled])', 'textarea:not([disabled])', '[tabindex]:not([tabindex="-1"])']) {
       expect(FOCUSABLE).toContain(part)
     }
+  })
+})
+
+describe('dialogKey: what a key press does to the window it is pressed in', () => {
+  it('Escape closes the window', () => {
+    expect(dialogKey({ key: 'Escape', busy: false, suspended: false })).toBe('close')
+  })
+
+  it('Escape is ignored while a save is in flight, but Tab is still kept inside', () => {
+    expect(dialogKey({ key: 'Escape', busy: true, suspended: false })).toBeNull()
+    expect(dialogKey({ key: 'Tab', busy: true, suspended: false })).toBe('trap')
+  })
+
+  it('Tab keeps the keyboard inside', () => {
+    expect(dialogKey({ key: 'Tab', busy: false, suspended: false })).toBe('trap')
+  })
+
+  it('every other key is left alone', () => {
+    for (const key of ['Enter', ' ', 'a', 'ArrowDown', 'Shift']) expect(dialogKey({ key, busy: false, suspended: false })).toBeNull()
+  })
+
+  it('a window with another window open on top of it does nothing: the top window owns Escape and Tab', () => {
+    expect(dialogKey({ key: 'Escape', busy: false, suspended: true })).toBeNull()
+    expect(dialogKey({ key: 'Tab', busy: false, suspended: true })).toBeNull()
+    expect(dialogKey({ key: 'Escape', busy: true, suspended: true })).toBeNull()
   })
 })

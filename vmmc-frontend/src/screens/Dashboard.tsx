@@ -1,7 +1,8 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
+import Link from 'next/link'
 import { motion, AnimatePresence } from 'framer-motion'
 import { AlertTriangle, CheckCircle2, FileText, ShieldCheck, Clock, Users, AlertCircle, BarChart3, TrendingDown, TrendingUp, ChevronLeft, Siren, Download, Check, Upload, CalendarDays, ChevronRight } from 'lucide-react'
 import { fadeRise } from '@/lib/motion'
@@ -16,14 +17,10 @@ import { screeningRowLook } from '@/lib/screening-row'
 import { clearanceCard, pendingRequirements, somethingToSend, type ClearanceCard, type ClearanceStatus, type Tone } from '@/lib/clearance-card'
 import { shouldReloadDashboard, upcomingDates, uploadPath, type Upcoming, type UpcomingLine } from '@/lib/dashboard-extras'
 import { ringProgress } from '@/lib/progress-ring'
-
-interface Escalation {
-  id: string
-  status: 'OPEN' | 'ACKNOWLEDGED' | 'RESOLVED'
-  createdAt: string
-  event: { type: string; subtype: string; severity: number; message: string }
-  employee: { id: string; employeeId: string; fullName: string }
-}
+import ToneTag from '@/components/ToneTag'
+import { clearedLine, EMPTY_NEEDS_ACTION, listNote, personDue, personTag, sectionTiles, seeAllLink, type SectionOverview } from '@/lib/section-panel'
+import { escalationsBody, ESCALATIONS_FAILED, openEscalations } from '@/lib/escalations'
+import { useEscalations } from '@/lib/useEscalations'
 
 interface MonthlyPoint { label: string; value: number }
 
@@ -51,8 +48,9 @@ interface StaffOverview {
   role: 'staff'
   employeeId: string
   nextDue: { date: string; progressPercent: number; triggerLabel: string } | null
-  /** The two figures are sent to a unit head only. */
-  department: { name: string; code: string; complianceRate?: number; pendingStaffCount?: number }
+  department: { name: string; code: string }
+  /** A unit head's own section. Not sent to plain staff or by an older backend (then nothing is shown); `null` when it could not be read. */
+  section?: SectionOverview | null
   pendingActions: string
   screeningProgress: ScreeningProgress
   /** Optional: an older backend does not send it. */
@@ -63,47 +61,151 @@ interface StaffOverview {
 
 type Overview = StaffOverview | AdminOverview
 
-function EscalationsCard({ escalations, onAcknowledge, acknowledging }: { escalations: Escalation[]; onAcknowledge: (id: string) => void; acknowledging: string | null }) {
-  const open = escalations.filter(e => e.status !== 'RESOLVED')
-  if (open.length === 0) return null
+/** A unit head's own section, at the top of their dashboard: the three counts (each one opens the registry on that word) and the
+ * overdue people, which is the paper's own test for this screen ("the unit head finds all Overdue employees on the dashboard"). */
+const TILE_COLOR = { green: '#047857', amber: '#92400e', red: '#c53030' } as const
+
+function SectionPanel({ section, departmentName, onRetry }: { section: SectionOverview | null | undefined; departmentName: string; onRetry: () => void }) {
+  const headingId = useId()
+  // An older backend does not send it: show nothing rather than zeros.
+  if (section === undefined) return null
+  const link = section ? seeAllLink(section) : null
+  const note = section ? listNote(section) : null
 
   return (
-    <motion.div custom={2.5} variants={fadeRise} initial="hidden" animate="visible"
-      style={{ background: '#fff', borderRadius: 20, border: '1px solid #e2e8f0', padding: 24, boxShadow: '0 2px 4px rgba(0,0,0,0.02)', marginBottom: 24 }}
+    <motion.section custom={2} variants={fadeRise} initial="hidden" animate="visible" aria-labelledby={headingId}
+      style={{ background: '#fff', borderRadius: 20, border: '1px solid #e2e8f0', padding: 20, boxShadow: '0 2px 4px rgba(0,0,0,0.02)', marginBottom: 16 }}
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
-        <div style={{ width: 36, height: 36, borderRadius: 10, background: '#fff5f5', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+        <div aria-hidden="true" style={{ width: 36, height: 36, borderRadius: 10, background: '#ebf8ff', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+          <Users size={18} color="#2b6cb0" />
+        </div>
+        <div style={{ minWidth: 0 }}>
+          <h2 id={headingId} style={{ margin: 0, fontFamily: 'Poppins,sans-serif', fontSize: 15, fontWeight: 800, color: '#1f3151' }}>My Section</h2>
+          {departmentName && <div style={{ fontSize: 12, color: '#5f6b7d', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', marginTop: 2 }}>{departmentName}</div>}
+        </div>
+      </div>
+
+      {section === null ? (
+        <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', padding: '12px 14px', borderRadius: 12, background: '#fffbea', border: '1px solid #f6e05e' }}>
+          <span style={{ fontSize: 13, color: '#92400e', fontWeight: 600, lineHeight: 1.45 }}>The figures for your section could not be read just now.</span>
+          <button type="button" onClick={onRetry} style={{ minHeight: 44, padding: '0 18px', borderRadius: 999, border: '1px solid #cbd5e0', background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>Try again</button>
+        </div>
+      ) : (
+        // Stacked on a phone and a tablet; the counts beside the overdue list from lg up.
+        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-5 lg:gap-8">
+          <div>
+            <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+              {sectionTiles(section).map(t => (
+                <Link key={t.filter} href={t.href} aria-label={`${t.label} ${t.count}, show them in the registry`}
+                  style={{ display: 'flex', flexDirection: 'column', justifyContent: 'center', gap: 2, minHeight: 72, padding: '10px 12px', borderRadius: 14, background: '#f8fafc', border: '1px solid #e2e8f0', textDecoration: 'none' }}
+                >
+                  <span style={{ fontSize: 12, fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', color: '#5f6b7d' }}>{t.label}</span>
+                  <span style={{ fontFamily: 'Poppins,sans-serif', fontSize: 24, fontWeight: 800, lineHeight: 1.1, color: TILE_COLOR[t.tone] }}>{t.count}</span>
+                </Link>
+              ))}
+            </div>
+            <p style={{ margin: '12px 2px 0', fontSize: 12, color: '#5f6b7d' }}>{clearedLine(section)}</p>
+          </div>
+
+          <div>
+          <h3 style={{ margin: '0 0 10px', fontSize: 12, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', color: '#1f3151' }}>Needs action</h3>
+          {section.needsAction.length === 0 ? (
+            <div style={{ display: 'flex', alignItems: 'center', gap: 8, fontSize: 13, color: '#047857', fontWeight: 600 }}>
+              <CheckCircle2 size={16} aria-hidden="true" /> {EMPTY_NEEDS_ACTION}
+            </div>
+          ) : (
+            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+              {section.needsAction.map(p => (
+                <li key={p.employeeId} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', background: '#f8fafc', borderRadius: 12, border: '1px solid #e2e8f0' }}>
+                  <div aria-hidden="true" style={{ width: 38, height: 38, borderRadius: 10, background: '#fff', border: '1px solid #feb2b2', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 800, color: '#c53030' }}>
+                    {p.fullName.split(' ').map(n => n[0]).join('').slice(0, 2)}
+                  </div>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <div style={{ fontSize: 13, fontWeight: 700, color: '#1f3151' }}>{p.fullName}</div>
+                    <div style={{ fontSize: 12, color: '#5f6b7d', marginTop: 2 }}>{p.employeeId}{p.jobTitle ? ` · ${p.jobTitle}` : ''}</div>
+                    <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginTop: 6 }}>
+                      <ToneTag {...personTag(p)} />
+                      <span style={{ fontSize: 12, fontWeight: 600, color: '#5f6b7d' }}>{personDue(p)}</span>
+                    </div>
+                  </div>
+                </li>
+              ))}
+            </ul>
+          )}
+          {note && <p style={{ margin: '10px 2px 0', fontSize: 12, color: '#5f6b7d' }}>{note}</p>}
+          {link && (
+            <Link href={link.href} style={{ marginTop: 14, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', minHeight: 44, padding: '10px 16px', borderRadius: 10, background: '#111827', color: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 700, textDecoration: 'none', textAlign: 'center' }}>
+              {link.label}
+            </Link>
+          )}
+          </div>
+        </div>
+      )}
+    </motion.section>
+  )
+}
+
+/** The escalations that need the unit head's acknowledgment: the paper measures how long that takes (p.12), so this card sits at
+ * the top of the page whenever something is open. Nothing is drawn when nothing is open; a failed read is said out loud, with
+ * another try, instead of looking like "none", and a failed Acknowledge says so under its own row. */
+function EscalationsCard({ state }: { state: ReturnType<typeof useEscalations> }) {
+  const headingId = useId()
+  const body = escalationsBody(state.escalations, state.failed)
+  if (body === 'none') return null
+  const open = openEscalations(state.escalations ?? [])
+
+  return (
+    <motion.section custom={1.5} variants={fadeRise} initial="hidden" animate="visible" aria-labelledby={headingId}
+      style={{ background: '#fff', borderRadius: 20, border: '1px solid #e2e8f0', padding: 24, boxShadow: '0 2px 4px rgba(0,0,0,0.02)', marginBottom: 16 }}
+    >
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
+        <div aria-hidden="true" style={{ width: 36, height: 36, borderRadius: 10, background: '#fff5f5', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
           <Siren size={18} color="#c53030" />
         </div>
-        <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 15, fontWeight: 800, color: '#1f3151' }}>Escalations Requiring Attention</div>
+        <h2 id={headingId} style={{ margin: 0, fontFamily: 'Poppins,sans-serif', fontSize: 15, fontWeight: 800, color: '#1f3151' }}>Escalations Requiring Attention</h2>
       </div>
-      <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
-        {open.map(esc => (
-          <div key={esc.id} style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px', background: '#f8fafc', borderRadius: 12, border: '1px solid #e2e8f0' }}>
-            <div style={{ width: 38, height: 38, borderRadius: 10, background: '#fff', border: '1px solid #feb2b2', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 800, color: '#c53030' }}>
-              {esc.employee.fullName.split(' ').map(n => n[0]).join('').slice(0, 2)}
+      {body === 'failed' ? (
+        <div role="alert" style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, flexWrap: 'wrap', padding: '12px 14px', borderRadius: 12, background: '#fffbea', border: '1px solid #f6e05e' }}>
+          <span style={{ fontSize: 13, color: '#92400e', fontWeight: 600, lineHeight: 1.45 }}>{ESCALATIONS_FAILED}</span>
+          <button type="button" onClick={state.retry} disabled={state.retrying} style={{ minHeight: 44, padding: '0 18px', borderRadius: 999, border: '1px solid #cbd5e0', background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 700, cursor: state.retrying ? 'default' : 'pointer', opacity: state.retrying ? 0.6 : 1 }}>{state.retrying ? 'Trying…' : 'Try again'}</button>
+        </div>
+      ) : (
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
+          {open.map(esc => (
+            <div key={esc.id}>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '14px 16px', background: '#f8fafc', borderRadius: 12, border: '1px solid #e2e8f0' }}>
+                <div aria-hidden="true" style={{ width: 38, height: 38, borderRadius: 10, background: '#fff', border: '1px solid #feb2b2', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 800, color: '#c53030' }}>
+                  {esc.employee.fullName.split(' ').map(n => n[0]).join('').slice(0, 2)}
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontSize: 13, fontWeight: 700, color: '#1f3151' }}>{esc.employee.fullName}</div>
+                  <div style={{ fontSize: 12, color: '#5f6b7d', marginTop: 2, lineHeight: 1.4 }}>{esc.event.message}</div>
+                </div>
+                {esc.status === 'ACKNOWLEDGED' ? (
+                  <span style={{ background: '#fffbea', color: '#92400e', borderRadius: 999, padding: '6px 14px', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', flexShrink: 0, whiteSpace: 'nowrap' }}>Acknowledged</span>
+                ) : (
+                  <motion.button
+                    type="button"
+                    onClick={() => state.acknowledge(esc.id)}
+                    disabled={state.acknowledging === esc.id}
+                    aria-label={`Acknowledge escalation for ${esc.employee.fullName}`}
+                    whileHover={{ filter: 'brightness(1.1)' }}
+                    whileTap={{ scale: 0.97 }}
+                    style={{ background: '#111827', color: '#fff', border: 'none', borderRadius: 10, padding: '10px 16px', minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 700, cursor: state.acknowledging === esc.id ? 'default' : 'pointer', flexShrink: 0, whiteSpace: 'nowrap', opacity: state.acknowledging === esc.id ? 0.6 : 1 }}
+                  >
+                    {state.acknowledging === esc.id ? 'Acknowledging…' : 'Acknowledge'}
+                  </motion.button>
+                )}
+              </div>
+              {state.ackError?.id === esc.id && (
+                <p role="alert" style={{ margin: '8px 4px 0', fontSize: 12, fontWeight: 600, color: '#c53030', lineHeight: 1.45 }}>{state.ackError.message}</p>
+              )}
             </div>
-            <div style={{ flex: 1, minWidth: 0 }}>
-              <div style={{ fontSize: 13, fontWeight: 700, color: '#1f3151' }}>{esc.employee.fullName}</div>
-              <div style={{ fontSize: 12, color: '#5f6b7d', marginTop: 2, lineHeight: 1.4 }}>{esc.event.message}</div>
-            </div>
-            {esc.status === 'ACKNOWLEDGED' ? (
-              <span style={{ background: '#fffbea', color: '#b7791f', borderRadius: 999, padding: '6px 14px', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', flexShrink: 0, whiteSpace: 'nowrap' }}>Acknowledged</span>
-            ) : (
-              <motion.button
-                onClick={() => onAcknowledge(esc.id)}
-                disabled={acknowledging === esc.id}
-                whileHover={{ filter: 'brightness(1.1)' }}
-                whileTap={{ scale: 0.97 }}
-                style={{ background: '#111827', color: '#fff', border: 'none', borderRadius: 10, padding: '10px 16px', minHeight: 44, display: 'inline-flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 700, cursor: acknowledging === esc.id ? 'default' : 'pointer', flexShrink: 0, whiteSpace: 'nowrap', opacity: acknowledging === esc.id ? 0.6 : 1 }}
-              >
-                {acknowledging === esc.id ? 'Acknowledging…' : 'Acknowledge'}
-              </motion.button>
-            )}
-          </div>
-        ))}
-      </div>
-    </motion.div>
+          ))}
+        </div>
+      )}
+    </motion.section>
   )
 }
 
@@ -375,8 +477,8 @@ export default function Dashboard() {
   const [showAnalytics, setShowAnalytics] = useState(false)
   // Read with the role: a unit head's page has the department tiles, and the skeleton must have the same shape.
   const [isUnitHead] = useState(() => getPreciseRole() === 'UNIT_HEAD')
-  const [escalations, setEscalations] = useState<Escalation[]>([])
-  const [acknowledging, setAcknowledging] = useState<string | null>(null)
+  // A unit head's escalations: loaded with a visible failure and a way to try again (lib/useEscalations.ts).
+  const escalations = useEscalations(isUnitHead)
   const [overview, setOverview] = useState<Overview | null>(null)
   const [loadError, setLoadError] = useState('')
   const [loadAttempt, setLoadAttempt] = useState(0)
@@ -412,23 +514,6 @@ export default function Dashboard() {
     }
   }, [role])
 
-  useEffect(() => {
-    if (!isUnitHead) return
-    api.get<Escalation[]>('/escalations').then(setEscalations).catch(() => {})
-  }, [isUnitHead])
-
-  const handleAcknowledge = async (id: string) => {
-    setAcknowledging(id)
-    try {
-      await api.patch(`/escalations/${id}/acknowledge`)
-      setEscalations(prev => prev.map(e => (e.id === id ? { ...e, status: 'ACKNOWLEDGED' } : e)))
-    } catch {
-      // best-effort — leave the row as-is so the user can retry
-    } finally {
-      setAcknowledging(null)
-    }
-  }
-
   if (!overview && loadError) {
     return (
       <div role="alert" style={{ background: '#fff', border: '1px solid #feb2b2', borderRadius: 20, padding: '32px 24px', maxWidth: 560, margin: '32px auto', textAlign: 'center', boxShadow: '0 2px 4px rgba(0,0,0,0.02)' }}>
@@ -439,7 +524,9 @@ export default function Dashboard() {
       </div>
     )
   }
-  if (!overview) {
+  // A unit head's page also waits (for at most a few seconds) for the escalations: the card goes at the very top, and one that
+  // popped in later would push everything down under the reader's eyes.
+  if (!overview || !escalations.ready) {
     return <DashboardSkeleton role={role} unitHead={isUnitHead} />
   }
   const adminData = overview.role === 'admin' ? overview : null
@@ -630,6 +717,9 @@ export default function Dashboard() {
               </div>
             </motion.div>
 
+            {isUnitHead && <EscalationsCard state={escalations} />}
+            {isUnitHead && <SectionPanel section={staffData?.section} departmentName={staffData?.department.name ?? ''} onRetry={() => setLoadAttempt((n) => n + 1)} />}
+
             <motion.div custom={1} variants={fadeRise} initial="hidden" animate="visible" style={{ background: 'linear-gradient(135deg, #1f3151 0%, #1c4b6e 100%)', borderRadius: 20, padding: 20, color: '#fff', marginBottom: 16 }}>
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 14, gap: 8, flexWrap: 'wrap' }}>
                 <h2 style={{ margin: 0, fontFamily: 'Public Sans,sans-serif', background: '#111827', borderRadius: 999, padding: '5px 12px', fontSize: 11, fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase' }}>Surveillance Cycle: {card.cycleYear}</h2>
@@ -643,21 +733,6 @@ export default function Dashboard() {
                 <PendingList pending={pending} />
               </div>
             </motion.div>
-
-            {isUnitHead && (
-            <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
-              <motion.div custom={2} variants={fadeRise} initial="hidden" animate="visible" style={{ background: '#fff', borderRadius: 16, padding: 16, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
-                <ShieldCheck size={18} color="#4299e1" />
-                <h2 style={{ margin: '8px 0 0', fontFamily: 'Public Sans,sans-serif', fontSize: 12, color: '#5f6b7d', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase' }}>Unit Compliance</h2>
-                <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 22, fontWeight: 800, color: '#2b6cb0', marginTop: 4 }}>{staffData?.department.complianceRate ?? 0}%</div>
-              </motion.div>
-              <motion.div custom={3} variants={fadeRise} initial="hidden" animate="visible" style={{ background: '#fff', borderRadius: 16, padding: 16, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
-                <Clock size={18} color="#e53e3e" />
-                <h2 style={{ margin: '8px 0 0', fontFamily: 'Public Sans,sans-serif', fontSize: 12, color: '#5f6b7d', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase' }}>Pending X-Rays</h2>
-                <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 22, fontWeight: 800, color: '#e53e3e', marginTop: 4 }}>{String(staffData?.department.pendingStaffCount ?? 0).padStart(2, '0')}</div>
-              </motion.div>
-            </div>
-            )}
 
             <motion.div custom={4} variants={fadeRise} initial="hidden" animate="visible" style={{ background: '#fff', borderRadius: 20, border: '1px solid #e2e8f0', padding: 20, boxShadow: '0 2px 4px rgba(0,0,0,0.02)', marginBottom: 16 }}>
               <h2 style={{ margin: '0 0 12px', fontFamily: 'Poppins,sans-serif', fontSize: 15, fontWeight: 800, color: '#1f3151' }}>My Screening Progress</h2>
@@ -679,12 +754,6 @@ export default function Dashboard() {
                 </button>
               )}
             </motion.div>
-
-            {isUnitHead && (
-              <div style={{ marginTop: 16 }}>
-                <EscalationsCard escalations={escalations} onAcknowledge={handleAcknowledge} acknowledging={acknowledging} />
-              </div>
-            )}
           </>
         )}
       </div>
@@ -791,6 +860,8 @@ export default function Dashboard() {
           />
 
           <div className="px-6 lg:px-[2.7vw]" style={{ paddingTop: 'clamp(24px, 2.9vw, 60px)' }}>
+            {isUnitHead && <EscalationsCard state={escalations} />}
+            {isUnitHead && <SectionPanel section={staffData?.section} departmentName={staffData?.department.name ?? ''} onRetry={() => setLoadAttempt((n) => n + 1)} />}
             {/* 3:2 on small laptops so the progress card's checklist labels don't truncate; the mockup's 2:1 from xl up. */}
             <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-6 xl:gap-[2.7vw]">
               <motion.div custom={2} variants={fadeRise} initial="hidden" animate="visible"
@@ -843,12 +914,6 @@ export default function Dashboard() {
                 )}
               </motion.div>
             </div>
-
-            {isUnitHead && (
-              <div style={{ marginTop: 40 }}>
-                <EscalationsCard escalations={escalations} onAcknowledge={handleAcknowledge} acknowledging={acknowledging} />
-              </div>
-            )}
           </div>
         </div>
         )}

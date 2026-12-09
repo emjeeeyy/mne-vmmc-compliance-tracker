@@ -1,6 +1,6 @@
 'use client'
 
-import { useState, useEffect, type ReactNode } from 'react'
+import { useState, useEffect, useRef, type ReactNode } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Search, X, Download, HelpCircle, FileText, FileCheck, Folder, CalendarDays, UserCheck, ShieldCheck } from 'lucide-react'
@@ -8,18 +8,22 @@ import { fadeRise } from '@/lib/motion'
 import { getPreciseRole, getUser, type PreciseRole } from '@/lib/auth'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { registryTitle } from '@/lib/registry'
+import { cardTag, CLEARANCE_VIEWS, DEFAULT_CLEARANCE_VIEW, dueLine, filterSection, parseSectionFilter, sectionCounts, SECTION_FILTERS, SECTION_SEARCH_PLACEHOLDER, stripColor, viewButtonLabel, type ClearanceView, type SectionBucket, type SectionFilter } from '@/lib/section-registry'
 import { isOpenRejection, resendPathFor, reviewedByLabel, submittedOn } from '@/lib/document-history'
 import DocumentRowActions, { QUIET_REJECTED } from '@/components/DocumentRowActions'
 import { SkeletonBlock, SkeletonBorderedCard, SkeletonListRow, SkeletonMobileStaffCard, SkeletonRegion, SkeletonStaffCard, SkeletonTableRows, type SkeletonColumn } from '@/components/Skeleton'
 import ModulesRegistry from './ModulesRegistry'
 import { formInputClass } from '@/lib/form-classes'
+import ToneTag from '@/components/ToneTag'
+import ViewSwitch from '@/components/ViewSwitch'
+import { useDialogFocus } from '@/lib/useDialogFocus'
 import { StaffRecordPrintModal } from './RegistryModals'
 
 type Status = 'Cleared' | 'Infiltrate (L)' | 'Not Detected' | 'Detected' | '—'
 
 interface StaffMember {
   name: string; dept: string; id: string; role: string
-  xray: Status; genexpert: Status; exam: string; strip: 'red' | 'green'
+  xray: Status; genexpert: Status; exam: string; strip: string
   slaStatus: 'COMPLIANT' | 'PENDING' | 'NON_COMPLIANT' | 'OVERDUE'
   /** The tracker row this card was made from, kept whole for the printable record. */
   entry: TrackerEntry
@@ -34,6 +38,8 @@ interface TrackerEntry {
   status: 'COMPLIANT' | 'PENDING' | 'NON_COMPLIANT' | 'OVERDUE'
   clinicalStatus: 'COMPLIANT' | 'CRITICAL' | 'PENDING'
   dueDate: string
+  /** Where the exam stands in one word, worked out on the server. Optional: an older backend does not send it. */
+  bucket?: SectionBucket
   cxrResult: 'CLEARED' | 'INFILTRATE' | 'PENDING' | 'NOT_APPLICABLE'
   genexpertResult: 'NOT_DETECTED' | 'DETECTED' | 'PENDING' | 'NOT_APPLICABLE'
   examDate: string | null
@@ -66,23 +72,43 @@ function toStaffMember(entry: TrackerEntry): StaffMember {
     xray: toCxrStatus(entry.cxrResult),
     genexpert: toGenexpertStatus(entry.genexpertResult),
     exam: formatExamDate(entry.examDate),
-    strip: entry.clinicalStatus === 'CRITICAL' ? 'red' : 'green',
+    strip: stripColor(entry),
     slaStatus: entry.status,
     entry,
   }
 }
 
-/** SLA-timeline badge (OVERDUE/NON_COMPLIANT) — a separate dimension from the
- * clinical strip above, per the two-status design (someone can be on-time yet
- * CRITICAL, or CRITICAL-free yet OVERDUE). Omitted for PENDING/COMPLIANT since
- * those are the "nothing to flag" states. */
-function SlaStatusBadge({ status }: { status: StaffMember['slaStatus'] }) {
-  if (status !== 'OVERDUE' && status !== 'NON_COMPLIANT') return null
-  const label = status === 'OVERDUE' ? 'Overdue' : 'Non-Compliant'
+/** The tag every card in the section registry carries: Cleared, Due Soon, Overdue or Critical (the paper's unit head screen asks
+ * for a tag on every personnel card). The words say it; the colour only repeats them. */
+function StatusTag({ entry }: { entry: TrackerEntry }) {
+  return <ToneTag {...cardTag(entry)} />
+}
+
+/** The status filter chips, with how many people each holds, and a line saying how many are shown. */
+function SectionFilterChips({ value, counts, onChange, shown, loading }: { value: SectionFilter; counts: Record<SectionFilter, number>; onChange: (next: SectionFilter) => void; shown: number; loading: boolean }) {
   return (
-    <span style={{ background: '#f1f5f9', color: '#4a5568', border: '1px solid #cbd5e0', borderRadius: 999, padding: '3px 10px', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.04em' }}>
-      {label}
-    </span>
+    <div style={{ marginBottom: 20 }}>
+      <div role="group" aria-label="Show staff by status" style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
+        {SECTION_FILTERS.map(f => {
+          const active = value === f.value
+          return (
+            <button
+              key={f.value}
+              type="button"
+              aria-pressed={active}
+              onClick={() => onChange(f.value)}
+              style={{ minHeight: 44, padding: '10px 16px', border: 'none', borderRadius: 999, cursor: 'pointer', display: 'inline-flex', alignItems: 'center', gap: 8, fontSize: 12, fontWeight: 800, letterSpacing: '0.02em', textTransform: 'uppercase', whiteSpace: 'nowrap', background: active ? '#1d3d93' : '#fff', color: active ? '#fff' : '#5a6678', boxShadow: active ? 'none' : '0 2px 6px rgba(0,0,0,0.04)' }}
+            >
+              {f.label}
+              <span style={{ fontWeight: 700, opacity: 0.85 }}>{counts[f.value]}</span>
+            </button>
+          )
+        })}
+      </div>
+      <p role="status" style={{ margin: '10px 4px 0', fontSize: 12, color: '#5f6b7d', minHeight: 16 }}>
+        {loading ? '' : `Showing ${shown} of ${counts.ALL} staff`}
+      </p>
+    </div>
   )
 }
 
@@ -119,7 +145,8 @@ function StatusBadge({ status }: { status: Status }) {
 }
 
 function StaffCard({ staff, index, onView }: { staff: StaffMember; index: number; onView: () => void }) {
-  const stripColor = staff.strip === 'red' ? '#e53e3e' : '#38a169'
+  const edge = staff.strip
+  const due = dueLine(staff.entry)
   const parts = staff.exam !== '—' ? staff.exam.split(' ') : ['—']
   const examMonth = parts[0]
   const examRest = parts.slice(1).join(' ')
@@ -140,7 +167,7 @@ function StaffCard({ staff, index, onView }: { staff: StaffMember; index: number
         transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1], delay: index * 0.07 + 0.1 }}
         style={{
           position: 'absolute', top: -1, left: -1, right: -1, bottom: -1,
-          borderTop: `10px solid ${stripColor}`,
+          borderTop: `10px solid ${edge}`,
           borderRadius: '24px',
           pointerEvents: 'none',
           zIndex: 0
@@ -152,12 +179,13 @@ function StaffCard({ staff, index, onView }: { staff: StaffMember; index: number
           <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 20, fontWeight: 800, color: '#1f3151', lineHeight: 1.1, textTransform: 'uppercase' }}>{staff.name}</div>
           <span style={{ background: '#f1f5f9', color: '#4a5568', borderRadius: 999, padding: '4px 10px', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', flexShrink: 0 }}>{staff.dept}</span>
         </div>
-        <div style={{ fontSize: 13, color: '#5f6b7d', marginBottom: (staff.slaStatus === 'OVERDUE' || staff.slaStatus === 'NON_COMPLIANT') ? 10 : 20, lineHeight: 1.5 }}>
+        <div style={{ fontSize: 13, color: '#5f6b7d', marginBottom: 10, lineHeight: 1.5 }}>
           {staff.id}<br/>{staff.role}
         </div>
-        {(staff.slaStatus === 'OVERDUE' || staff.slaStatus === 'NON_COMPLIANT') && (
-          <div style={{ marginBottom: 12 }}><SlaStatusBadge status={staff.slaStatus} /></div>
-        )}
+        <div style={{ display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8, marginBottom: 16 }}>
+          <StatusTag entry={staff.entry} />
+          {due && <span style={{ fontSize: 12, fontWeight: 600, color: '#5f6b7d' }}>{due}</span>}
+        </div>
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', borderRadius: 12, padding: '10px 14px', marginBottom: 12 }}>
           <span style={{ fontSize: 12, fontWeight: 800, color: '#5f6b7d', letterSpacing: '0.05em', textTransform: 'uppercase' }}>CHEST X-RAY:</span>
@@ -170,22 +198,21 @@ function StaffCard({ staff, index, onView }: { staff: StaffMember; index: number
 
         <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', minHeight: 40 }}>
           {staff.exam !== '—' ? (
-            <>
-              <div style={{ fontSize: 12, color: '#5f6b7d', lineHeight: 1.4 }}>
-                Exam: <span style={{ color: '#1f3151', fontWeight: 800 }}>{examMonth}</span><br/><span style={{ color: '#1f3151', fontWeight: 800 }}>{examRest}</span>
-              </div>
-              <motion.button
-                onClick={onView}
-                whileHover={{ filter: 'brightness(1.1)', scale: 1.02 }}
-                whileTap={{ scale: 0.97 }}
-                style={{ background: '#111827', color: '#fff', border: 'none', borderRadius: 10, padding: '10px 16px', minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 600, cursor: 'pointer', textAlign: 'center', lineHeight: 1.3 }}
-              >
-                View Official<br/>X-Ray PDF
-              </motion.button>
-            </>
+            <div style={{ fontSize: 12, color: '#5f6b7d', lineHeight: 1.4 }}>
+              Exam: <span style={{ color: '#1f3151', fontWeight: 800 }}>{examMonth}</span><br/><span style={{ color: '#1f3151', fontWeight: 800 }}>{examRest}</span>
+            </div>
           ) : (
-            <div style={{ fontSize: 12, color: '#5f6b7d' }}>—</div>
+            <div style={{ fontSize: 12, color: '#5f6b7d' }}>No exam on file</div>
           )}
+          {/* Everyone has a button: the paper's own label where there is an exam to look at, a plain one where there is not. */}
+          <motion.button
+            onClick={onView}
+            whileHover={{ filter: 'brightness(1.1)', scale: 1.02 }}
+            whileTap={{ scale: 0.97 }}
+            style={{ background: '#111827', color: '#fff', border: 'none', borderRadius: 10, padding: '10px 16px', minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 600, cursor: 'pointer', textAlign: 'center', lineHeight: 1.3 }}
+          >
+            {staff.exam !== '—' ? <>View Official<br/>X-Ray PDF</> : viewButtonLabel(staff.entry)}
+          </motion.button>
         </div>
       </div>
     </motion.div>
@@ -193,7 +220,8 @@ function StaffCard({ staff, index, onView }: { staff: StaffMember; index: number
 }
 
 function MobileStaffCard({ staff, index, onView }: { staff: StaffMember; index: number; onView: () => void }) {
-  const stripColor = staff.strip === 'red' ? '#e53e3e' : '#38a169'
+  const edge = staff.strip
+  const due = dueLine(staff.entry)
   const initials = staff.name.split(' ').map(n => n[0]).join('').slice(0, 2)
 
   return (
@@ -202,9 +230,9 @@ function MobileStaffCard({ staff, index, onView }: { staff: StaffMember; index: 
       variants={fadeRise}
       initial="hidden"
       animate="visible"
-      style={{ background: '#fff', borderRadius: 20, borderLeft: `5px solid ${stripColor}`, boxShadow: '0 4px 12px rgba(0,0,0,0.05)', padding: 16, position: 'relative', marginBottom: 14 }}
+      style={{ background: '#fff', borderRadius: 20, borderLeft: `5px solid ${edge}`, boxShadow: '0 4px 12px rgba(0,0,0,0.05)', padding: 16, position: 'relative', marginBottom: 14 }}
     >
-      <span style={{ position: 'absolute', top: 16, right: 16, width: 8, height: 8, borderRadius: '50%', background: stripColor }} />
+      <span style={{ position: 'absolute', top: 16, right: 16, width: 8, height: 8, borderRadius: '50%', background: edge }} />
 
       <div style={{ display: 'flex', alignItems: 'center', gap: 12, marginBottom: 14 }}>
         <div style={{ width: 40, height: 40, borderRadius: 12, background: '#f1f5f9', display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 800, color: '#1f3151', flexShrink: 0 }}>
@@ -213,9 +241,10 @@ function MobileStaffCard({ staff, index, onView }: { staff: StaffMember; index: 
         <div style={{ minWidth: 0 }}>
           <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 15, fontWeight: 800, color: '#1f3151', textTransform: 'uppercase', lineHeight: 1.2 }}>{staff.name}</div>
           <div style={{ fontSize: 12, color: '#5f6b7d', marginTop: 2 }}>{staff.id} • {staff.role}</div>
-          {(staff.slaStatus === 'OVERDUE' || staff.slaStatus === 'NON_COMPLIANT') && (
-            <div style={{ marginTop: 6 }}><SlaStatusBadge status={staff.slaStatus} /></div>
-          )}
+          <div style={{ marginTop: 6, display: 'flex', alignItems: 'center', flexWrap: 'wrap', gap: 8 }}>
+            <StatusTag entry={staff.entry} />
+            {due && <span style={{ fontSize: 12, fontWeight: 600, color: '#5f6b7d' }}>{due}</span>}
+          </div>
         </div>
       </div>
 
@@ -237,7 +266,7 @@ function MobileStaffCard({ staff, index, onView }: { staff: StaffMember; index: 
         onClick={onView}
         style={{ width: '100%', background: '#111827', color: '#fff', border: 'none', borderRadius: 12, padding: '12px', minHeight: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 700, letterSpacing: '0.03em', textTransform: 'uppercase', cursor: 'pointer' }}
       >
-        View Official X-Ray PDF
+        {viewButtonLabel(staff.entry)}
       </button>
     </motion.div>
   )
@@ -323,11 +352,13 @@ const HISTORY_SKELETON_COLUMNS: SkeletonColumn[] = [
 ]
 
 /** Staff's "My Clearance & Logs": every document they've submitted and where its verification stands.
- * Layout measured from the mockup at 1440 (4vw side margins, 54px header row, 75px rows). */
-function MySubmissionHistory({ documents, loading, onUpload, onSendAgain }: { documents: MyDocument[]; loading: boolean; onUpload: () => void; onSendAgain: (docType: string) => void }) {
-  const empty = !loading && documents.length === 0
+ * Layout measured from the mockup at 1440 (4vw side margins, 54px header row, 75px rows).
+ * `flush` is for a page that has something above it (a unit head's view switch): it then sits inside the page's own padding instead
+ * of pulling itself up to the top edge. `failed` is a history that could not be read: it must not say "No submissions yet". */
+function MySubmissionHistory({ documents, loading, failed = false, flush = false, onUpload, onSendAgain }: { documents: MyDocument[]; loading: boolean; failed?: boolean; flush?: boolean; onUpload: () => void; onSendAgain: (docType: string) => void }) {
+  const empty = !loading && !failed && documents.length === 0
   return (
-    <div className="sm:-mx-6 sm:-mt-6 lg:-mx-12 lg:-mt-12 sm:px-6 lg:px-[4vw]" style={{ paddingTop: 'clamp(0px, 2.3vw, 44px)', fontFamily: 'Poppins,sans-serif' }}>
+    <div className={flush ? undefined : 'sm:-mx-6 sm:-mt-6 lg:-mx-12 lg:-mt-12 sm:px-6 lg:px-[4vw]'} style={{ paddingTop: flush ? 0 : 'clamp(0px, 2.3vw, 44px)', fontFamily: 'Poppins,sans-serif' }}>
       <motion.div custom={0} variants={fadeRise} initial="hidden" animate="visible"
         style={{ background: '#fff', borderRadius: 18, padding: '26px 30px', boxShadow: '0 4px 8px rgba(15,23,42,0.2)' }}
       >
@@ -491,10 +522,74 @@ function apiErrorMessage(err: unknown, fallback: string) {
   return fallback
 }
 
+/** The signed-in person's own submission history (GET /me/documents): fetched the first time `wanted` is true, and fetched again on
+ * a later visit only if that try failed. Staff always want it; a unit head wants it while "My Clearance" is open. Until the first
+ * answer `loading` is true, so the page shows loading rows and never "No submissions yet". */
+function useMySubmissions(wanted: boolean) {
+  const [documents, setDocuments] = useState<MyDocument[]>([])
+  const [state, setState] = useState<'idle' | 'loading' | 'ready' | 'error'>('idle')
+  const [error, setError] = useState('')
+  const loaded = useRef(false)
+
+  useEffect(() => {
+    if (!wanted || loaded.current) return
+    let cancelled = false
+    setState('loading')
+    setError('')
+    api
+      .get<MyDocument[]>('/me/documents')
+      .then((data) => { if (!cancelled) { setDocuments(data); loaded.current = true; setState('ready') } })
+      .catch((err) => { if (!cancelled) { setError(apiErrorMessage(err, 'Could not load your submissions.')); setState('error') } })
+    return () => { cancelled = true }
+  }, [wanted])
+
+  return { documents, error, loading: state === 'idle' || state === 'loading' }
+}
+
+function ErrorBanner({ message }: { message: string }) {
+  if (!message) return null
+  return (
+    <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} style={{ background: '#fff5f5', border: '1px solid #feb2b2', color: '#c53030', borderRadius: 14, padding: '12px 16px', fontSize: 12, fontWeight: 700, marginBottom: 16 }}>
+      {message}
+    </motion.div>
+  )
+}
+
+/** The overlay of a unit head's Staff Record window, and the dialog itself: it is named after the person, moves focus in, keeps
+ * Tab inside, closes on Escape and gives focus back to the card that opened it (lib/useDialogFocus.ts). `suspended` is for while
+ * the printable record is open on top of it: that window then owns Escape and Tab. The phone and desktop cards are its children
+ * (only one of them is shown), so the one dialog serves both. */
+function StaffRecordBackdrop({ label, onClose, suspended, children }: { label: string; onClose: () => void; suspended: boolean; children: ReactNode }) {
+  const dialogRef = useDialogFocus<HTMLDivElement>({ onClose, suspended })
+  return (
+    <motion.div
+      ref={dialogRef}
+      role="dialog"
+      aria-modal="true"
+      aria-label={label}
+      tabIndex={-1}
+      initial={{ opacity: 0 }}
+      animate={{ opacity: 1 }}
+      exit={{ opacity: 0 }}
+      transition={{ duration: 0.2 }}
+      style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, backdropFilter: 'blur(4px)', outline: 'none' }}
+      onClick={onClose}
+    >
+      {children}
+    </motion.div>
+  )
+}
+
+const ADMIN_PHONE_VIEWS: { value: 'directory' | 'modules'; label: string }[] = [
+  { value: 'directory', label: 'Staff Directory' },
+  { value: 'modules', label: 'Health Modules' },
+]
+
 export default function Compliance() {
   const router = useRouter()
   const [search, setSearch] = useState('')
   const [dept, setDept] = useState(ALL_DEPARTMENTS)
+  const [statusFilter, setStatusFilter] = useState<SectionFilter>('ALL')
   const [selectedStaff, setSelectedStaff] = useState<StaffMember | null>(null)
   // The printable record opens on top of the staff record window, which stays open underneath until it is closed.
   const [printStaff, setPrintStaff] = useState<StaffMember | null>(null)
@@ -516,37 +611,37 @@ export default function Compliance() {
   ]
 
   const [tracker, setTracker] = useState<TrackerEntry[]>([])
-  const [myDocuments, setMyDocuments] = useState<MyDocument[]>([])
   const [loading, setLoading] = useState(true)
+  // A unit head has two views here: their section's registry (the one the page opens on) and their own submission history, the page staff have.
+  const [clearanceView, setClearanceView] = useState<ClearanceView>(DEFAULT_CLEARANCE_VIEW)
+  const showingMine = preciseRole === 'STAFF' || (preciseRole === 'UNIT_HEAD' && clearanceView === 'mine')
+  const mine = useMySubmissions(showingMine)
   const [errorMessage, setErrorMessage] = useState('')
 
   useEffect(() => {
     setPreciseRole(getPreciseRole())
+    // The dashboard's tiles and its "see all" link open the registry on one word already (?status=OVERDUE).
+    setStatusFilter(parseSectionFilter(new URLSearchParams(window.location.search).get('status')))
   }, [])
+
+  // The administrator's phone directory searches on the server; a unit head's whole section is small enough to fetch once and
+  // search and filter on the screen, which also keeps the counts on the filter chips steady while someone types.
+  const serverSearch = preciseRole === 'ADMIN' ? search.trim() : ''
 
   // Punch-list B: STAFF only ever sees their own dossier — the Tracker/Directory
   // (and department filtering) is gated to UNIT_HEAD/ADMIN at the API layer too.
   useEffect(() => {
     if (!preciseRole) return
 
-    if (preciseRole === 'STAFF') {
-      let cancelled = false
-      setLoading(true)
-      setErrorMessage('')
-      api
-        .get<MyDocument[]>('/me/documents')
-        .then((data) => { if (!cancelled) setMyDocuments(data) })
-        .catch((err) => { if (!cancelled) setErrorMessage(apiErrorMessage(err, 'Could not load your submissions.')) })
-        .finally(() => { if (!cancelled) setLoading(false) })
-      return () => { cancelled = true }
-    }
+    // Staff have no registry to load: their own history comes from useMySubmissions.
+    if (preciseRole === 'STAFF') return
 
     let cancelled = false
     const timeout = setTimeout(() => {
       setLoading(true)
       setErrorMessage('')
       const params = new URLSearchParams()
-      if (search.trim()) params.set('search', search.trim())
+      if (serverSearch) params.set('search', serverSearch)
       if (dept !== ALL_DEPARTMENTS) {
         const code = departments.find(d => d.name === dept)?.code
         if (code) params.set('department', code)
@@ -560,9 +655,10 @@ export default function Compliance() {
     }, 300)
 
     return () => { cancelled = true; clearTimeout(timeout) }
-  }, [preciseRole, search, dept])
+  }, [preciseRole, serverSearch, dept])
 
-  const filtered = tracker.map(toStaffMember)
+  const counts = sectionCounts(tracker)
+  const filtered = (preciseRole === 'UNIT_HEAD' ? filterSection(tracker, search, statusFilter) : tracker).map(toStaffMember)
   const adminFiltered = tracker.map(toAdminStaffEntry)
 
   if (!preciseRole) return null
@@ -570,38 +666,34 @@ export default function Compliance() {
   // The unit head's own section, from the department list the page already loads (the session carries their department id).
   const myDepartmentName = departments.find(d => d.id === getUser()?.departmentId)?.name
 
+  const unitHeadSwitch = <ViewSwitch label="Clearance view" options={CLEARANCE_VIEWS} value={clearanceView} onChange={setClearanceView} maxWidth={420} />
+  const historyProps = { documents: mine.documents, loading: mine.loading, failed: Boolean(mine.error), onUpload: () => router.push('/upload'), onSendAgain: (docType: string) => router.push(resendPathFor(docType)) }
+
+  // A unit head's own clearance: the page staff have, under the same switch as the registry.
+  if (preciseRole === 'UNIT_HEAD' && clearanceView === 'mine') {
+    return (
+      <div>
+        <ErrorBanner message={mine.error} />
+        {unitHeadSwitch}
+        <MySubmissionHistory {...historyProps} flush />
+      </div>
+    )
+  }
+
   return (
     <div>
-      {errorMessage && (
-        <motion.div initial={{ opacity: 0, y: -8 }} animate={{ opacity: 1, y: 0 }} style={{ background: '#fff5f5', border: '1px solid #feb2b2', color: '#c53030', borderRadius: 14, padding: '12px 16px', fontSize: 12, fontWeight: 700, marginBottom: 16 }}>
-          {errorMessage}
-        </motion.div>
-      )}
+      <ErrorBanner message={preciseRole === 'STAFF' ? mine.error : errorMessage} />
 
       {preciseRole === 'STAFF' ? (
-        <MySubmissionHistory documents={myDocuments} loading={loading} onUpload={() => router.push('/upload')} onSendAgain={(docType) => router.push(resendPathFor(docType))} />
+        <MySubmissionHistory {...historyProps} />
       ) : (
         <>
+          {preciseRole === 'UNIT_HEAD' && unitHeadSwitch}
           {/* Mobile-native tracker (phones, < sm) */}
           <div className="sm:hidden">
             {preciseRole === 'ADMIN' ? (
               <>
-                <div role="group" aria-label="Clearance view" style={{ display: 'flex', gap: 8, marginBottom: 16 }}>
-                  {([['directory', 'Staff Directory'], ['modules', 'Health Modules']] as const).map(([value, label]) => {
-                    const active = adminPhoneView === value
-                    return (
-                      <button
-                        key={value}
-                        type="button"
-                        aria-pressed={active}
-                        onClick={() => setAdminPhoneView(value)}
-                        style={{ flex: 1, background: active ? '#1d3d93' : '#fff', color: active ? '#fff' : '#5a6678', border: 'none', borderRadius: 999, padding: '10px 12px', minHeight: 44, fontSize: 12, fontWeight: 800, letterSpacing: '0.02em', textTransform: 'uppercase', cursor: 'pointer', whiteSpace: 'nowrap', boxShadow: active ? 'none' : '0 2px 6px rgba(0,0,0,0.04)' }}
-                      >
-                        {label}
-                      </button>
-                    )
-                  })}
-                </div>
+                <ViewSwitch label="Clearance view" options={ADMIN_PHONE_VIEWS} value={adminPhoneView} onChange={setAdminPhoneView} />
 
                 {adminPhoneView === 'directory' && (
                 <>
@@ -680,12 +772,14 @@ export default function Compliance() {
                     enterKeyHint="search"
                     value={search}
                     onChange={e => setSearch(e.target.value)}
-                    aria-label="Search employees by name or Employee ID"
-                    placeholder="Search by name or Employee ID..."
+                    aria-label={SECTION_SEARCH_PLACEHOLDER}
+                    placeholder={SECTION_SEARCH_PLACEHOLDER}
                     className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#006042] placeholder:text-[#767676]"
                     style={{ width: '100%', padding: '13px 16px 13px 42px', minHeight: 44, border: 'none', borderRadius: 999, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', background: '#fff', boxSizing: 'border-box', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}
                   />
                 </motion.div>
+
+                <SectionFilterChips value={statusFilter} counts={counts} onChange={setStatusFilter} shown={filtered.length} loading={loading} />
 
                 {loading && <SkeletonRegion label="Loading your department">{[0, 1, 2, 3].map(i => <SkeletonMobileStaffCard key={i} />)}</SkeletonRegion>}
                 {!loading && filtered.map((staff, i) => (
@@ -715,11 +809,14 @@ export default function Compliance() {
                     <input
                       value={search}
                       onChange={e => setSearch(e.target.value)}
-                      placeholder="Search employee or peer compliance state.."
+                      placeholder={SECTION_SEARCH_PLACEHOLDER}
+                      aria-label={SECTION_SEARCH_PLACEHOLDER}
                       className={formInputClass} style={{ width: '100%', padding: '14px 20px 14px 48px', border: 'none', borderRadius: 999, fontSize: 14, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', background: '#f8fafc' }}
                     />
                   </div>
                 </motion.div>
+
+                <SectionFilterChips value={statusFilter} counts={counts} onChange={setStatusFilter} shown={filtered.length} loading={loading} />
 
                 {loading && (
                   <SkeletonRegion label="Loading your department" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
@@ -742,14 +839,7 @@ export default function Compliance() {
 
       <AnimatePresence>
         {selectedStaff && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24, backdropFilter: 'blur(4px)' }}
-            onClick={() => setSelectedStaff(null)}
-          >
+          <StaffRecordBackdrop label={`Staff record for ${selectedStaff.name}`} onClose={() => setSelectedStaff(null)} suspended={printStaff !== null}>
             {/* Mobile-native staff record card (phones, < sm) */}
             <motion.div
               className="sm:hidden"
@@ -762,7 +852,7 @@ export default function Compliance() {
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
                 <span style={{ fontFamily: 'Poppins,sans-serif', fontSize: 15, fontWeight: 800, color: '#1f3151', letterSpacing: '0.02em', textTransform: 'uppercase' }}>Staff Record</span>
-                <button onClick={() => setSelectedStaff(null)} style={{ width: 44, height: 44, borderRadius: '50%', background: '#f1f5f9', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#5f6b7d', flexShrink: 0 }}>
+                <button type="button" onClick={() => setSelectedStaff(null)} aria-label="Close staff record" style={{ width: 44, height: 44, borderRadius: '50%', background: '#f1f5f9', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#5f6b7d', flexShrink: 0 }}>
                   <X size={14} />
                 </button>
               </div>
@@ -791,6 +881,13 @@ export default function Compliance() {
                     </div>
                   )
                 })}
+                <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 8, background: '#f8fafc', borderRadius: 12, padding: '12px 14px' }}>
+                  <span style={{ fontSize: 12, fontWeight: 700, color: '#5f6b7d', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Status</span>
+                  <span style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+                    {dueLine(selectedStaff.entry) && <span style={{ fontSize: 12, fontWeight: 600, color: '#5f6b7d' }}>{dueLine(selectedStaff.entry)}</span>}
+                    <StatusTag entry={selectedStaff.entry} />
+                  </span>
+                </div>
                 <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', background: '#f8fafc', borderRadius: 12, padding: '12px 14px' }}>
                   <span style={{ fontSize: 12, fontWeight: 700, color: '#5f6b7d', textTransform: 'uppercase', letterSpacing: '0.03em' }}>Department</span>
                   <span style={{ fontSize: 12, fontWeight: 800, color: '#1f3151', textTransform: 'uppercase' }}>{selectedStaff.dept}</span>
@@ -803,7 +900,7 @@ export default function Compliance() {
 
               <button
                 onClick={() => setPrintStaff(selectedStaff)}
-                style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 14, minHeight: 44, background: '#008d46', color: '#fff', border: 'none', borderRadius: 14, fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
+                style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 14, minHeight: 44, background: '#008541', color: '#fff', border: 'none', borderRadius: 14, fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
               >
                 Download Full PDF Report
               </button>
@@ -820,7 +917,7 @@ export default function Compliance() {
               onClick={e => e.stopPropagation()}
             >
               <div style={{ background: '#1c2538', padding: '28px 32px' }}>
-                <button onClick={() => setSelectedStaff(null)} style={{ position: 'absolute', top: 16, right: 16, width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', cursor: 'pointer', color: '#5f6b7d' }}>
+                <button type="button" onClick={() => setSelectedStaff(null)} aria-label="Close staff record" style={{ position: 'absolute', top: 16, right: 16, width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', cursor: 'pointer', color: '#5f6b7d' }}>
                   <X size={20} />
                 </button>
                 <div style={{ fontSize: 12, fontWeight: 800, color: '#4ade80', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 6 }}>
@@ -853,6 +950,13 @@ export default function Compliance() {
                     <span style={{ fontSize: 12, fontWeight: 700, color: '#5f6b7d', letterSpacing: '0.05em', textTransform: 'uppercase' }}>GENEXPERT:</span>
                     <StatusBadge status={selectedStaff.genexpert} />
                   </div>
+                  <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', gap: 12 }}>
+                    <span style={{ fontSize: 12, fontWeight: 700, color: '#5f6b7d', letterSpacing: '0.05em', textTransform: 'uppercase' }}>STATUS:</span>
+                    <span style={{ display: 'inline-flex', alignItems: 'center', flexWrap: 'wrap', justifyContent: 'flex-end', gap: 8 }}>
+                      {dueLine(selectedStaff.entry) && <span style={{ fontSize: 12, fontWeight: 600, color: '#5f6b7d' }}>{dueLine(selectedStaff.entry)}</span>}
+                      <StatusTag entry={selectedStaff.entry} />
+                    </span>
+                  </div>
                   <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center' }}>
                     <span style={{ fontSize: 12, fontWeight: 700, color: '#5f6b7d', letterSpacing: '0.05em', textTransform: 'uppercase' }}>DEPARTMENT:</span>
                     <span style={{ background: '#e2e8f0', color: '#1f3151', borderRadius: 999, padding: '4px 12px', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.02em' }}>{selectedStaff.dept}</span>
@@ -868,7 +972,7 @@ export default function Compliance() {
                     onClick={() => setPrintStaff(selectedStaff)}
                     whileHover={{ filter: 'brightness(1.1)', scale: 1.01 }}
                     whileTap={{ scale: 0.98 }}
-                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, width: '100%', padding: '14px', background: '#008d46', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', cursor: 'pointer' }}
+                    style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, width: '100%', padding: '14px', background: '#008541', color: '#fff', border: 'none', borderRadius: 12, fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', cursor: 'pointer' }}
                   >
                     <Download size={16} strokeWidth={2.5} /> DOWNLOAD FULL PDF REPORT
                   </motion.button>
@@ -876,14 +980,14 @@ export default function Compliance() {
                     onClick={() => setSelectedStaff(null)}
                     whileHover={{ background: '#e2e8f0' }}
                     whileTap={{ scale: 0.98 }}
-                    style={{ width: '100%', padding: '14px', background: '#f8fafc', color: '#5f6b7d', border: 'none', borderRadius: 12, fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', cursor: 'pointer', transition: 'background 0.2s' }}
+                    style={{ width: '100%', padding: '14px', background: '#f8fafc', color: '#4a5568', border: 'none', borderRadius: 12, fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase', cursor: 'pointer', transition: 'background 0.2s' }}
                   >
                     CANCEL
                   </motion.button>
                 </div>
               </div>
             </motion.div>
-          </motion.div>
+          </StaffRecordBackdrop>
         )}
       </AnimatePresence>
 

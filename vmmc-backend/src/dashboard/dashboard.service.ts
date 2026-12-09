@@ -6,13 +6,15 @@ import { ComplianceRecordService } from '../compliance/compliance-record.service
 import { SlaSettingsService } from '../compliance/sla-settings.service';
 import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { SupabaseService } from '../supabase/supabase.service';
-import { AcknowledgmentStats, AdminOverview, ClearanceBucket, ClearanceStatus, DepartmentClearance, FollowUpEntry, MonthlyPoint, ScreeningChecklistItem, ScreeningProgress, StaffOverview } from './types';
+import { AcknowledgmentStats, AdminOverview, ClearanceBucket, ClearanceStatus, DepartmentClearance, FollowUpEntry, MonthlyPoint, ScreeningChecklistItem, ScreeningProgress, SectionOverview, StaffOverview } from './types';
+import { buildSectionOverview } from './section-overview';
 import { ApeUploadRow, buildClearanceStatus } from './clearance-status';
 import { exposureFollowUp, FollowUpRow, latestPerVaccine, nextDose } from './upcoming';
 import { ACTIVE_STATUS } from '../common/employment-status';
-import { manilaDayStart, manilaYear, todayInManila } from '../common/manila-date';
+import { manilaYear, todayInManila } from '../common/manila-date';
 import { openCases } from '../common/open-cases';
 import { readPages } from '../common/read-pages';
+import { clearanceBucket, DUE_SOON_DAYS } from '../common/clearance-bucket';
 import { currentExam, currentExams, examForUpload, examYears } from '../compliance/current-exam';
 
 const MONTH_LABELS = ['JAN', 'FEB', 'MAR', 'APR', 'MAY', 'JUN', 'JUL', 'AUG', 'SEP', 'OCT', 'NOV', 'DEC'];
@@ -36,15 +38,9 @@ function lastDayOfMonth(year: number, monthIndex: number): string {
   return new Date(Date.UTC(year, monthIndex + 1, 0)).toISOString().slice(0, 10);
 }
 
-export const DUE_SOON_DAYS = 15;
+// The rule moved to common/clearance-bucket.ts so the tracker can use it too; these two stay importable from here.
+export { clearanceBucket, DUE_SOON_DAYS };
 export const FOLLOW_UP_LIMIT = 10;
-
-export function clearanceBucket(record: { status: string; due_date: string }, today: string): ClearanceBucket {
-  if (record.status === 'COMPLIANT') return 'UP_TO_DATE';
-  if (record.status === 'OVERDUE' || record.due_date < today) return 'OVERDUE';
-  const daysLeft = (Date.parse(record.due_date) - Date.parse(today)) / 86_400_000;
-  return daysLeft <= DUE_SOON_DAYS ? 'DUE_SOON' : 'UP_TO_DATE';
-}
 
 export interface AdminEmployeeRow {
   id: string;
@@ -345,11 +341,8 @@ export class DashboardService {
       deptRecords = await this.fetchRecords(examYears(today), currentUser.departmentId ?? NO_DEPARTMENT);
     }
 
-    // The department figures are the unit head's view; plain staff see only their own record (paper p.15).
-    const figures =
-      currentUser.role === 'UNIT_HEAD'
-        ? await this.departmentFigures(cycleYear, deptRecords.filter((r) => r.cycle_year === cycleYear), currentExams(deptRecords, today))
-        : null;
+    // The section's summary is the unit head's view; plain staff see only their own record (paper p.15).
+    const section = currentUser.role === 'UNIT_HEAD' ? await this.sectionOverview(currentUser) : undefined;
 
     const mine = deptRecords.filter((r) => r.employee_id === currentUser.id);
     // A file sent early for the next exam shows at once ("waiting for review"), not hidden behind last year's clearance.
@@ -385,9 +378,9 @@ export class DashboardService {
       department: {
         name: department?.name ?? 'Unassigned',
         code: department?.code ?? '',
-        ...figures?.department,
       },
-      ...figures?.totals,
+      // Left out entirely for plain staff (the key is not there), `null` when a unit head's could not be read.
+      ...(section === undefined ? {} : { section }),
       pendingActions: pendingSummary(screeningProgress.items),
       screeningProgress,
       clearance,
@@ -398,36 +391,17 @@ export class DashboardService {
     };
   }
 
-  /** What a unit head sees about their own section, from records already read: the rate and trend are this calendar year's
-   * (`yearRecords`), what needs doing is where each person stands today (`standing`). */
-  private async departmentFigures(cycleYear: number, yearRecords: RecordRow[], standing: RecordRow[]) {
-    const registryCompliance = yearRecords.filter((r) => r.status === 'COMPLIANT').length;
-
-    // Filtering embedded-relation columns directly is fragile (see ComplianceRecordService) —
-    // resolve the department's employee ids first, then filter documents on the plain column.
-    const deptEmployeeIds = standing.map((r) => r.employee_id);
-    const { count: reportsVerifiedToday } = deptEmployeeIds.length
-      ? await this.supabaseService
-          .getClient()
-          .from('documents')
-          .select('id', { count: 'exact', head: true })
-          .in('employee_id', deptEmployeeIds)
-          .in('review_status', ['APPROVED', 'REJECTED'])
-          .gte('reviewed_at', manilaDayStart(todayInManila()))
-      : { count: 0 };
-
-    return {
-      department: {
-        complianceRate: yearRecords.length > 0 ? Math.round((registryCompliance / yearRecords.length) * 100) : 0,
-        pendingStaffCount: standing.filter((r) => r.status === 'PENDING' || r.status === 'NON_COMPLIANT').length,
-      },
-      totals: {
-        urgentActiveActions: standing.filter((r) => r.status === 'OVERDUE' || r.clinical_status === 'CRITICAL').length,
-        registryCompliance,
-        reportsVerifiedToday: reportsVerifiedToday ?? 0,
-        monthlyTrend: this.buildMonthlyTrend(cycleYear, yearRecords),
-      },
-    };
+  /** What a unit head sees about their own section. It is taken from the rows the registry is built from, so the counts here are
+   * the registry's filter-chip counts and the overdue list is the registry's Overdue filter. This is a secondary part of the page:
+   * if it cannot be read the rest of the dashboard still loads, and the screen is told (`null`) instead of being shown zeros. */
+  private async sectionOverview(currentUser: EmployeeContext): Promise<SectionOverview | null> {
+    if (!this.complianceRecordService) return null;
+    try {
+      return buildSectionOverview(await this.complianceRecordService.getTracker(currentUser));
+    } catch (err) {
+      this.logger.warn(`Could not read the unit head's section: ${err instanceof Error ? err.message : JSON.stringify(err)}`);
+      return null;
+    }
   }
 
   private async getAdminOverview(): Promise<AdminOverview> {

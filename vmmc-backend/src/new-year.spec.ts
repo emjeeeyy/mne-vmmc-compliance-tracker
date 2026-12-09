@@ -67,6 +67,8 @@ function build() {
   );
   const registry = new RegistryService(supabase, records);
   const dashboard = new DashboardService(supabase, sla);
+  // A unit head's page also reads their section from the registry's own service.
+  const headDashboard = new DashboardService(supabase, sla, undefined, records);
   const reports = new ReportsService(supabase);
 
   db.seed('departments', { id: 'dept-pul', name: 'Pulmonary Medicine', code: 'PUL', unit_head_id: head.id });
@@ -134,6 +136,7 @@ function build() {
       .map((e) => `${String(e.compliance_record_id)}:${String(e.event_subtype)}`);
   const scan = () => monitoring.runScan('manual');
   const mine = async (who: EmployeeContext) => (await dashboard.getOverview(who)) as StaffOverview;
+  const headPage = async () => (await headDashboard.getOverview(head)) as StaffOverview;
   const adminPage = async () => (await dashboard.getOverview(admin)) as AdminOverview;
   const trackerRow = async (who: EmployeeContext) => (await records.getTracker(admin)).find((r) => r.employeeId === who.employeeId);
   const registryRow = async (who: EmployeeContext) => (await registry.getApe()).find((r) => r.id === who.id);
@@ -142,7 +145,7 @@ function build() {
     return db.all('compliance_records').find((r) => r.id === id)?.cycle_year;
   };
 
-  return { db, records, registry, reports, record, file, yearOf, recordsOf, noticesOf, scan, mine, adminPage, trackerRow, registryRow, uploadGoesTo };
+  return { db, records, registry, reports, record, file, yearOf, recordsOf, noticesOf, scan, mine, headPage, adminPage, trackerRow, registryRow, uploadGoesTo };
 }
 
 beforeEach(() => {
@@ -201,15 +204,17 @@ describe('an exam left unfinished on 31 December is still the person\'s exam in 
     expect(page.clearanceCounts.overdue).toBe(1);
   });
 
-  it('shows the unit head the overdue person among the actions, while the yearly rate stays on 2027', async () => {
+  it('shows the unit head the overdue person in their section, on the exam that person is still on', async () => {
     const world = build();
     world.record('head-2026', head, 2026, ['2026-03-20', '2026-03-06', '2026-03-31'], { status: 'COMPLIANT' });
     await world.scan();
 
-    const overview = await world.mine(head);
+    const { section } = await world.headPage();
 
-    expect(overview.urgentActiveActions).toBe(1);
-    expect(overview.department.complianceRate).toBe(0); // 2027's own exams: none done yet
+    // Dina is on her unfinished 2026 exam (overdue); Jan is on 2027's, due on the 31st (due soon); Nora and the head are cleared.
+    expect(section).toMatchObject({ total: 4, counts: { upToDate: 2, dueSoon: 1, overdue: 1 } });
+    expect(section!.needsAction).toHaveLength(1);
+    expect(section!.needsAction[0]).toMatchObject({ employeeId: dina.employeeId, status: 'OVERDUE', dueDate: '2026-12-31' });
   });
 
   it('takes a late file for 2026, so 2027 cannot be skipped', async () => {

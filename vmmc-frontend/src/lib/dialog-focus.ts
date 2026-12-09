@@ -3,6 +3,18 @@ export const FOCUSABLE =
   'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
 
 /**
+ * What a key press does to the window it is pressed in: close it (Escape, unless a save is in flight), keep Tab inside it, or
+ * nothing. A window with another window open on top of it (`suspended`) does nothing at all: the top window owns Escape and Tab,
+ * and two windows both reacting to one key would close both, or fight over where focus goes.
+ */
+export function dialogKey(o: { key: string; busy: boolean; suspended: boolean }): 'close' | 'trap' | null {
+  if (o.suspended) return null
+  if (o.key === 'Escape') return o.busy ? null : 'close'
+  if (o.key === 'Tab') return 'trap'
+  return null
+}
+
+/**
  * Where Tab should land to keep the keyboard inside a window, or `null` to let the browser move on as usual.
  *
  * - Tab on the last control wraps to the first; Shift+Tab on the first (or on the window itself, where focus lands when it

@@ -44,6 +44,38 @@ function RingSkeleton({ size, fluid }: { size?: number; fluid?: boolean }) {
 // Staff
 // ---------------------------------------------------------------------------------------------------------------
 
+/** A unit head's section panel (Dashboard.tsx `SectionPanel`), at the sizes measured on the real one with two overdue people: a 42px header,
+ * three 72px tiles and a sentence, then the list (a row is 124px on a phone, where its tag and date wrap, and 98px from 640 up) and the link. */
+function SectionPanelSkeleton() {
+  return (
+    <div style={{ background: '#fff', borderRadius: 20, border: '1px solid #e2e8f0', padding: 20, boxShadow: '0 2px 4px rgba(0,0,0,0.02)', marginBottom: 16 }}>
+      <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 16 }}>
+        <SkeletonBlock width={36} height={36} radius={10} />
+        <div>
+          <Line width={96} line={22.5} bar={15} />
+          <Line width={128} line={18} bar={12} style={{ marginTop: 2 }} />
+        </div>
+      </div>
+      <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-5 lg:gap-8">
+        <div>
+          <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
+            <SkeletonBlock height={72} radius={14} />
+            <SkeletonBlock height={72} radius={14} />
+            <SkeletonBlock height={72} radius={14} />
+          </div>
+          <Line width="56%" line={18} bar={12} style={{ marginTop: 12 }} />
+        </div>
+        <div>
+          <Line width={92} line={18} bar={12} style={{ marginBottom: 10 }} />
+          <div className="h-[123.5px] sm:h-[97.5px]" style={{ marginBottom: 8 }}><SkeletonBlock height="100%" radius={12} /></div>
+          <div className="h-[123.5px] sm:h-[97.5px]"><SkeletonBlock height="100%" radius={12} /></div>
+          <SkeletonBlock height={44} radius={10} style={{ marginTop: 14 }} />
+        </div>
+      </div>
+    </div>
+  )
+}
+
 function StaffPhone({ unitHead }: { unitHead: boolean }) {
   return (
     <div className="sm:hidden">
@@ -56,6 +88,9 @@ function StaffPhone({ unitHead }: { unitHead: boolean }) {
         </div>
         <SkeletonBlock width={156} height={28} radius={999} style={dark} />
       </div>
+
+      {/* The unit head's section panel */}
+      {unitHead && <SectionPanelSkeleton />}
 
       {/* Deadline */}
       <div style={{ background: 'linear-gradient(135deg, #1f3151 0%, #1c4b6e 100%)', borderRadius: 20, padding: 20, marginBottom: 16 }}>
@@ -78,14 +113,6 @@ function StaffPhone({ unitHead }: { unitHead: boolean }) {
         </div>
       </div>
 
-      {/* The unit head's two department numbers */}
-      {unitHead && (
-        <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 12, marginBottom: 16 }}>
-          <SkeletonStatTile />
-          <SkeletonStatTile />
-        </div>
-      )}
-
       {/* Screening progress */}
       <div style={{ background: '#fff', borderRadius: 20, border: '1px solid #e2e8f0', padding: 20, boxShadow: '0 2px 4px rgba(0,0,0,0.02)', marginBottom: 16 }}>
         <SkeletonBlock width={150} height={17} style={{ marginBottom: 12 }} />
@@ -99,12 +126,13 @@ function StaffPhone({ unitHead }: { unitHead: boolean }) {
   )
 }
 
-function StaffDesktop() {
+function StaffDesktop({ unitHead }: { unitHead: boolean }) {
   return (
     <div className="hidden sm:block">
       <div className="sm:-mx-6 sm:-mt-6 lg:-mx-12 lg:-mt-12" style={{ fontFamily: 'Poppins,sans-serif' }}>
         <HeroBandSkeleton chipWidths={[170]} />
         <div className="px-6 lg:px-[2.7vw]" style={{ paddingTop: 'clamp(24px, 2.9vw, 60px)' }}>
+          {unitHead && <SectionPanelSkeleton />}
           <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,3fr)_minmax(0,2fr)] xl:grid-cols-[minmax(0,2fr)_minmax(0,1fr)] gap-6 xl:gap-[2.7vw]">
             {/* Deadline card */}
             <div style={{ borderRadius: 18, padding: 'clamp(22px, 2vw, 32px) clamp(20px, 2.8vw, 40px)', display: 'flex', flexDirection: 'column', background: 'radial-gradient(farthest-side at 100% 0%, #0c6246 0%, #134747 50%, #1b2a47 92%) #1b2a47' }}>
@@ -358,7 +386,7 @@ function AdminDesktop() {
 export function DashboardSkeleton({ role, unitHead = false }: { role: 'staff' | 'admin'; unitHead?: boolean }) {
   return (
     <SkeletonRegion label="Loading your dashboard">
-      {role === 'admin' ? <><AdminPhone /><AdminDesktop /></> : <><StaffPhone unitHead={unitHead} /><StaffDesktop /></>}
+      {role === 'admin' ? <><AdminPhone /><AdminDesktop /></> : <><StaffPhone unitHead={unitHead} /><StaffDesktop unitHead={unitHead} /></>}
     </SkeletonRegion>
   )
 }

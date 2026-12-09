@@ -1,13 +1,33 @@
 import { describe, expect, it } from 'vitest'
 import { NOTIFICATION_MIN_GAP_MS, NOTIFICATION_REFRESH_MS, bellBody, deliverySummary, eventTitle, formatStamp, notificationAction, shouldRefreshNotifications, timeAgo, unreadCount, type NotificationItem, type NotificationLogEntry } from './notifications'
 
-describe('notificationAction — only a sent-back document has somewhere to go', () => {
-  it('a rejected document leads to the Submit page', () => {
+describe('notificationAction — only a sent-back document and an escalation have somewhere to go', () => {
+  it('a rejected document leads to the Submit page, whoever reads it', () => {
     expect(notificationAction('DOCUMENT_REJECTED')).toEqual({ label: 'Send it again', href: '/upload' })
+    for (const role of ['STAFF', 'UNIT_HEAD', 'ADMIN', null] as const) {
+      expect(notificationAction('DOCUMENT_REJECTED', role)).toEqual({ label: 'Send it again', href: '/upload' })
+    }
   })
 
-  it.each(['SLA_BREACH', 'FIRST_REMINDER', 'CLEARANCE_RECORDED', 'ESCALATION_NOTICE', 'HEPB_TITER_APPROVED', ''])('%s has no action', (subtype) => {
+  it.each(['SLA_BREACH', 'FIRST_REMINDER', 'CLEARANCE_RECORDED', 'ESCALATION_NOTICE', 'HEPB_TITER_APPROVED', ''])('%s has no action when nobody says who is reading', (subtype) => {
     expect(notificationAction(subtype)).toBeNull()
+  })
+
+  it.each(['SLA_BREACH', 'FIRST_REMINDER', 'CLEARANCE_RECORDED', 'HEPB_TITER_APPROVED', ''])('%s has no action for any role either', (subtype) => {
+    for (const role of ['STAFF', 'UNIT_HEAD', 'ADMIN'] as const) expect(notificationAction(subtype, role)).toBeNull()
+  })
+
+  it("an Escalation Alert leads a unit head to the dashboard, where it is acknowledged", () => {
+    expect(notificationAction('ESCALATION_NOTICE', 'UNIT_HEAD')).toEqual({ label: 'Review on your dashboard', href: '/dashboard' })
+  })
+
+  it("an Escalation Alert leads an administrator to Notifications, where the escalations are listed", () => {
+    expect(notificationAction('ESCALATION_NOTICE', 'ADMIN')).toEqual({ label: 'Open escalations', href: '/notifications' })
+  })
+
+  it('an Escalation Alert leads plain staff nowhere: they cannot act on one', () => {
+    expect(notificationAction('ESCALATION_NOTICE', 'STAFF')).toBeNull()
+    expect(notificationAction('ESCALATION_NOTICE', null)).toBeNull()
   })
 })
 

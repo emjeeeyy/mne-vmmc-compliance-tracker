@@ -1,6 +1,9 @@
 import type { ClinicalStatus, ComplianceState, CxrResult, GeneXpertResult } from '../compliance/types';
 import { isPositiveResult } from '../monitoring/clinical-alerts';
-import { clearanceBucket, DUE_SOON_DAYS } from '../dashboard/dashboard.service';
+import { apeBucket, DUE_SOON_DAYS } from '../common/clearance-bucket';
+
+// The rule moved to common/clearance-bucket.ts so the tracker can use it too; it stays importable from here.
+export { apeBucket };
 import type {
   ApeRegistryRow,
   ImmunizationDoseEntry,
@@ -92,18 +95,6 @@ function groupBy<T extends { employee_id: string }>(rows: T[]): Map<string, T[]>
     else grouped.set(row.employee_id, [row]);
   }
   return grouped;
-}
-
-/** The compliance-timeline bucket, tightened for a pill that reads "Up to Date / Cleared":
- *  - a CRITICAL clinical status always needs action — a positive result is not "up to date" just because
- *    the paperwork arrived on time;
- *  - only someone actually cleared this cycle is up to date. `clearanceBucket` (used by the Health Overview
- *    charts) files an uncleared person with a distant deadline under UP_TO_DATE; here that person is
- *    "upcoming" instead, so a row never says "cleared" beside a "Not cleared" action. */
-export function apeBucket(record: Pick<CycleRecordRow, 'status' | 'clinical_status' | 'due_date'>, todayIso: string): RegistryBucket {
-  if (record.clinical_status === 'CRITICAL') return 'OVERDUE';
-  const bucket = clearanceBucket(record, todayIso);
-  return bucket === 'UP_TO_DATE' && record.status !== 'COMPLIANT' ? 'DUE_SOON' : bucket;
 }
 
 /** The deadline after `dueDate`: due dates are always the last day of a month, so this is the last day of the

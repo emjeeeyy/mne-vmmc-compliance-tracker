@@ -6,15 +6,19 @@ import { Bell } from 'lucide-react'
 import { bellBody, notificationAction, notificationStyle, timeAgo } from '@/lib/notifications'
 import type { NotificationsState } from '@/lib/useNotifications'
 import { useDismiss } from '@/lib/useDismiss'
+import type { PreciseRole } from '@/lib/auth'
 
 function NotificationPanel({
   id,
   state,
+  role,
   onViewAll,
   onNavigate,
 }: {
   id: string
   state: NotificationsState
+  /** Who is reading: an Escalation Alert leads a unit head and an administrator to different pages. */
+  role: PreciseRole | null
   onViewAll: () => void
   onNavigate: (href: string) => void
 }) {
@@ -60,7 +64,7 @@ function NotificationPanel({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           {(notifications ?? []).map((n) => {
             const style = notificationStyle(n.eventType)
-            const action = notificationAction(n.eventSubtype)
+            const action = notificationAction(n.eventSubtype, role)
             return (
               <div key={n.id} style={{ display: 'flex', gap: 10, padding: '10px 12px', borderRadius: 10 }}>
                 <div style={{ width: 8, height: 8, borderRadius: '50%', background: style.color, marginTop: 5, flexShrink: 0 }} />
@@ -98,6 +102,7 @@ function NotificationPanel({
 export default function NotificationBell({
   variant,
   state,
+  role,
   open,
   onToggle,
   onClose,
@@ -106,6 +111,7 @@ export default function NotificationBell({
 }: {
   variant: 'phone' | 'desktop'
   state: NotificationsState
+  role: PreciseRole | null
   open: boolean
   onToggle: () => void
   onClose: () => void
@@ -166,7 +172,7 @@ export default function NotificationBell({
           {badge}
         </button>
       )}
-      <AnimatePresence>{open && <NotificationPanel id={panelId} state={state} onViewAll={onViewAll} onNavigate={onNavigate} />}</AnimatePresence>
+      <AnimatePresence>{open && <NotificationPanel id={panelId} state={state} role={role} onViewAll={onViewAll} onNavigate={onNavigate} />}</AnimatePresence>
     </div>
   )
 }

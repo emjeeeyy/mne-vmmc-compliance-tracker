@@ -8,7 +8,7 @@ import VmmcSeal from './VmmcSeal'
 import NotificationBell from './NotificationBell'
 import ProfileMenu from './ProfileMenu'
 import { Home, ClipboardList, UserCircle, Menu, X, Folder, Bell, Users, FileText, TrendingUp, CheckSquare, Briefcase, CircleUserRound } from 'lucide-react'
-import { getRole, getUser, getInitials, logout, USER_UPDATED_EVENT } from '@/lib/auth'
+import { getRole, getPreciseRole, getUser, getInitials, logout, USER_UPDATED_EVENT, type PreciseRole } from '@/lib/auth'
 import { useNotifications } from '@/lib/useNotifications'
 import { useDismiss } from '@/lib/useDismiss'
 import { isActivePath } from '@/lib/navigation'
@@ -68,6 +68,8 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   // One menu open at a time: the bell, the account menu and the tablet nav replace each other.
   const [openMenu, setOpenMenu] = useState<OpenMenu>(null)
   const [role, setRole] = useState<'staff' | 'admin'>('staff')
+  // The exact role (staff, unit head, administrator): the bell's Escalation Alert leads each of them to a different page.
+  const [preciseRole, setPreciseRole] = useState<PreciseRole | null>(null)
   const [fullName, setFullName] = useState('')
   const [jobTitle, setJobTitle] = useState('')
   const [employeeId, setEmployeeId] = useState('')
@@ -78,6 +80,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   useEffect(() => {
     const readUser = () => {
       setRole(getRole())
+      setPreciseRole(getPreciseRole())
       const user = getUser()
       setFullName(user?.fullName ?? '')
       setJobTitle(user?.jobTitle ?? '')
@@ -154,6 +157,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         <NotificationBell
           variant="phone"
           state={notifications}
+          role={preciseRole}
           open={openMenu === 'bell-phone'}
           onToggle={() => toggleMenu('bell-phone')}
           onClose={closePhoneBell}
@@ -222,6 +226,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
             <NotificationBell
               variant="desktop"
               state={notifications}
+              role={preciseRole}
               open={openMenu === 'bell-desktop'}
               onToggle={() => toggleMenu('bell-desktop')}
               onClose={closeDesktopBell}

@@ -1,5 +1,7 @@
+import { Logger } from '@nestjs/common';
 import { ROLES_KEY } from '../auth/decorators/roles.decorator';
 import type { EmployeeContext } from '../auth/types/role';
+import { ComplianceRecordService } from '../compliance/compliance-record.service';
 import { SlaSettingsService } from '../compliance/sla-settings.service';
 import type { SupabaseService } from '../supabase/supabase.service';
 import { InMemoryDatabase } from '../test-utils/in-memory-supabase';
@@ -14,12 +16,14 @@ describe('GET /dashboard/overview: who is sent the department figures', () => {
   });
   afterEach(() => {
     jest.useRealTimers();
+    jest.restoreAllMocks();
   });
 
   const user = (id: string, role: 'STAFF' | 'UNIT_HEAD') =>
     ({ id, employeeId: `VMMC-${id}`, departmentId: 'dept-1', role }) as EmployeeContext;
 
-  async function overview(as: EmployeeContext) {
+  /** The section as the database holds it. `records` is the registry's own service, so a unit head's summary is built from the registry's rows. */
+  function world() {
     const db = new InMemoryDatabase();
     db.seed('departments', { id: 'dept-1', name: 'Nursing', code: 'NUR' });
     // Ana (not cleared), Ben (cleared), Cara the unit head (pending).
@@ -40,8 +44,27 @@ describe('GET /dashboard/overview: who is sent the department figures', () => {
         due_date: '2027-01-31',
       });
     }
+    // Someone in another section who is overdue: a unit head's summary must not count them.
+    db.seed('departments', { id: 'dept-2', name: 'Radiology', code: 'RAD' });
+    db.seed('employees', { id: 'emp-9', employee_id: 'VMMC-emp-9', full_name: 'emp-9', department_id: 'dept-2', employment_status: 'ACTIVE', role: 'STAFF' });
+    db.seed('compliance_records', {
+      id: 'rec-emp-9',
+      employee_id: 'emp-9',
+      cycle_year: 2026,
+      status: 'OVERDUE',
+      clinical_status: 'COMPLIANT',
+      birthday_date: '2026-12-20',
+      window_open_date: '2026-12-06',
+      due_date: '2026-12-31',
+    });
     const supabase = { getClient: () => db.client } as unknown as SupabaseService;
-    return (await new DashboardService(supabase, new SlaSettingsService(supabase)).getOverview(as)) as StaffOverview;
+    const records = new ComplianceRecordService(supabase);
+    const dashboard = new DashboardService(supabase, new SlaSettingsService(supabase), undefined, records);
+    return { db, records, dashboard };
+  }
+
+  async function overview(as: EmployeeContext) {
+    return (await world().dashboard.getOverview(as)) as StaffOverview;
   }
 
   it('plain staff are sent their own record and the name of their section, nothing about colleagues', async () => {
@@ -52,14 +75,40 @@ describe('GET /dashboard/overview: who is sent the department figures', () => {
     expect(o.clearance.state).toBe('DUE_SOON');
   });
 
-  it('a unit head keeps the department figures', async () => {
+  it('plain staff never cause their section to be read', async () => {
+    const { records, dashboard } = world();
+    const read = jest.spyOn(records, 'getTracker');
+    await dashboard.getOverview(user('emp-1', 'STAFF'));
+    expect(read).not.toHaveBeenCalled();
+  });
+
+  it('a unit head is sent a summary of their own section, in the registry\'s three words, and none of the old department figures', async () => {
     const o = await overview(user('emp-3', 'UNIT_HEAD'));
-    expect(o.department).toEqual({ name: 'Nursing', code: 'NUR', complianceRate: 33, pendingStaffCount: 2 });
-    expect(o.registryCompliance).toBe(1);
-    expect(o.urgentActiveActions).toBe(0);
-    // The in-memory database does not count rows, so only the figure's presence is checked.
-    expect(o.reportsVerifiedToday).toEqual(expect.any(Number));
-    expect(o.monthlyTrend!.length).toBeGreaterThan(0);
+    expect(o.department).toEqual({ name: 'Nursing', code: 'NUR' });
+    // Ana (not cleared, a month away) and Cara (pending) are due soon; Ben is cleared; nobody in this section is overdue
+    // (the overdue person in Radiology is not theirs to see).
+    expect(o.section).toEqual({ total: 3, counts: { upToDate: 1, dueSoon: 2, overdue: 0 }, needsAction: [] });
+    for (const gone of ['registryCompliance', 'urgentActiveActions', 'reportsVerifiedToday', 'monthlyTrend']) expect(o).not.toHaveProperty(gone);
+  });
+
+  it('the counts are the registry\'s own: the tracker\'s rows, counted by the word each carries', async () => {
+    const { records, dashboard } = world();
+    const head = user('emp-3', 'UNIT_HEAD');
+    const rows = await records.getTracker(head);
+    const o = (await dashboard.getOverview(head)) as StaffOverview;
+    const byWord = (word: string) => rows.filter((r) => r.bucket === word).length;
+    expect(o.section!.counts).toEqual({ upToDate: byWord('UP_TO_DATE'), dueSoon: byWord('DUE_SOON'), overdue: byWord('OVERDUE') });
+    expect(o.section!.total).toBe(rows.length);
+  });
+
+  it('a section that cannot be read comes back as null, and the rest of the dashboard still loads', async () => {
+    jest.spyOn(Logger.prototype, 'warn').mockImplementation(() => undefined);
+    const { records, dashboard } = world();
+    jest.spyOn(records, 'getTracker').mockRejectedValue(new Error('the database stopped answering'));
+    const o = (await dashboard.getOverview(user('emp-3', 'UNIT_HEAD'))) as StaffOverview;
+    expect(o.section).toBeNull();
+    expect(o.clearance.state).toBe('DUE_SOON');
+    expect(o.screeningProgress.total).toBeGreaterThan(0);
   });
 
   it('the department trend is not readable by plain staff either', () => {

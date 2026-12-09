@@ -7,7 +7,7 @@ import { fadeRise } from '@/lib/motion'
 import { SkeletonBlock, SkeletonRegion } from '@/components/Skeleton'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { readScanPaused, SCAN_PAUSED_TEXT } from '@/lib/scan-status'
-import { getPreciseRole } from '@/lib/auth'
+import { getPreciseRole, type PreciseRole } from '@/lib/auth'
 import Link from 'next/link'
 import { deliverySummary, eventTitle, formatStamp, NOTIFICATION_KIND, NOTIFICATIONS_READ_EVENT, notificationAction, timeAgo, type DeliveryTone, type NotificationItem, type NotificationLogEntry } from '@/lib/notifications'
 
@@ -247,7 +247,8 @@ function DispatchLog() {
 /** Notification center. Everyone sees the notifications sent to them; the TB DOTS admin sees the reminder engine
  * (what it sends and a log of what it sent) and the escalations raised across the hospital. */
 export default function Notifications() {
-  const [isAdmin, setIsAdmin] = useState(false)
+  const [role, setRole] = useState<PreciseRole | null>(null)
+  const isAdmin = role === 'ADMIN'
   const [items, setItems] = useState<NotificationItem[] | null>(null)
   const [itemsError, setItemsError] = useState('')
   const [escalations, setEscalations] = useState<Escalation[] | null>(null)
@@ -256,7 +257,7 @@ export default function Notifications() {
   const [busyId, setBusyId] = useState<string | null>(null)
   const [kind, setKind] = useState<KindFilter>('ALL')
 
-  useEffect(() => { setIsAdmin(getPreciseRole() === 'ADMIN') }, [])
+  useEffect(() => { setRole(getPreciseRole()) }, [])
 
   // This page describes the automatic reminders, so it has to say when they are switched off.
   const [scanPaused, setScanPaused] = useState(false)
@@ -389,7 +390,8 @@ export default function Notifications() {
         {shownItems.length > 0 && (
           <ul style={{ listStyle: 'none', margin: '14px 0 0', padding: 0 }}>
             {shownItems.map((n) => {
-              const action = notificationAction(n.eventSubtype)
+              // An administrator is already on the page that lists the escalations, so their own list offers no link to it.
+              const action = notificationAction(n.eventSubtype, isAdmin ? null : role)
               return (
                 <li key={n.id} style={{ display: 'flex', gap: 14, alignItems: 'flex-start', padding: '16px 0', borderTop: '1px solid #eef1f5' }}>
                   <div style={{ flex: 1, minWidth: 0 }}>

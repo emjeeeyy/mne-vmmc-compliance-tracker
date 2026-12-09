@@ -51,17 +51,35 @@ export interface Upcoming {
   exposureFollowUp: { date: string; overdue: boolean } | null;
 }
 
+/** One overdue person in the unit head's section: just what the dashboard list shows. */
+export interface SectionPerson {
+  employeeId: string;
+  fullName: string;
+  jobTitle: string | null;
+  /** CRITICAL when a positive result or an open case needs clinical action, even if the paperwork came in on time. */
+  status: 'CRITICAL' | 'OVERDUE';
+  dueDate: string;
+}
+
+/** A unit head's own section, in the registry's three words (`common/clearance-bucket.ts`), built from the registry's own rows
+ * (`section-overview.ts`) so the dashboard and the registry's filter chips cannot disagree. */
+export interface SectionOverview {
+  total: number;
+  counts: { upToDate: number; dueSoon: number; overdue: number };
+  /** The overdue people (a Critical case counts as overdue): Critical first, then the longest overdue; capped at SECTION_ACTION_LIMIT.
+   * `counts.overdue` is the true number. */
+  needsAction: SectionPerson[];
+}
+
 export interface StaffOverview {
   role: 'staff';
   employeeId: string;
   nextDue: { date: string; progressPercent: number; triggerLabel: string } | null;
-  /** The section's name for everyone; its two figures for a unit head only. */
-  department: { name: string; code: string; complianceRate?: number; pendingStaffCount?: number };
-  /** These four are the unit head's department figures. Plain staff see only their own record, so they are not sent. */
-  urgentActiveActions?: number;
-  registryCompliance?: number;
-  reportsVerifiedToday?: number;
-  monthlyTrend?: MonthlyPoint[];
+  /** The section's name, for everyone. */
+  department: { name: string; code: string };
+  /** The unit head's own section. Not sent to plain staff, who see only their own record. `null` when it could not be read just now
+   * (the rest of the page still loads), so the screen can say so instead of showing zeros. */
+  section?: SectionOverview | null;
   pendingActions: string;
   screeningProgress: ScreeningProgress;
   clearance: ClearanceStatus;

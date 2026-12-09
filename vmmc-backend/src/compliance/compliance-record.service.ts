@@ -7,6 +7,7 @@ import { currentExam, examForUpload, examYears } from './current-exam';
 import { DossierResponse, TrackerEntry } from './types';
 import { ACTIVE_STATUS } from '../common/employment-status';
 import { todayInManila } from '../common/manila-date';
+import { apeBucket } from '../common/clearance-bucket';
 import { openCases } from '../common/open-cases';
 import { readPages } from '../common/read-pages';
 
@@ -359,7 +360,7 @@ export class ComplianceRecordService {
 
     const rows = (data ?? []).flatMap((row) => this.onCurrentExam(row, today) ?? []);
     const [documentsById, open] = await Promise.all([this.fetchApprovedDocuments(rows), openCases(client)]);
-    return rows.map((row) => this.toTrackerEntry(row, documentsById, open));
+    return rows.map((row) => this.toTrackerEntry(row, documentsById, open, today));
   }
 
   /** The person with only the record of the exam they are on, or null when they have none. */
@@ -394,7 +395,7 @@ export class ComplianceRecordService {
       this.fetchApprovedDocuments([person]),
       openCases(client, employeeId),
     ]);
-    const entry = this.toTrackerEntry(person, documentsById, open);
+    const entry = this.toTrackerEntry(person, documentsById, open, today);
     const record = person.compliance_records[0];
 
     return {
@@ -432,10 +433,13 @@ export class ComplianceRecordService {
     throw new ForbiddenException('You do not have permission to view this record.');
   }
 
-  private toTrackerEntry(row: EmployeeRow, documentsById: Map<string, ApprovedDocumentRow>, open: Map<string, number>): TrackerEntry {
+  private toTrackerEntry(row: EmployeeRow, documentsById: Map<string, ApprovedDocumentRow>, open: Map<string, number>, today: string): TrackerEntry {
     const dept = firstDept(row.departments);
     const record = row.compliance_records[0];
     const approvedDoc = record.approved_document_id ? documentsById.get(record.approved_document_id) : undefined;
+
+    // A case still open on any exam makes the person Critical today (common/open-cases.ts).
+    const clinicalStatus = open.has(row.id) ? 'CRITICAL' : record.clinical_status;
 
     return {
       employeeId: row.employee_id,
@@ -443,9 +447,9 @@ export class ComplianceRecordService {
       jobTitle: row.job_title,
       department: dept,
       status: record.status,
-      // A case still open on any exam makes the person Critical today (common/open-cases.ts).
-      clinicalStatus: open.has(row.id) ? 'CRITICAL' : record.clinical_status,
+      clinicalStatus,
       dueDate: record.due_date,
+      bucket: apeBucket({ status: record.status, clinical_status: clinicalStatus, due_date: record.due_date }, today),
       cxrResult: approvedDoc?.cxr_result ?? 'NOT_APPLICABLE',
       genexpertResult: approvedDoc?.genexpert_result ?? 'NOT_APPLICABLE',
       examDate: approvedDoc?.exam_date ?? null,
