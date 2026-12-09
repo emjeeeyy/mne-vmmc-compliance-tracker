@@ -271,14 +271,20 @@ export class AuthService {
       throw new BadRequestException('Too many incorrect attempts. Please log in again to request a new code.');
     }
 
+    // The try is counted BEFORE the code is checked, and only if nobody else has counted one since this row was read. Counting
+    // after the check let a burst of guesses sent together each read "no tries so far" and each be checked; now exactly one of
+    // them wins, and the others are refused without being checked.
+    if (!(await this.claimCodeTry('login_otps', data.id, data.attempt_count, 'sign-in code'))) {
+      await this.logLoginFailure(employee.id, context, { employeeId, reason: 'login_otp_try_lost' });
+      throw new BadRequestException('Invalid or expired code.');
+    }
+
     const matches = await bcrypt.compare(otp, data.otp_hash);
     if (!matches) {
-      await this.supabaseService
-        .getClient()
-        .from('login_otps')
-        // The fifth wrong try locks the code for good, so the session waiting behind it is dropped with it.
-        .update(data.attempt_count + 1 >= LOGIN_OTP_MAX_ATTEMPTS ? { attempt_count: data.attempt_count + 1, access_token: '' } : { attempt_count: data.attempt_count + 1 })
-        .eq('id', data.id);
+      // The fifth wrong try locks the code for good, so the session waiting behind it is dropped with it.
+      if (data.attempt_count + 1 >= LOGIN_OTP_MAX_ATTEMPTS) {
+        await this.supabaseService.getClient().from('login_otps').update({ access_token: '' }).eq('id', data.id);
+      }
       await this.logLoginFailure(employee.id, context, { employeeId, reason: 'invalid_login_otp' });
       // Say how many tries are left, so the lock never arrives without warning.
       const attemptsLeft = LOGIN_OTP_MAX_ATTEMPTS - (data.attempt_count + 1);
@@ -457,12 +463,31 @@ export class AuthService {
       throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
     }
     if (!data || new Date(data.expires_at).getTime() < Date.now() || data.attempt_count >= LOGIN_OTP_MAX_ATTEMPTS) return false;
-    if (!(await bcrypt.compare(otp, data.otp_hash))) {
-      await client.from('signup_otps').update({ attempt_count: data.attempt_count + 1 }).eq('id', data.id);
-      return false;
-    }
+    // Counted before it is checked, as for the sign-in code: a burst of guesses sent together cannot each be checked.
+    if (!(await this.claimCodeTry('signup_otps', data.id, data.attempt_count, 'sign-up code'))) return false;
+    if (!(await bcrypt.compare(otp, data.otp_hash))) return false;
     await client.from('signup_otps').update({ consumed_at: new Date().toISOString() }).eq('id', data.id);
     return true;
+  }
+
+  /**
+   * Counts one try against a code row, but only if no other request has counted one since `seen` (the count that was read) was
+   * read. False means another request got there first: the caller refuses WITHOUT checking the code. A database failure is
+   * "unavailable", not a wrong code, and counts for nothing. Used by all three kinds of code (sign-in, sign-up, forgotten password).
+   */
+  private async claimCodeTry(table: 'login_otps' | 'signup_otps' | 'password_reset_otps', id: string, seen: number, what: string): Promise<boolean> {
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from(table)
+      .update({ attempt_count: seen + 1 })
+      .eq('id', id)
+      .eq('attempt_count', seen)
+      .select('id');
+    if (error) {
+      this.logger.error(`Could not record a ${what} try: ${error.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+    return !!data?.length;
   }
 
   /** For a proved address that is not on the list: a pass to send details, unless a request from it is already waiting. */
@@ -711,20 +736,9 @@ export class AuthService {
     // gives a verdict on what was typed.
     if (data.attempt_count >= RESET_OTP_MAX_ATTEMPTS) return refuse(employee.id);
 
-    // The try is claimed BEFORE the code is checked, and only if nobody else has claimed one since this was read
-    // (attempt_count is still what was read). Counting after the check let a burst of guesses sent together each read
-    // "no tries so far" and each be checked; now exactly one of them wins a claim, and the others are refused unchecked.
-    const { data: claimed, error: claimError } = await client
-      .from('password_reset_otps')
-      .update({ attempt_count: data.attempt_count + 1 })
-      .eq('id', data.id)
-      .eq('attempt_count', data.attempt_count)
-      .select('id');
-    if (claimError) {
-      this.logger.error(`Could not record a password-reset try: ${claimError.message}`);
-      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
-    }
-    if (!claimed?.length) return refuse(employee.id);
+    // The try is counted BEFORE the code is checked (and only if nobody else has counted one since this was read), so a burst of
+    // guesses sent together cannot each be checked: exactly one wins, and the others are refused unchecked.
+    if (!(await this.claimCodeTry('password_reset_otps', data.id, data.attempt_count, 'password-reset'))) return refuse(employee.id);
 
     if (!(await bcrypt.compare(otp, data.otp_hash))) return refuse(employee.id);
 

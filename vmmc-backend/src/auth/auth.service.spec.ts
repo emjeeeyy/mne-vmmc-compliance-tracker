@@ -122,14 +122,16 @@ describe('AuthService and people who are not active', () => {
   });
 
   it('the code step refuses a person who was made inactive after the password step, and does not use the code up', async () => {
-    const { service, calls } = build([
+    const { service, calls, client } = build([
       ok(INACTIVE_ROW),
       ok({ id: 'otp-1', otp_hash: bcrypt.hashSync('654321', 4), expires_at: minutesFromNow(8), consumed_at: null, attempt_count: 0, access_token: sealPendingToken('token-1', SECRET, 'employee-1'), token_expires_at: SESSION.expires_at }),
+      ok([{ id: 'otp-1' }]), // the try is counted before the code is checked
     ]);
 
     await expect(service.verifyLoginOtp('VMMC-24-0009', 'staff', '654321', CONTEXT)).rejects.toBeInstanceOf(ForbiddenException);
 
-    expect(calls).toEqual(['employees', 'login_otps']); // no consumed_at update, so no session was issued
+    expect(calls).toEqual(['employees', 'login_otps', 'login_otps']); // the read and the try; no consumed_at update, so no session was issued
+    expect(writeSpy(client, 2, 'update')).toHaveBeenCalledWith({ attempt_count: 1 });
   });
 
   it('an active account signs in as before (the existing code-issuing tests above run on an ACTIVE row)', async () => {
@@ -267,22 +269,45 @@ describe('AuthService checking a sign-in code', () => {
 
   // Found 4 Dec 2026: the lock arrived with no warning, and a slow connection could use up the tries.
   it('says how many tries are left after a wrong code, and counts it', async () => {
-    const { service, client, auditService } = build([ok(EMPLOYEE_ROW), ok(otpRow()), ok(null)]);
+    const { service, client, calls, auditService } = build([ok(EMPLOYEE_ROW), ok(otpRow()), ok([{ id: 'otp-1' }])]);
 
     await expect(service.verifyLoginOtp('VMMC-24-0009', 'staff', '000000', CONTEXT)).rejects.toThrow('Incorrect code. 4 attempts left.');
 
+    // The try is counted only if no other request counted one since the row was read (the second .eq), and nothing else is written.
     expect(writeSpy(client, 2, 'update')).toHaveBeenCalledWith({ attempt_count: 1 });
+    expect(calls).toEqual(['employees', 'login_otps', 'login_otps']);
     expect(auditService.log).toHaveBeenCalledWith(expect.objectContaining({ action: 'LOGIN_FAILED', after: expect.objectContaining({ reason: 'invalid_login_otp' }) }));
   });
 
   it('uses the singular for the last try, and tells the person to log in again when none are left', async () => {
-    const lastTry = build([ok(EMPLOYEE_ROW), ok(otpRow({ attempt_count: 3 })), ok(null)]);
+    const lastTry = build([ok(EMPLOYEE_ROW), ok(otpRow({ attempt_count: 3 })), ok([{ id: 'otp-1' }])]);
     await expect(lastTry.service.verifyLoginOtp('VMMC-24-0009', 'staff', '000000', CONTEXT)).rejects.toThrow('Incorrect code. 1 attempt left.');
+    expect(lastTry.calls).toEqual(['employees', 'login_otps', 'login_otps']); // not locked yet: the session is kept
 
-    const noneLeft = build([ok(EMPLOYEE_ROW), ok(otpRow({ attempt_count: 4 })), ok(null)]);
+    const noneLeft = build([ok(EMPLOYEE_ROW), ok(otpRow({ attempt_count: 4 })), ok([{ id: 'otp-1' }]), ok(null)]);
     await expect(noneLeft.service.verifyLoginOtp('VMMC-24-0009', 'staff', '000000', CONTEXT)).rejects.toThrow('No attempts left');
-    // The fifth wrong try locks the code, so the session waiting behind it is dropped with it.
-    expect(writeSpy(noneLeft.client, 2, 'update')).toHaveBeenCalledWith({ attempt_count: 5, access_token: '' });
+    expect(writeSpy(noneLeft.client, 2, 'update')).toHaveBeenCalledWith({ attempt_count: 5 });
+    // The fifth wrong try locks the code, so the session waiting behind it is dropped with it. (Not on the claim itself: a fifth
+    // try that turns out to be RIGHT must still be able to open it.)
+    expect(writeSpy(noneLeft.client, 3, 'update')).toHaveBeenCalledWith({ access_token: '' });
+  });
+
+  it('refuses a try that lost to another request without checking the code, even when the code is right', async () => {
+    // The count moved since this row was read, so the claim matches no row: whoever claimed first is the one that gets checked.
+    const { service, calls, auditService } = build([ok(EMPLOYEE_ROW), ok(otpRow()), ok([])]);
+
+    await expect(service.verifyLoginOtp('VMMC-24-0009', 'staff', CODE, CONTEXT)).rejects.toThrow(new BadRequestException('Invalid or expired code.'));
+
+    expect(calls).toEqual(['employees', 'login_otps', 'login_otps']); // no consumed_at update, no session handed out
+    expect(auditService.log).toHaveBeenCalledWith(expect.objectContaining({ action: 'LOGIN_FAILED', after: expect.objectContaining({ reason: 'login_otp_try_lost' }) }));
+  });
+
+  it('says the service is unavailable when the try cannot be recorded, and checks nothing', async () => {
+    const { service, calls } = build([ok(EMPLOYEE_ROW), ok(otpRow()), fail('TypeError: fetch failed')]);
+
+    await expect(service.verifyLoginOtp('VMMC-24-0009', 'staff', CODE, CONTEXT)).rejects.toBeInstanceOf(ServiceUnavailableException);
+
+    expect(calls).toEqual(['employees', 'login_otps', 'login_otps']);
   });
 
   it('refuses even the right code once five wrong tries are used, without counting it', async () => {
@@ -303,12 +328,13 @@ describe('AuthService checking a sign-in code', () => {
   });
 
   it('accepts the right code, marks it used, and returns the session stored with it', async () => {
-    // employees, the code lookup, mark-used, then the device bookkeeping that finishLogin does.
-    const { service, client } = build([ok(EMPLOYEE_ROW), ok(otpRow()), ok(null), ok(null), ok(null), ok(null)]);
+    // employees, the code lookup, the try counted, mark-used, then the device bookkeeping that finishLogin does.
+    const { service, client } = build([ok(EMPLOYEE_ROW), ok(otpRow()), ok([{ id: 'otp-1' }]), ok(null), ok(null), ok(null), ok(null)]);
 
     await expect(service.verifyLoginOtp('VMMC-24-0009', 'staff', CODE, CONTEXT)).resolves.toMatchObject({ accessToken: 'token-1' });
 
-    expect(writeSpy(client, 2, 'update')).toHaveBeenCalledWith({ consumed_at: expect.any(String), access_token: '' });
+    expect(writeSpy(client, 2, 'update')).toHaveBeenCalledWith({ attempt_count: 1 });
+    expect(writeSpy(client, 3, 'update')).toHaveBeenCalledWith({ consumed_at: expect.any(String), access_token: '' });
   });
 });
 
