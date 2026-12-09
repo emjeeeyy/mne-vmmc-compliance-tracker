@@ -1,6 +1,6 @@
 import { ForbiddenException, Injectable } from '@nestjs/common';
 import { parseEmploymentTypeFromEmployeeId } from '../common/assert-access';
-import { EmployeeContext } from '../auth/types/role';
+import { EmployeeContext, NO_DEPARTMENT } from '../auth/types/role';
 import { SupabaseService } from '../supabase/supabase.service';
 import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { BiologicalMatrixRow, ClearanceSummaryRow, DelinquencyRow, PiiIndexRow } from './types';
@@ -124,7 +124,8 @@ export class ReportsService {
     let employeeQuery = client
       .from('employees')
       .select('id, employee_id, full_name, departments!employees_department_id_fkey(name)')
-      .eq('employment_status', ACTIVE_STATUS);
+      .eq('employment_status', ACTIVE_STATUS)
+      .neq('role', SCREENING_EXEMPT_ROLE);
     if (departmentId) employeeQuery = employeeQuery.eq('department_id', departmentId);
     const { data: employees } = await employeeQuery;
     if (!employees || employees.length === 0) return [];
@@ -194,7 +195,7 @@ export class ReportsService {
       throw new ForbiddenException('You do not have permission to view reports.');
     }
     if (currentUser.role === 'UNIT_HEAD') {
-      return currentUser.departmentId;
+      return currentUser.departmentId ?? NO_DEPARTMENT;
     }
     if (!department || department === 'All Departments') return undefined;
 

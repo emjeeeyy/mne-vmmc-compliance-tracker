@@ -110,7 +110,7 @@ const EDITABLE_FIELDS: { value: string; label: string }[] = [
   { value: 'job_title', label: 'Job Title' },
   { value: 'birth_date', label: 'Birth Date' },
   { value: 'employment_status', label: 'Employment Status' },
-  { value: 'department_code', label: 'Department (code, e.g. RAD)' },
+  { value: 'department_code', label: 'Department (code, e.g. PUL)' },
 ]
 
 interface ChangeRequestEntry {
@@ -1387,11 +1387,12 @@ export default function Profile() {
 
               <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
                 {[
-                  { label: 'Department / Unit Assignment', value: departmentName || '—' },
+                  { label: 'Department / Unit Assignment', value: departmentName || '—', screenedOnly: true },
                   { label: 'Official Email Address', value: email || '—' },
                   { label: 'Contact Number', value: phone || 'Not set' },
-                  { label: 'APE Schedule', value: birthDate ? `Birth month · ${new Date(birthDate).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })}` : '—' },
-                ].map(tile => (
+                  { label: 'APE Schedule', value: birthDate ? `Birth month · ${new Date(birthDate).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })}` : '—', screenedOnly: true },
+                // An administrator belongs to no department and has no annual exam of their own.
+                ].filter(tile => role !== 'admin' || !tile.screenedOnly).map(tile => (
                   <div key={tile.label} style={{ background: '#f7f9fc', border: '1px solid #e5e9f0', borderRadius: 12, padding: '14px 16px', minWidth: 0 }}>
                     <div style={{ fontSize: 11, fontWeight: 500, color: '#5f6b7d', textTransform: 'uppercase', letterSpacing: '0.03em' }}>{tile.label}</div>
                     <div title={tile.value} style={{ fontSize: 15, fontWeight: 700, color: '#111827', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tile.value}</div>
@@ -2006,7 +2007,7 @@ export default function Profile() {
                       onChange={e => { setCrFieldName(e.target.value); setCrRequestedValue('') }}
                       style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
                     >
-                      {EDITABLE_FIELDS.map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
+                      {EDITABLE_FIELDS.filter(f => role !== 'admin' || f.value !== 'department_code').map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
                     </select>
                   </div>
 
@@ -2029,7 +2030,7 @@ export default function Profile() {
                         type={crFieldName === 'birth_date' ? 'date' : 'text'}
                         value={crRequestedValue}
                         onChange={e => setCrRequestedValue(e.target.value)}
-                        placeholder={crFieldName === 'department_code' ? 'e.g. RAD' : ''}
+                        placeholder={crFieldName === 'department_code' ? 'e.g. PUL' : ''}
                         style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
                       />
                     )}

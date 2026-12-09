@@ -21,6 +21,8 @@ export class DocumentsController {
   constructor(private readonly documentsService: DocumentsService) {}
 
   @Post()
+  // Everyone but administrators, who are not monitored and so have nothing of their own to send (common/screened.ts).
+  @Roles('STAFF', 'UNIT_HEAD')
   @Idempotent()
   @ApiConsumes('multipart/form-data')
   @ApiBody({

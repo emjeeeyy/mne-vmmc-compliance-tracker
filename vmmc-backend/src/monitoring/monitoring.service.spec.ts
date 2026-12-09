@@ -84,19 +84,20 @@ describe('MonitoringService.runScan - administrators are not screened', () => {
     expect(classify).not.toHaveBeenCalled();
   });
 
-  it("still watches an administrator's overdue exposure follow-up and overdue vaccine dose: only the exam is waived", async () => {
-    // An exposure can happen to anyone in the building, so a missed follow-up must still raise its alert.
-    const pepLog = { id: 'pep-1', employee_id: 'admin-1' };
-    const dose = { id: 'dose-1', employee_id: 'admin-1' };
+  it("raises nothing for an administrator's old exposure follow-up or vaccine dose, and still checks everyone else's", async () => {
+    const adminLog = { id: 'pep-1', employee_id: 'admin-1' };
+    const staffLog = { id: 'pep-2', employee_id: 'staff-1' };
+    const adminDose = { id: 'dose-1', employee_id: 'admin-1' };
+    const staffDose = { id: 'dose-2', employee_id: 'staff-1' };
     const { service, classifyPepFollowUp, classifyImmunizationOverdue } = build(
       [{ data: [admin('admin-1')], error: null }, { data: [], error: null }],
-      { pep: [pepLog], doses: [dose] },
+      { pep: [adminLog, staffLog], doses: [adminDose, staffDose] },
     );
 
     await service.runScan();
 
-    expect(classifyPepFollowUp).toHaveBeenCalledWith(pepLog);
-    expect(classifyImmunizationOverdue).toHaveBeenCalledWith(dose);
+    expect(classifyPepFollowUp.mock.calls).toEqual([[staffLog]]);
+    expect(classifyImmunizationOverdue.mock.calls).toEqual([[staffDose]]);
   });
 });
 

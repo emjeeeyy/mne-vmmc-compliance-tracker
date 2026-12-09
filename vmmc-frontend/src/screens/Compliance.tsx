@@ -439,7 +439,6 @@ const MOBILE_CHIP_LABEL_OVERRIDES: Record<string, string> = {
   'Pulmonary Medicine': 'Pulmonary',
   Gastroenterology: 'Gastro',
   'Heart Institute': 'Heart',
-  'Human Resources': 'HR',
 }
 function toMobileChipLabel(name: string): string {
   return MOBILE_CHIP_LABEL_OVERRIDES[name] ?? name

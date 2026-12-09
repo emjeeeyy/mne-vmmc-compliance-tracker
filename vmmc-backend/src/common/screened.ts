@@ -1,16 +1,15 @@
 /**
- * Who is screened for the annual physical exam (APE).
+ * Who is monitored.
  *
- * Administrators are HR: they are the people who review and sign everyone else's exam, so nobody could independently review
- * theirs, and the client has said they need no annual exam (5 December 2026). Everything that counts, lists, reminds or
- * escalates for APE screening leaves ADMIN accounts out, and uses this one constant so the places cannot drift apart:
- * the yearly compliance records, the dashboards and charts, the registry's APE tab, the tracker, the screening reports and
- * the nightly scan.
- *
- * Applied to the exam and to pre-employment (a baseline for people assigned to high-risk areas, which HR is not). Deliberately
- * NOT applied to exposure (PEP) logs, which are incidents that can happen to anyone in the building, nor to immunizations,
- * which hospitals usually require of everyone who works there. Admins stay the operators of every module either way: they
- * run the scans, handle escalations and add or edit records for others. Existing compliance records of admins are kept as
- * history; they are simply no longer counted or scanned.
+ * Administrators are HR: they review and sign everyone else's records, so nobody could independently review theirs. The
+ * client has said they need no annual exam (5 December 2026), and the project owner then took them out of the rest too
+ * (9 December 2026): no exam, no pre-employment baseline, no exposure log, no vaccine record and no uploading of their own
+ * documents. Everything that counts, lists, reminds, escalates or accepts a record leaves ADMIN accounts out, and uses this
+ * one constant so the places cannot drift apart. Admins stay the operators of every module: they run the scans, handle
+ * escalations and add or edit records for staff and unit heads. Records an admin already had are kept as history; they are
+ * simply no longer counted, listed or scanned.
  */
 export const SCREENING_EXEMPT_ROLE = 'ADMIN';
+
+/** Said wherever someone tries to add a health record for an administrator. */
+export const NOT_MONITORED_MESSAGE = 'Administrators are not monitored, so no health record is kept for them.';

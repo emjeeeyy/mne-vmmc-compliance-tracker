@@ -233,7 +233,8 @@ export class DocumentsService {
         try {
           assertDocumentAccess(
             currentUser,
-            employee?.department_id ?? currentUser.departmentId,
+            // An owner with no department (an administrator) is in no unit head's section, so no fallback to the viewer's.
+            employee ? employee.department_id : currentUser.departmentId,
             employee?.id ?? currentUser.id,
           );
           return true;

@@ -28,6 +28,7 @@ export class ProfileService {
    * leaves that line out), and an older frontend ignores the extra field.
    */
   async getProfile(currentUser: EmployeeContext) {
+    if (!currentUser.departmentId) return { ...currentUser, departmentName: null, departmentCode: null };
     const { data, error } = await this.supabaseService
       .getClient()
       .from('departments')

@@ -5,7 +5,7 @@ import { AuditService } from '../audit/audit.service';
 import { ComplianceRecordService } from '../compliance/compliance-record.service';
 import { examsToCheck, examYears } from '../compliance/current-exam';
 import { readPages } from '../common/read-pages';
-import { ACTIVE_STATUS, isActiveEmployee } from '../common/employment-status';
+import { ACTIVE_STATUS } from '../common/employment-status';
 import { manilaHour, todayInManila } from '../common/manila-date';
 import { isScanPaused } from '../common/scan-pause';
 import { SCREENING_EXEMPT_ROLE } from '../common/screened';
@@ -171,8 +171,7 @@ export class MonitoringService implements OnApplicationBootstrap {
     //  - administrators are not screened (common/screened.ts);
     //  - people who are not active (common/employment-status.ts) get no reminders, no breach and no escalation. Before this the
     //    scan did not look at employment_status at all, so someone set to "Inactive" kept being texted and escalated.
-    // Their existing records stay as history. Inactive people are also dropped from the exposure and vaccine checks below;
-    // administrators are not (see there).
+    // Their existing records stay as history. Both groups are dropped from the exposure and vaccine checks below too.
     const client = this.supabaseService.getClient();
     const { data: excluded, error: excludedError } = await client
       .from('employees')
@@ -180,7 +179,7 @@ export class MonitoringService implements OnApplicationBootstrap {
       .or(`role.eq.${SCREENING_EXEMPT_ROLE},employment_status.neq.${ACTIVE_STATUS}`);
     if (excludedError) throw excludedError;
     const exemptIds = (excluded ?? []).map((e) => e.id);
-    const inactiveIds = new Set((excluded ?? []).filter((e) => !isActiveEmployee(e.employment_status)).map((e) => e.id));
+    const notWatched = new Set(exemptIds);
 
     const candidates = await readPages<ComplianceRecordRow>((from, to) => {
       let query = client
@@ -208,8 +207,7 @@ export class MonitoringService implements OnApplicationBootstrap {
       }
     }
 
-    // Exposure follow-ups and vaccine doses are watched for everyone who is active, administrators included (only the exam is
-    // waived). A person who is not active is left out, the same as in the exam scan above.
+    // Exposure follow-ups and vaccine doses are watched for the same people as the exam above.
     const checkOverdue = async <T extends { id: string; employee_id: string }>(
       what: string,
       list: () => Promise<T[]>,
@@ -224,7 +222,7 @@ export class MonitoringService implements OnApplicationBootstrap {
         this.logger.error(`Compliance scan: the ${what} could not be read: ${reason(error)}`);
         return;
       }
-      for (const item of items.filter((candidate) => !inactiveIds.has(candidate.employee_id))) {
+      for (const item of items.filter((candidate) => !notWatched.has(candidate.employee_id))) {
         try {
           if (await check(item)) count(subtype);
         } catch (error) {

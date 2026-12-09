@@ -215,7 +215,8 @@ export default function Upload() {
   const [documents, setDocuments] = useState<DocumentEntry[]>([])
   const [docsLoading, setDocsLoading] = useState(true)
   const [showUploadSheet, setShowUploadSheet] = useState(false)
-  const [role, setRole] = useState<'staff' | 'admin'>('staff')
+  // Unknown until the session is read: starting as 'staff' showed an administrator the upload form for a moment.
+  const [role, setRole] = useState<'staff' | 'admin' | null>(null)
   const [reviewQueue, setReviewQueue] = useState<ReviewQueueEntry[]>([])
   const [queueLoading, setQueueLoading] = useState(true)
   const [queueError, setQueueError] = useState('')
@@ -343,6 +344,8 @@ export default function Upload() {
   }
 
   const pendingQueue = reviewQueue
+
+  if (!role) return null
 
   return (
     <div>

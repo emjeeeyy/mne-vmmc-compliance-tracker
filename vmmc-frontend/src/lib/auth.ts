@@ -10,7 +10,8 @@ export interface AuthUser {
   jobTitle: string | null
   email: string
   role: PreciseRole
-  departmentId: string
+  /** null for an administrator, who belongs to no department. */
+  departmentId: string | null
 }
 
 export interface AuthSession {

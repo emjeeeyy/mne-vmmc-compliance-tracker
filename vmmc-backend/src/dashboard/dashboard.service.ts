@@ -1,7 +1,7 @@
 import { Injectable, Logger, Optional } from '@nestjs/common';
 import { ConfigService } from '@nestjs/config';
 import { isScanPaused } from '../common/scan-pause';
-import { EmployeeContext } from '../auth/types/role';
+import { EmployeeContext, NO_DEPARTMENT } from '../auth/types/role';
 import { ComplianceRecordService } from '../compliance/compliance-record.service';
 import { SlaSettingsService } from '../compliance/sla-settings.service';
 import { SCREENING_EXEMPT_ROLE } from '../common/screened';
@@ -280,7 +280,7 @@ export class DashboardService {
 
   async getTrend(currentUser: EmployeeContext, scope: 'dept' | 'hospital'): Promise<MonthlyPoint[]> {
     const cycleYear = manilaYear();
-    const departmentId = scope === 'dept' ? currentUser.departmentId : undefined;
+    const departmentId = scope === 'dept' ? (currentUser.departmentId ?? NO_DEPARTMENT) : undefined;
     return this.computeMonthlyTrend(cycleYear, departmentId);
   }
 
@@ -301,7 +301,7 @@ export class DashboardService {
       { data: exposures, error: exposuresError },
     ] = await Promise.all([
       client.from('departments').select('name, code').eq('id', currentUser.departmentId).maybeSingle(),
-      this.fetchRecords(examYears(today), currentUser.departmentId),
+      this.fetchRecords(examYears(today), currentUser.departmentId ?? NO_DEPARTMENT),
       // Everything this person has on file for these two categories (a handful of rows each), newest first:
       // `pickTiter` / `pickImmunization` decide which row speaks for the category.
       client
@@ -342,7 +342,7 @@ export class DashboardService {
     // Theirs is made now, by the same rule the daily check uses (an administrator and an inactive person still get none).
     let deptRecords = storedRecords;
     if (!storedRecords.some((r) => r.employee_id === currentUser.id) && (await this.complianceRecordService?.getCurrentCycleRecordId(currentUser.id, today))) {
-      deptRecords = await this.fetchRecords(examYears(today), currentUser.departmentId);
+      deptRecords = await this.fetchRecords(examYears(today), currentUser.departmentId ?? NO_DEPARTMENT);
     }
 
     // The department figures are the unit head's view; plain staff see only their own record (paper p.15).

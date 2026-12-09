@@ -64,6 +64,16 @@ describe('ProfileService.getProfile', () => {
     expect(chainSpy(client, 0, 'eq')).toHaveBeenCalledWith('id', 'dept-1');
   });
 
+  it('reads no department, and warns about nothing, for someone who has none (an administrator)', async () => {
+    const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+    const { service, calls } = build([]);
+    const admin: EmployeeContext = { ...EMPLOYEE, role: 'ADMIN', departmentId: null };
+
+    expect(await service.getProfile(admin)).toEqual({ ...admin, departmentName: null, departmentCode: null });
+    expect(calls).toEqual([]);
+    expect(warn).not.toHaveBeenCalled();
+  });
+
   it('gives a null name, not an error, when the department row is missing', async () => {
     const { service } = build([{ data: null, error: null }]);
     expect((await service.getProfile(EMPLOYEE)).departmentName).toBeNull();

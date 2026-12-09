@@ -52,6 +52,18 @@ describe('ComplianceRecordService.getTracker - administrators are not listed', (
   });
 });
 
+describe('ComplianceRecordService.getDossier - an administrator has no exam record to show', () => {
+  // Exam records made for administrators before the rule are still stored; they are history, not a schedule.
+  it('answers "not found" for an administrator, their own page included', async () => {
+    const db = new InMemoryDatabase();
+    db.seed('employees', { id: 'emp-admin', employee_id: 'VMMC-25-0022', full_name: 'Admin', role: 'ADMIN', department_id: null, employment_status: 'ACTIVE' });
+    db.seed('compliance_records', { id: 'rec-1', employee_id: 'emp-admin', cycle_year: new Date().getFullYear(), status: 'PENDING', clinical_status: 'NORMAL', due_date: '2099-01-01' });
+    const service = new ComplianceRecordService({ getClient: () => db.client } as unknown as SupabaseService);
+
+    await expect(service.getDossier({ id: 'emp-admin', role: 'ADMIN', departmentId: null } as never, 'emp-admin')).rejects.toThrow('Employee not found.');
+  });
+});
+
 const SLA = { data: { id: 'sla-1', first_reminder_days_before_birthday: 14 }, error: null };
 const ONE_STAFF = { data: [{ id: 'staff-1', birth_date: '1990-06-15' }], error: null };
 const OK = { data: null, error: null };

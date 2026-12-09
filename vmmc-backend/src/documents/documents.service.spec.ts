@@ -963,3 +963,17 @@ describe('DocumentsService.review: approving an immunization certificate records
     expect(eventClassifierService.classifyImmunizationApproved).not.toHaveBeenCalled();
   });
 });
+
+describe('DocumentsService.getReviewQueue: an owner with no department', () => {
+  it('is not shown to a unit head, whose department is not theirs', async () => {
+    const head: EmployeeContext = { ...EMPLOYEE, id: 'head-1', role: 'UNIT_HEAD' };
+    const { service } = buildService([
+      {
+        data: [{ id: 'doc-1', doc_type: 'APE', uploaded_at: '2026-06-15T00:00:00Z', employees: { id: 'admin-1', department_id: null } }],
+        error: null,
+      },
+    ]);
+
+    expect(await service.getReviewQueue(head)).toEqual([]);
+  });
+});

@@ -27,8 +27,10 @@ describe('exposure (PEP) import: a clean row', () => {
     expect(run([], 'VMMC-26-0001,2026-03-15,Splash,COMPLETED,,').inserts).toMatchObject([{ follow_up_date: null, notes: null }]);
   });
 
-  it('accepts an administrator: an exposure can happen to anyone in the building (common/screened.ts)', () => {
-    expect(run([], 'VMMC-26-0004,2026-03-15,Splash,COMPLETED,,').errors).toEqual([]);
+  it('refuses an administrator: they are not monitored (common/screened.ts)', () => {
+    const out = run([], 'VMMC-26-0004,2026-03-15,Splash,COMPLETED,,');
+    expect(out.errors[0].message).toContain('is an administrator');
+    expect(out.inserts).toEqual([]);
   });
 
   it('forgives case, spaces and hyphens in the status ("in progress" is IN_PROGRESS)', () => {

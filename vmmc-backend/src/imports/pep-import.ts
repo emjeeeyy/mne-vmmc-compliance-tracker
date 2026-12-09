@@ -45,8 +45,7 @@ function analyse(rows: TableRow[], ctx: ImportContext, existing: ExistingPepLog[
   for (const row of rows) {
     const check = new RowChecker(row, ctx, out.errors);
     const before = out.errors.length;
-    // An exposure is an incident that can happen to anyone in the building, so administrators are allowed (common/screened.ts).
-    const person = check.person({ allowAdmin: true });
+    const person = check.person();
     const date = check.day('exposure_date', { required: true, person });
     const type = check.text('exposure_type', { required: true, max: 100 });
     const status = check.choice('prophylaxis_status', PROPHYLAXIS_STATUSES);

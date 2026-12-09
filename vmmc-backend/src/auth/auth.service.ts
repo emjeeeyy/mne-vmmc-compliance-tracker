@@ -49,8 +49,6 @@ const JOIN_TOKEN_TTL = '30m';
 const JOIN_TOKEN_PURPOSE = 'signup_request';
 const REQUEST_SENT = 'Your request was sent. We will email you when an administrator has decided.';
 const REQUEST_ALREADY_WAITING = 'Your request is already waiting for an administrator.';
-/** "Human Resources" holds only the administrators: someone who joins as staff belongs in a section. */
-const ADMIN_DEPARTMENT_CODE = 'HR';
 const SIGNUP_BAD_CODE = 'That code is not right, or it has expired. Check it, or ask for a new one.';
 const SIGNUP_TIMED_OUT = 'Your sign-up has timed out. Please start again.';
 
@@ -75,7 +73,7 @@ interface EmployeeRow {
   email: string;
   phone: string | null;
   role: Role;
-  department_id: string;
+  department_id: string | null;
   must_change_password?: boolean;
   employment_status?: string;
 }
@@ -498,12 +496,12 @@ export class AuthService {
 
   /** The departments someone asking to join may choose. */
   private async listDepartments(): Promise<{ id: string; name: string }[]> {
-    const { data, error } = await this.supabaseService.getClient().from('departments').select('id, name, code').order('name');
+    const { data, error } = await this.supabaseService.getClient().from('departments').select('id, name').order('name');
     if (error) {
       this.logger.error(`Could not read the departments: ${error.message}`);
       throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
     }
-    return (data ?? []).filter((d) => d.code !== ADMIN_DEPARTMENT_CODE).map(({ id, name }) => ({ id, name }));
+    return (data ?? []).map(({ id, name }) => ({ id, name }));
   }
 
   /** Step 3 of 3: make the account with the password the person chose. */

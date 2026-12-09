@@ -42,8 +42,10 @@ describe('immunization import: a clean row', () => {
     expect(run([], ' vmmc-26-0001 ,Influenza,1,2026-03-15,,').inserts).toHaveLength(1);
   });
 
-  it('accepts an administrator: vaccines are usually required of everyone who works there (common/screened.ts)', () => {
-    expect(run([], 'VMMC-26-0004,Influenza,1,2026-03-15,,').errors).toEqual([]);
+  it('refuses an administrator: they are not monitored (common/screened.ts)', () => {
+    const out = run([], 'VMMC-26-0004,Influenza,1,2026-03-15,,');
+    expect(out.errors[0].message).toContain('is an administrator');
+    expect(out.inserts).toEqual([]);
   });
 
   it('accepts a dose given today and a next dose due in the future', () => {

@@ -163,24 +163,24 @@ describe('RowChecker.yesNo', () => {
 });
 
 describe('RowChecker.person', () => {
-  const person = (value: string, allowAdmin: boolean) => {
+  const person = (value: string) => {
     const { checker, sink } = check('employee_id', value);
-    return { value: checker.person({ allowAdmin }), errors: sink.map((e) => e.message) };
+    return { value: checker.person(), errors: sink.map((e) => e.message) };
   };
 
   it('finds a person whatever the case and spacing of the ID', () => {
-    expect(person('vmmc-26-0001', false).value?.id).toBe('emp-ana');
-    expect(person(' VMMC-26-0001 ', false).value?.id).toBe('emp-ana');
+    expect(person('vmmc-26-0001').value?.id).toBe('emp-ana');
+    expect(person(' VMMC-26-0001 ').value?.id).toBe('emp-ana');
   });
 
   it('says an empty ID is empty, an unknown one is unknown, and an inactive person is not active', () => {
-    expect(person('', true).errors[0]).toBe('The employee ID is empty.');
-    expect(person('VMMC-99-9999', true).errors[0]).toContain('No employee has the ID "VMMC-99-9999"');
-    expect(person('VMMC-26-0003', true).errors[0]).toContain('is not an active employee');
+    expect(person('').errors[0]).toBe('The employee ID is empty.');
+    expect(person('VMMC-99-9999').errors[0]).toContain('No employee has the ID "VMMC-99-9999"');
+    expect(person('VMMC-26-0003').errors[0]).toContain('is not an active employee');
   });
 
-  it(`takes an administrator (${HR.employeeId}) only where the kind allows it`, () => {
-    expect(person(HR.employeeId, true).value?.id).toBe('emp-hr');
-    expect(person(HR.employeeId, false).errors[0]).toContain('is an administrator');
+  it(`never takes an administrator (${HR.employeeId}): no health record is kept for them`, () => {
+    expect(person(HR.employeeId).value).toBeNull();
+    expect(person(HR.employeeId).errors[0]).toContain('is an administrator');
   });
 });

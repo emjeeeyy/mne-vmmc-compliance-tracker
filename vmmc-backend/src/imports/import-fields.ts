@@ -40,8 +40,8 @@ export class RowChecker {
     this.sink.push({ line: this.row.line, column, message });
   }
 
-  /** The person the row is about. Administrators are only allowed where `allowAdmin` says so (see common/screened.ts). */
-  person(options: { allowAdmin: boolean }): Person | null {
+  /** The person the row is about. Never an administrator: they are not monitored (see common/screened.ts). */
+  person(): Person | null {
     const raw = this.get('employee_id');
     if (!raw) {
       this.fail('employee_id', 'The employee ID is empty.');
@@ -56,7 +56,7 @@ export class RowChecker {
       this.fail('employee_id', `${person.employeeId} (${person.name}) is not an active employee, so no record can be added for them.`);
       return null;
     }
-    if (!options.allowAdmin && person.role === SCREENING_EXEMPT_ROLE) {
+    if (person.role === SCREENING_EXEMPT_ROLE) {
       this.fail('employee_id', `${person.employeeId} (${person.name}) is an administrator. Administrators are not screened for this.`);
       return null;
     }

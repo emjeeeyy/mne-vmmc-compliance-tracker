@@ -46,7 +46,7 @@ export interface AdminOverview {
 // 3:1+ contrast on white. Every chart also names the series in a legend and in tooltips/readouts, so color is
 // never the only encoding.
 const SERIES = [
-  { key: 'upToDate', color: '#00703f', barLabel: 'Cleared / Up to Date', ringLabel: 'Cleared Staff' },
+  { key: 'upToDate', color: '#00703f', barLabel: 'Cleared / Up to Date', ringLabel: 'Cleared / Up to Date' },
   { key: 'dueSoon', color: '#e36e15', barLabel: 'Due Soon (15 Days)', ringLabel: 'Due Soon' },
   { key: 'overdue', color: '#be123c', barLabel: 'Action Required / Overdue', ringLabel: 'Action Required' },
 ] as const

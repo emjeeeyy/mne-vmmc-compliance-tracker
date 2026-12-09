@@ -64,6 +64,7 @@ export class ChangeRequestsService {
     const client = this.supabaseService.getClient();
 
     if (dto.fieldName === 'department_code') {
+      if (currentUser.role === 'ADMIN') throw new BadRequestException('Administrators do not belong to a department.');
       const dept = await this.findDepartmentByCode(dto.requestedValue);
       if (!dept) throw new BadRequestException(`No department with code "${dto.requestedValue}".`);
     }

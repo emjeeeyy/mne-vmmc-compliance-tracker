@@ -1,6 +1,7 @@
 import { isEmail } from 'class-validator';
 import { normalizeEmployeeId } from '../common/assert-access';
 import { isActiveEmployee } from '../common/employment-status';
+import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { computeCycleDates } from '../compliance/sla-evaluator';
 import { Analysis, emptyAnalysis, plural } from './analysis';
 import { RowChecker } from './import-fields';
@@ -35,7 +36,8 @@ export interface ExistingPerson {
   employee_id: string;
   full_name: string;
   email: string;
-  department_id: string;
+  /** null for an administrator, who belongs to no department. */
+  department_id: string | null;
   birth_date: string;
   date_hired: string | null;
   phone: string | null;
@@ -62,10 +64,11 @@ export function philippineMobile(written: string): string | null {
 }
 
 /** Why the file may not change this person, or null when it may: only a staff member who has never signed in. A file must
- * not be able to move an account to another email address, or hand a unit head's or administrator's place to someone. */
+ * not be able to move an account to another email address, or hand a unit head's place to someone. (An administrator's
+ * row is set aside before this is asked.) */
 function protectedBecause(person: ExistingPerson): string | null {
   if (person.auth_user_id) return 'has already signed up';
-  if (person.role !== 'STAFF') return 'is a unit head or an administrator';
+  if (person.role !== 'STAFF') return 'is a unit head';
   if (!isActiveEmployee(person.employment_status)) return 'is not an active employee';
   return null;
 }
@@ -78,7 +81,7 @@ export function analyseStaff(rows: TableRow[], input: StaffInput): Analysis {
   const departments = new Map<string, Department>();
   for (const d of input.departments) departments.set(d.name.toLowerCase(), d).set(d.code.toLowerCase(), d);
   const departmentName = new Map(input.departments.map((d) => [d.id, d.name]));
-  const titleFor = (departmentId: string) => `${departmentName.get(departmentId) ?? ''} Staff`;
+  const titleFor = (departmentId: string | null) => `${departmentName.get(departmentId ?? '') ?? ''} Staff`;
   const youngest = `${Number(input.today.slice(0, 4)) - 15}${input.today.slice(4)}`;
 
   const idsInFile = new Map<string, { line: number; values: string }>();
@@ -99,6 +102,13 @@ export function analyseStaff(rows: TableRow[], input: StaffInput): Analysis {
     const name = check.text('full_name', { required: true, max: 120 });
     const email = check.text('email', { required: true, max: 160 })?.toLowerCase();
     if (email && !isEmail(email)) check.fail('email', `"${check.get('email')}" is not an email address.`);
+
+    // An administrator is not on the staff list: their row is left alone, so it may name a department or none.
+    const admin = byId.get(id);
+    if (admin?.role === SCREENING_EXEMPT_ROLE) {
+      out.warnings.push({ line: row.line, column: null, message: `${admin.full_name} (${admin.employee_id}) is an administrator, so the file leaves them as they are.` });
+      continue;
+    }
 
     const departmentWritten = check.text('department', { required: true, max: 120 });
     const department = departmentWritten ? departments.get(departmentWritten.toLowerCase()) : undefined;
@@ -179,7 +189,7 @@ export function analyseStaff(rows: TableRow[], input: StaffInput): Analysis {
     const changes = [
       ['name', existing.full_name, next.full_name],
       ['email', why ? existing.email.toLowerCase() : existing.email, next.email],
-      ['department', departmentName.get(existing.department_id) ?? '', department.name],
+      ['department', departmentName.get(existing.department_id ?? '') ?? '', department.name],
       ['birth date', existing.birth_date, next.birth_date],
       ['date hired', existing.date_hired ?? '', next.date_hired ?? ''],
       ['mobile number', storedPhone, phone ?? storedPhone],

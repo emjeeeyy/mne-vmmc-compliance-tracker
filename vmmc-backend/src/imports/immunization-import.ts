@@ -56,7 +56,7 @@ function analyse(rows: TableRow[], ctx: ImportContext, existing: ExistingDose[])
   for (const row of rows) {
     const check = new RowChecker(row, ctx, out.errors);
     const before = out.errors.length;
-    const person = check.person({ allowAdmin: true });
+    const person = check.person();
     const typed = check.text('vaccine', { required: true, max: 100 });
     const dose = check.whole('dose', { min: 1, max: MAX_DOSE_NUMBER });
     const given = check.day('date_given', { required: true, person });

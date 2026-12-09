@@ -381,6 +381,7 @@ export class ComplianceRecordService {
          compliance_records!inner ( ${RECORD_SELECT} )`,
       )
       .eq('id', employeeId)
+      .neq('role', SCREENING_EXEMPT_ROLE)
       .in('compliance_records.cycle_year', examYears(today))
       .maybeSingle<EmployeeRow>();
     if (error) throw error;

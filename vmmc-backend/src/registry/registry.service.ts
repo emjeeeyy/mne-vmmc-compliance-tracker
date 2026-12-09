@@ -40,14 +40,17 @@ export class RegistryService {
     private readonly complianceRecordService: ComplianceRecordService,
   ) {}
 
-  /** `excludeAdmins` leaves administrators (HR) out (common/screened.ts): true for the exam and pre-employment tabs, which are
-   * duties of the people being screened. False for the exposure and immunization tabs: an exposure is an incident that can
-   * happen to anyone in the building, and vaccines are usually required of everyone who works there. The "Add Health Record"
-   * person picker is built from these lists, so it follows the same rule. */
-  private async activePeople(excludeAdmins = false): Promise<PersonRow[]> {
-    let query = this.supabaseService.getClient().from('employees').select(PERSON_SELECT).eq('employment_status', ACTIVE_STATUS);
-    if (excludeAdmins) query = query.neq('role', SCREENING_EXEMPT_ROLE);
-    const { data, error } = await query.order('full_name').returns<PersonRow[]>();
+  /** Everyone who is monitored: active, and not an administrator (common/screened.ts). All four tabs use it, and the "Add
+   * Health Record" person picker is built from these lists, so it follows the same rule. */
+  private async activePeople(): Promise<PersonRow[]> {
+    const { data, error } = await this.supabaseService
+      .getClient()
+      .from('employees')
+      .select(PERSON_SELECT)
+      .eq('employment_status', ACTIVE_STATUS)
+      .neq('role', SCREENING_EXEMPT_ROLE)
+      .order('full_name')
+      .returns<PersonRow[]>();
     if (error) throw error;
     return data ?? [];
   }
@@ -60,7 +63,7 @@ export class RegistryService {
 
     type YearRecordRow = CycleRecordRow & { cycle_year: number; window_open_date: string };
     const [people, records, approved, closures, open] = await Promise.all([
-      this.activePeople(true),
+      this.activePeople(),
       readPages<YearRecordRow>((from, to) =>
         client
           .from('compliance_records')
@@ -92,7 +95,7 @@ export class RegistryService {
 
   async getPreEmployment(): Promise<PreEmploymentRegistryRow[]> {
     const [people, records] = await Promise.all([
-      this.activePeople(true),
+      this.activePeople(),
       this.supabaseService
         .getClient()
         .from('pre_employment')

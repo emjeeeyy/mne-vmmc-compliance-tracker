@@ -109,7 +109,7 @@ export function assertRecordAccess(currentUser: EmployeeContext, targetDepartmen
  */
 export function assertDocumentAccess(
   currentUser: Pick<EmployeeContext, 'id' | 'role' | 'departmentId'>,
-  targetDepartmentId: string,
+  targetDepartmentId: string | null,
   targetEmployeeId: string,
 ) {
   if (currentUser.role === 'ADMIN') return;

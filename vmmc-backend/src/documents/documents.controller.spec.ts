@@ -9,3 +9,9 @@ describe('DocumentsController — who may call what', () => {
     expect(Reflect.getMetadata(ROLES_KEY, DocumentsController.prototype.review)).toEqual(['ADMIN']);
   });
 });
+
+describe('DocumentsController: an administrator has no documents of their own', () => {
+  it('POST /documents is for staff and unit heads only (an upload is always the uploader\'s own document)', () => {
+    expect(Reflect.getMetadata(ROLES_KEY, DocumentsController.prototype.upload)).toEqual(['STAFF', 'UNIT_HEAD']);
+  });
+});

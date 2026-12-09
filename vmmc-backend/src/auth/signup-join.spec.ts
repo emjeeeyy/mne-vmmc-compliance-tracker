@@ -27,8 +27,6 @@ function build() {
   const db = new InMemoryDatabase();
   db.seed('departments', { id: 'd-pul', name: 'Pulmonary Medicine', code: 'PUL' });
   db.seed('departments', { id: 'd-onc', name: 'Oncology', code: 'ONC' });
-  // The administrators' placeholder department: nobody asking to join belongs in it.
-  db.seed('departments', { id: 'd-hr', name: 'Human Resources', code: 'HR' });
   db.seed('employees', {
     id: 'emp-1',
     auth_user_id: null,
@@ -238,14 +236,6 @@ describe('sending the details', () => {
     const { service, token, requests } = build();
 
     await expect(service.requestToJoin(await token(), { ...FORM, dateHired: '' })).rejects.toThrow('Please check the date you were hired.');
-
-    expect(requests()).toHaveLength(0);
-  });
-
-  it("refuses the administrators' placeholder department, which is not offered either", async () => {
-    const { service, token, requests } = build();
-
-    await expect(service.requestToJoin(await token(), { ...FORM, departmentId: 'd-hr' })).rejects.toThrow('Please choose your department.');
 
     expect(requests()).toHaveLength(0);
   });

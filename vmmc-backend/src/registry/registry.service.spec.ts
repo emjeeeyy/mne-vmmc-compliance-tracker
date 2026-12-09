@@ -105,31 +105,20 @@ describe('RegistryService.getClearanceCertificate — only ever issued to someon
   });
 });
 
-describe('RegistryService - administrators are not monitored for the exam or pre-employment', () => {
-  // Administrators are HR: they review and sign everyone's exam, and pre-employment is a baseline for people assigned to
-  // high-risk areas (common/screened.ts). Exposures are incidents that can happen to anyone, and vaccines are usually required of
-  // everyone who works in the building, so those two tabs still list administrators.
+describe('RegistryService - administrators are not monitored', () => {
+  // No tab lists them (common/screened.ts), and the "Add Health Record" person picker is built from these lists.
   const neqOnPeopleQuery = (client: unknown) => ((client as { from: jest.Mock }).from.mock.results[0].value as { neq: jest.Mock }).neq;
 
   it.each([
     ['annual exam', (s: RegistryService) => s.getApe(), 5],
     ['pre-employment', (s: RegistryService) => s.getPreEmployment(), 2],
+    ['exposure (PEP)', (s: RegistryService) => s.getPep(), 2],
+    ['immunization', (s: RegistryService) => s.getImmunizations(), 2],
   ])('the %s tab asks for everyone except administrators', async (_name, call, answers) => {
     const { service, client } = build(Array.from({ length: answers }, () => ({ data: [], error: null })));
 
     await call(service);
 
     expect(neqOnPeopleQuery(client)).toHaveBeenCalledWith('role', 'ADMIN');
-  });
-
-  it.each([
-    ['exposure (PEP)', (s: RegistryService) => s.getPep()],
-    ['immunization', (s: RegistryService) => s.getImmunizations()],
-  ])('the %s tab still includes administrators', async (_name, call) => {
-    const { service, client } = build([{ data: [], error: null }, { data: [], error: null }]);
-
-    await call(service);
-
-    expect(neqOnPeopleQuery(client)).not.toHaveBeenCalled();
   });
 });

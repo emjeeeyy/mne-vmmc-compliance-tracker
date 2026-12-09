@@ -22,6 +22,8 @@ const BEN = person({ id: 'p-ben', employee_id: 'VMMC-26-0002', email: 'ben@examp
 const HEAD = person({ id: 'p-head', employee_id: 'VMMC-26-0003', email: 'head@example.test', full_name: 'Hilda Head', role: 'UNIT_HEAD' });
 const GONE = person({ id: 'p-gone', employee_id: 'VMMC-26-0004', email: 'gina@example.test', full_name: 'Gina Lopez', employment_status: 'INACTIVE' });
 
+const ADMIN = person({ id: 'p-admin', employee_id: 'VMMC-26-0005', email: 'hana@example.test', full_name: 'Hana Santos', role: 'ADMIN', department_id: null });
+
 const HEADER = 'employee_id,full_name,email,department,birth_date,date_hired,mobile_number,job_title';
 const NEW = 'VMMC-26-0100,Carla Diaz,Carla.Diaz@Example.TEST,PUL,1991-12-20,2024-06-01,0917 555 0100,';
 
@@ -195,7 +197,7 @@ describe('staff list: people already in the system', () => {
 
   it.each([
     ['VMMC-26-0002,Ben Cruz,new.ben@example.test,PUL,1990-05-10,,,', 'has already signed up'],
-    ['VMMC-26-0003,Hilda Head,new.head@example.test,PUL,1990-05-10,,,', 'is a unit head or an administrator'],
+    ['VMMC-26-0003,Hilda Head,new.head@example.test,PUL,1990-05-10,,,', 'is a unit head'],
     ['VMMC-26-0004,Gina Lopez,new.gina@example.test,PUL,1990-05-10,,,', 'is not an active employee'],
   ])('never changes %s', (line, why) => {
     const out = analyse([line]);
@@ -205,6 +207,32 @@ describe('staff list: people already in the system', () => {
     expect(out.errors).toEqual([]);
     expect(messages(out.warnings)).toContain(why);
     expect(messages(out.warnings)).toContain('email');
+  });
+});
+
+describe('staff list: an administrator’s row', () => {
+  it.each([
+    ['a department that does not exist', 'VMMC-26-0005,Hana Santos,hana@example.test,Human Resources,1982-07-07,,,'],
+    ['no department at all', 'VMMC-26-0005,Hana Santos,hana@example.test,,1982-07-07,,,'],
+    ['other details of theirs changed', 'VMMC-26-0005,Hana S.,other@example.test,PUL,1982-07-07,,,'],
+  ])('is left alone with %s, and does not stop the rest of the file', (_case, line) => {
+    const out = analyse([line, NEW], { people: [ADMIN] });
+
+    expect(out.errors).toEqual([]);
+    expect(out.warnings).toContainEqual({
+      line: 2,
+      column: null,
+      message: 'Hana Santos (VMMC-26-0005) is an administrator, so the file leaves them as they are.',
+    });
+    expect(out.updates).toEqual([]);
+    expect(out.inserts.map((row) => row.employee_id)).toEqual(['VMMC-26-0100']);
+  });
+
+  it('still refuses another person who is given the administrator’s email', () => {
+    const out = analyse(['VMMC-26-0100,Carla Diaz,hana@example.test,PUL,1991-12-20,,,'], { people: [ADMIN] });
+
+    expect(messages(out.errors)).toContain('already belongs to Hana Santos');
+    expect(out.inserts).toEqual([]);
   });
 });
 

@@ -85,6 +85,17 @@ describe('ChangeRequestsService.create - employment status is a fixed list', () 
   });
 });
 
+describe('ChangeRequestsService.create - an administrator belongs to no department', () => {
+  it('refuses a department request from an administrator, and writes nothing', async () => {
+    const { service, calls } = build([]);
+
+    await expect(service.create(ADMIN, { fieldName: 'department_code', requestedValue: 'PUL', reason: 'x' })).rejects.toThrow(
+      new BadRequestException('Administrators do not belong to a department.'),
+    );
+    expect(calls).toEqual([]);
+  });
+});
+
 describe('ChangeRequestsService.approve', () => {
   it('writes the canonical status to the employee, then tells the requester', async () => {
     const { service, client, classifyChangeRequestDecided } = build([

@@ -1,5 +1,6 @@
-import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { assertRecordAccess } from '../common/assert-access';
+import { NOT_MONITORED_MESSAGE, SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { EmployeeContext } from '../auth/types/role';
 import { SupabaseService } from '../supabase/supabase.service';
 import { CreatePepLogDto } from './dto/create-pep-log.dto';
@@ -39,8 +40,9 @@ export class PepLogsService {
 
   async create(employeeId: string, dto: CreatePepLogDto) {
     const client = this.supabaseService.getClient();
-    const { data: employee } = await client.from('employees').select('id').eq('id', employeeId).maybeSingle();
+    const { data: employee } = await client.from('employees').select('id, role').eq('id', employeeId).maybeSingle();
     if (!employee) throw new NotFoundException('Employee not found.');
+    if (employee.role === SCREENING_EXEMPT_ROLE) throw new BadRequestException(NOT_MONITORED_MESSAGE);
 
     const { data, error } = await client
       .from('pep_logs')

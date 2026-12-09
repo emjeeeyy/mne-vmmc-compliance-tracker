@@ -31,8 +31,7 @@ function analyse(rows: TableRow[], ctx: ImportContext, existing: ExistingPreEmpl
   for (const row of rows) {
     const check = new RowChecker(row, ctx, out.errors);
     const before = out.errors.length;
-    // Pre-employment is a baseline for people assigned to high-risk areas, which administrators are not (common/screened.ts).
-    const person = check.person({ allowAdmin: false });
+    const person = check.person();
     const fit = check.yesNo('fit_for_duty');
     const clearedOn = check.day('cleared_on', { required: false, person });
     const result = check.text('screening_result', { required: false, max: 500 });
