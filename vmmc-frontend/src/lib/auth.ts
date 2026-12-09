@@ -122,14 +122,31 @@ export function setPasswordChangeRequired(required: boolean) {
 /** Fired on `window` after the stored user changes, so already-mounted UI (the navbar) can re-read it. */
 export const USER_UPDATED_EVENT = 'vmmc:user-updated'
 
-/** The session with the self-editable identity fields replaced (pure, so it can be unit-tested). */
-export function withUserUpdate(session: AuthSession, patch: Partial<Pick<AuthUser, 'fullName' | 'email'>>): AuthSession {
+/** The fields of the stored user that change while someone is signed in: the name and email a person edits, and the job title
+ * an administrator approves (so the header must be able to pick it up without a new sign-in). */
+export type UserPatch = Partial<Pick<AuthUser, 'fullName' | 'email' | 'jobTitle'>>
+
+/** The session with those fields replaced (pure, so it can be unit-tested). */
+export function withUserUpdate(session: AuthSession, patch: UserPatch): AuthSession {
   return { ...session, user: { ...session.user, ...patch } }
 }
 
-/** Call after a successful `PATCH /me/profile`. The navbar reads the name from the session shell written at login,
- * so without this it keeps showing the old name until the person logs out and back in. */
-export function updateUser(patch: Partial<Pick<AuthUser, 'fullName' | 'email'>>) {
+/**
+ * Does the header's job title need to change? `shown` is what it shows now ('' for none); `fromServer` is the title in
+ * `GET /me/profile`. Returns the patch for `updateUser`, or null when there is nothing to do. `undefined` (an older backend
+ * that sends no title) leaves the header alone instead of blanking it.
+ */
+export function jobTitleUpdate(shown: string, fromServer: string | null | undefined): { jobTitle: string | null } | null {
+  if (fromServer === undefined) return null
+  const next = (fromServer ?? '').trim()
+  if (next === shown.trim()) return null
+  return { jobTitle: next === '' ? null : next }
+}
+
+/** Call after a successful `PATCH /me/profile`, or when the server's copy turns out to differ. The navbar reads the name and
+ * title from the session shell written at login, so without this it keeps showing the old ones until the person logs out
+ * and back in. */
+export function updateUser(patch: UserPatch) {
   const session = readSession()
   if (!session) return
   sessionStorage.setItem(STORAGE_KEY, JSON.stringify(withUserUpdate(session, patch)))

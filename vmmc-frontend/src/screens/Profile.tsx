@@ -5,7 +5,9 @@ import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Lock, Smartphone, Shield, Activity, Check, User, LogOut, Clock, ChevronRight, ChevronLeft, X, Info, FileEdit, ShieldCheck, IdCard, RefreshCw, KeyRound, Download, Database, FileText, AlertCircle, UserCheck, Contact } from 'lucide-react'
 import { fadeRise } from '@/lib/motion'
-import { logout, getRole, getPreciseRole, getInitials, updateUser, type PreciseRole } from '@/lib/auth'
+import { logout, getRole, getPreciseRole, getInitials, getUser, jobTitleUpdate, updateUser, type PreciseRole } from '@/lib/auth'
+import { createLatestOnly } from '@/lib/latest-only'
+import { formInputClass } from '@/lib/form-classes'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { displayChangeValue, EMPLOYMENT_STATUS_OPTIONS } from '@/lib/employment-status'
 import { formatBirthDate, calculateAge, toCsv } from '@/lib/format'
@@ -291,9 +293,18 @@ export default function Profile() {
     setRole(getRole())
   }, [])
 
-  useEffect(() => {
+  /**
+   * Reads the saved profile into the page. Only the NEWEST read is applied (lib/latest-only.ts): the dev server runs every
+   * effect twice and "Try again" starts another, and an older answer landing late used to overwrite what the person had
+   * already typed into Account Settings (found on 9 December 2026, rows 64 and 82). A failed read is no longer silent: the
+   * Account Settings window says so and offers "Try again".
+   */
+  const loadProfile = () => {
+    const id = profileReads.current.start()
+    setProfileLoadFailed(false)
     api.get<{ fullName: string; email: string; phone: string | null; jobTitle: string | null; employeeId: string; birthDate: string; departmentName?: string | null }>('/me/profile')
       .then((data) => {
+        if (!profileReads.current.isLatest(id)) return
         setDepartmentName(data.departmentName ?? '')
         setDisplayName(data.fullName)
         setEmail(data.email)
@@ -303,8 +314,15 @@ export default function Profile() {
         setEmployeeId(data.employeeId)
         setBirthDate(data.birthDate)
         setProfileLoaded(true)
+        // The header keeps the title from the last sign-in; an approved title change shows up here (row 67).
+        const titleChange = jobTitleUpdate(getUser()?.jobTitle ?? '', data.jobTitle)
+        if (titleChange) updateUser(titleChange)
       })
-      .catch(() => {})
+      .catch(() => { if (profileReads.current.isLatest(id)) setProfileLoadFailed(true) })
+  }
+
+  useEffect(() => {
+    loadProfile()
     api.get<ActivityLogPage>(`/me/activity-logs?limit=${ACTIVITY_PAGE_SIZE}`)
       .then(page => { setActivityLogs(page.items); setActivityCursor(page.nextCursor) })
       .catch(err => setActivityError(apiErrorMessage(err, 'Could not load activity history.')))
@@ -392,6 +410,9 @@ export default function Profile() {
   /** True once the saved profile has come back from the server. Until then "no mobile number" would only mean "not loaded yet",
    * so the add-a-number prompt waits for this (a failed load leaves it false: better no prompt than a wrong one). */
   const [profileLoaded, setProfileLoaded] = useState(false)
+  /** The profile read failed (and no newer read has answered). The Account Settings window says so instead of showing empty boxes. */
+  const [profileLoadFailed, setProfileLoadFailed] = useState(false)
+  const profileReads = useRef(createLatestOnly())
   const [auditTrail, setAuditTrail] = useState<AuditTrailEntry[] | null>(null)
   const [auditTrailCursor, setAuditTrailCursor] = useState<ActivityLogCursor | null>(null)
   const [auditTrailLoadingMore, setAuditTrailLoadingMore] = useState(false)
@@ -926,7 +947,8 @@ export default function Profile() {
                       value={f.value}
                       onChange={e => f.onChange(e.target.value)}
                       placeholder="••••••••"
-                      style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 14, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
+                      className={formInputClass}
+                      style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 14, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', boxSizing: 'border-box', background: '#f8fafc' }}
                     />
                   </div>
                 ))}
@@ -1981,7 +2003,26 @@ export default function Profile() {
                 />
               )}
 
-              {activeModal === 'account' && !showEmailCodeStep && (
+              {/* The boxes appear only once the saved details have arrived. Before, a window opened on a slow connection showed empty
+                  boxes, Save answered "Enter your name.", and anything typed was wiped when the answer landed (row 64). */}
+              {activeModal === 'account' && !showEmailCodeStep && !profileLoaded && (
+                profileLoadFailed ? (
+                  <div role="alert" style={{ textAlign: 'center', padding: '8px 0 4px' }}>
+                    <p style={{ fontSize: 13, fontWeight: 700, color: '#c53030', lineHeight: 1.5, margin: '0 0 12px' }}>Could not load your details. Check your connection and try again.</p>
+                    <button
+                      type="button"
+                      onClick={loadProfile}
+                      style={{ minHeight: 44, padding: '0 22px', background: '#fff', color: '#047857', border: '1px solid #047857', borderRadius: 14, fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
+                    >
+                      Try again
+                    </button>
+                  </div>
+                ) : (
+                  <div role="status" style={{ textAlign: 'center', color: '#5f6b7d', fontSize: 12, padding: '20px 0' }}>Loading your details…</div>
+                )
+              )}
+
+              {activeModal === 'account' && !showEmailCodeStep && profileLoaded && (
                 <div>
                   {[
                     { id: 'acct-name', label: 'Display Name', value: displayName, onChange: setDisplayName, type: 'text', autoComplete: 'name', hint: '' },
@@ -1996,7 +2037,8 @@ export default function Profile() {
                         aria-describedby={f.hint ? `${f.id}-hint` : undefined}
                         value={f.value}
                         onChange={e => f.onChange(e.target.value)}
-                        style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
+                        className={formInputClass}
+                        style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', boxSizing: 'border-box', background: '#f8fafc' }}
                       />
                       {f.hint && <p id={`${f.id}-hint`} style={{ fontSize: 12, color: '#5f6b7d', lineHeight: 1.4, margin: '6px 0 0' }}>{f.hint}</p>}
                     </div>
@@ -2086,7 +2128,8 @@ export default function Profile() {
                       id="cr-field"
                       value={crFieldName}
                       onChange={e => { setCrFieldName(e.target.value); setCrRequestedValue('') }}
-                      style={{ width: '100%', padding: '12px 14px', minHeight: 44, border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
+                      className={formInputClass}
+                      style={{ width: '100%', padding: '12px 14px', minHeight: 44, border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', boxSizing: 'border-box', background: '#f8fafc' }}
                     >
                       {EDITABLE_FIELDS.filter(f => role !== 'admin' || f.value !== 'department_code').map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
                     </select>
@@ -2100,7 +2143,8 @@ export default function Profile() {
                         id="cr-value"
                         value={crRequestedValue}
                         onChange={e => setCrRequestedValue(e.target.value)}
-                        style={{ width: '100%', padding: '12px 14px', minHeight: 44, border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
+                        className={formInputClass}
+                        style={{ width: '100%', padding: '12px 14px', minHeight: 44, border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', boxSizing: 'border-box', background: '#f8fafc' }}
                       >
                         <option value="">Choose a status…</option>
                         {EMPLOYMENT_STATUS_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -2112,7 +2156,8 @@ export default function Profile() {
                         value={crRequestedValue}
                         onChange={e => setCrRequestedValue(e.target.value)}
                         placeholder={crFieldName === 'department_code' ? 'e.g. PUL' : ''}
-                        style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
+                        className={formInputClass}
+                        style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', boxSizing: 'border-box', background: '#f8fafc' }}
                       />
                     )}
                   </div>
@@ -2125,7 +2170,8 @@ export default function Profile() {
                       onChange={e => setCrReason(e.target.value)}
                       placeholder="Why does this need to change?"
                       rows={2}
-                      style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', resize: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
+                      className={formInputClass}
+                      style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', resize: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
                     />
                   </div>
 

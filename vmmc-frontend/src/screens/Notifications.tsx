@@ -161,7 +161,7 @@ function EscalationRow({ esc, busy, onAct }: { esc: Escalation; busy: boolean; o
           </button>
         )}
         {esc.status !== 'RESOLVED' && (
-          <button type="button" onClick={() => onAct(esc.id, 'resolve')} disabled={busy} aria-label={`Mark escalation for ${esc.employee.fullName} as resolved`}
+          <button type="button" onClick={() => onAct(esc.id, 'resolve')} disabled={busy} aria-label={`Mark Resolved, escalation for ${esc.employee.fullName}`}
             style={{ minHeight: 44, padding: '0 18px', border: 'none', borderRadius: 10, background: '#008541', color: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 700, cursor: busy ? 'default' : 'pointer', opacity: busy ? 0.6 : 1 }}
           >
             Mark Resolved

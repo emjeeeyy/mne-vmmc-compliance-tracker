@@ -5,7 +5,7 @@ import Link from 'next/link'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Bell, ChevronDown, CircleUserRound, LogOut } from 'lucide-react'
 import { api } from '@/lib/api'
-import { getInitials } from '@/lib/auth'
+import { getInitials, jobTitleUpdate, updateUser } from '@/lib/auth'
 import { useDismiss } from '@/lib/useDismiss'
 
 const itemStyle = {
@@ -21,6 +21,9 @@ const itemStyle = {
  *
  * The section's NAME is not in the session (only its id is), so it is read from `GET /me/profile` each time the menu opens.
  * If that fails, or an older backend does not send it, the line is simply left out.
+ *
+ * The same read also refreshes the job title in the pill: the session keeps the title from the last sign-in, so after an
+ * administrator approved a title change the pill showed the old one until the person signed in again.
  */
 export default function ProfileMenu({
   role,
@@ -45,6 +48,9 @@ export default function ProfileMenu({
   const triggerRef = useRef<HTMLButtonElement>(null)
   const menuId = useId()
   const [section, setSection] = useState('')
+  // The title the pill shows right now, readable from inside the effect below without making it run again on every change.
+  const shownTitle = useRef(jobTitle)
+  shownTitle.current = jobTitle
 
   useDismiss(open, onClose, containerRef, triggerRef)
 
@@ -52,9 +58,12 @@ export default function ProfileMenu({
     if (!open) return
     let active = true
     api
-      .get<{ departmentName?: string | null }>('/me/profile')
+      .get<{ departmentName?: string | null; jobTitle?: string | null }>('/me/profile')
       .then((data) => {
-        if (active) setSection(data?.departmentName ?? '')
+        if (!active) return
+        setSection(data?.departmentName ?? '')
+        const change = jobTitleUpdate(shownTitle.current, data?.jobTitle)
+        if (change) updateUser(change)
       })
       .catch(() => {
         // Deliberate: the section line is a nicety, so a failed read just leaves it out (or keeps the last one we had).

@@ -269,7 +269,10 @@ export default function Login() {
   const signupPrompt = (
     <div style={{ textAlign: 'center', marginBottom: 26, fontSize: 12, color: '#4a5568', fontWeight: 600 }}>
       Need an account?{' '}
-      <button onClick={() => router.push('/signup')} style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', color: '#047857', fontWeight: 800, textDecoration: 'underline' }}>
+      {/* On a phone the tap area is 44px tall: the padding adds the height and the negative margin gives it back, so the sentence
+          does not move. Both go back to nothing from `sm`, where a mouse needs no such area. The padding is in the class,
+          not in `style`, because an inline `padding` would beat it. */}
+      <button onClick={() => router.push('/signup')} className="inline-block px-0 py-[13px] -my-[13px] sm:py-0 sm:my-0" style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#047857', fontWeight: 800, textDecoration: 'underline' }}>
         Create one here
       </button>
     </div>
@@ -302,7 +305,7 @@ export default function Login() {
     <>
       <p style={{ fontSize: 12, color: '#4a5568', textAlign: 'center', marginBottom: 32, lineHeight: 1.6, fontWeight: 500, letterSpacing: '0.04em', textTransform: 'uppercase' }}>
         Read the{' '}
-        <Link href="/privacy" style={{ fontWeight: 800, color: '#1f3151', textDecoration: 'underline' }}>PRIVACY NOTICE</Link>
+        <Link href="/privacy" className="inline-block py-[13px] -my-[13px] sm:py-0 sm:my-0" style={{ fontWeight: 800, color: '#1f3151', textDecoration: 'underline' }}>PRIVACY NOTICE</Link>
         {' '}to understand how account, health, and security information is handled.
       </p>
       <div style={{ textAlign: 'center' }}>

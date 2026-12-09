@@ -8,6 +8,7 @@ import { SkeletonIconRow, SkeletonRegion } from '@/components/Skeleton'
 import { getRole } from '@/lib/auth'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { sectionLabel, todayInManila } from '@/lib/format'
+import { formInputClass } from '@/lib/form-classes'
 import { uploadCategoryFrom, type UploadCategory } from '@/lib/dashboard-extras'
 import { afterNewSubmission, categoryOf, isOpenRejection } from '@/lib/document-history'
 import DocumentRowActions, { QUIET_REJECTED } from '@/components/DocumentRowActions'
@@ -138,7 +139,6 @@ function shortDate(dateStr: string) {
 // the mockup's #c6c6c6 to #767676 so they meet WCAG AA contrast.
 const formLabelStyle = { display: 'block' as const, fontFamily: 'Poppins,sans-serif', fontSize: 14, fontWeight: 500, color: '#454545', marginBottom: 8 }
 const formInputStyle = { width: '100%', height: 44, padding: '0 18px', border: '1px solid #ebebeb', borderRadius: 12, background: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 14, color: '#454545', boxSizing: 'border-box' as const }
-const formInputClass = 'outline-none placeholder:text-[#767676] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#006042]'
 
 /** Native <select> in the mockup's input styling, with the mockup's chevron drawn on top. */
 function FormSelect({ id, value, onChange, placeholder, children }: { id: string; value: string; onChange: (v: string) => void; placeholder?: string; children: ReactNode }) {

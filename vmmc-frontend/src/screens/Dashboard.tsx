@@ -509,9 +509,11 @@ export default function Dashboard() {
 
               <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr 1fr', gap: 10, marginBottom: 16 }}>
                 {[
-                  { label: 'Highest', month: adminStats.highest.label, value: `${adminStats.highest.value}%`, color: '#008d46' },
+                  // 18px figures are "normal" text to WCAG (large starts at 24px, or 18.66px bold), so they need 4.5:1 on white:
+                  // #008d46 is 4.29 and #e53e3e is 4.13. The desktop figures are 24px and keep the brand colours.
+                  { label: 'Highest', month: adminStats.highest.label, value: `${adminStats.highest.value}%`, color: '#047857' },
                   { label: 'Average', month: null, value: `${adminStats.average}%`, color: '#2b6cb0' },
-                  { label: 'Lowest', month: adminStats.lowest.label, value: `${adminStats.lowest.value}%`, color: '#e53e3e' },
+                  { label: 'Lowest', month: adminStats.lowest.label, value: `${adminStats.lowest.value}%`, color: '#c53030' },
                 ].map((s, i) => (
                   <motion.div key={s.label} custom={3 + i} variants={fadeRise} initial="hidden" animate="visible" style={{ background: '#fff', borderRadius: 16, padding: '14px 12px', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', textAlign: 'center' }}>
                     <div style={{ fontSize: 12, color: '#5f6b7d', fontWeight: 700, letterSpacing: '0.04em', textTransform: 'uppercase', marginBottom: 4 }}>{s.label}</div>
@@ -532,7 +534,7 @@ export default function Dashboard() {
                         <span style={{ fontSize: 12, fontWeight: 700, color: '#1f3151' }}>{d.label}</span>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
                           {delta !== null && (
-                            <span style={{ display: 'flex', alignItems: 'center', gap: 2, fontSize: 12, fontWeight: 700, color: delta >= 0 ? '#38a169' : '#e53e3e' }}>
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 2, fontSize: 12, fontWeight: 700, color: delta >= 0 ? '#047857' : '#c53030' }}>
                               {delta >= 0 ? '▲' : '▼'} {Math.abs(delta)}%
                             </span>
                           )}
@@ -763,7 +765,7 @@ export default function Dashboard() {
                         <span style={{ fontSize: 13, fontWeight: 700, color: '#1f3151' }}>{d.label}</span>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 12 }}>
                           {delta !== null && (
-                            <span style={{ display: 'flex', alignItems: 'center', gap: 2, fontSize: 12, fontWeight: 700, color: delta >= 0 ? '#38a169' : '#e53e3e' }}>
+                            <span style={{ display: 'flex', alignItems: 'center', gap: 2, fontSize: 12, fontWeight: 700, color: delta >= 0 ? '#047857' : '#c53030' }}>
                               {delta >= 0 ? '▲' : '▼'} {Math.abs(delta)}%
                             </span>
                           )}
