@@ -299,4 +299,8 @@ A pass on 9 December 2026 finished the **staff role** in one run, then tested it
 | How tri-channel notifications work without costing money in a demo | Backend doc §6 |
 | What actually broke under concurrent load, and how it was found | This doc §7, then backend doc §9 |
 | How to actually build a new feature across both repos | This doc §4 |
+| How the unit head's cards decide Cleared / Due Soon / Overdue | Backend doc, the Modules Registry section (`common/clearance-bucket.ts`), then frontend doc §8 (the unit head's section registry) |
+| Where the unit head's dashboard counts come from (and why they match the registry) | Backend doc §5.5 ("Who is sent what", `dashboard/section-overview.ts`), then frontend doc §8 (the unit head's dashboard panel) |
+| How a unit head sees their own submissions, and how the staff record window keeps the keyboard promise | Frontend doc §8 (the unit head's two views; the staff record window), then "One keyboard rule for every window" |
+| How a unit head learns of an escalation and acknowledges it (the card, the wait, the bell's link, a failure said out loud) | Frontend doc §8 (the unit head's escalations card), then backend doc §5.5 for where the escalation comes from |
 | The original requirements-vs-mock conflicts and how each was resolved | `VMMC_TBDOTS_BuildSpec.md` §3 |
