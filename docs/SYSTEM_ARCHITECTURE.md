@@ -211,6 +211,8 @@ Three roles exist system-wide: `STAFF`, `UNIT_HEAD`, `ADMIN`. The frontend and b
 - Coarse: `@Roles('ADMIN')` on routes that are flatly role-restricted.
 - Fine-grained: in-handler checks (`assertRecordAccess`) that compare the *target* record's owner/department against the *caller's* identity — this is what stops a UNIT_HEAD from widening their own department-scoped view by editing a query string, and it's specifically what the audit interceptor is watching for (backend docs §10) when it logs a blocked cross-employee read.
 
+An administrator operates the system and is not monitored by it: no exam, immunization, exposure or pre-employment record, no document upload of their own, and no department (the database requires one for the other two roles only). Backend docs §4.
+
 ---
 
 ## 6 · Security & compliance posture

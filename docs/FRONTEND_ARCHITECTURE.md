@@ -97,6 +97,8 @@ getPreciseRole(): 'STAFF' | 'UNIT_HEAD' | 'ADMIN' | null   // the real backend-c
 
 **The page an email button asked for survives signing in (`lib/return-to.ts`, 9 December 2026).** The sign-in shell lives in `sessionStorage`, which is per tab, so a link opened from an email is never signed in. The guard now remembers the page before sending the person to `/login`, and sign-in (or the first password change) opens it instead of the dashboard. It is kept in storage, not in the address, and only the five signed-in pages are accepted both when saving and when reading, so there is no redirect for a crafted link to abuse. `logout()` forgets it.
 
+**An administrator has no records of their own (9 December 2026).** The backend enforces it (backend docs §4); the screens only stop offering it. `Upload.tsx` keeps the role unknown (`null`) and renders nothing until the session is read: it used to start as `staff`, so an administrator saw the upload form for a moment and the page asked for their own documents. Profile leaves out the department and APE schedule tiles for an administrator, and “Request a Change” offers them no department. `AuthUser.departmentId` is `string | null`.
+
 ---
 
 ## 5 · The API client — built for a bad connection on purpose
