@@ -1,6 +1,6 @@
 'use client'
 
-import { useCallback, useEffect, useId, useRef, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
+import { useCallback, useEffect, useId, useState, type CSSProperties, type FormEvent, type ReactNode } from 'react'
 import { createPortal } from 'react-dom'
 import { motion } from 'framer-motion'
 import { Check, ChevronDown, Printer, Search, X } from 'lucide-react'
@@ -8,6 +8,7 @@ import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { SkeletonBlock, SkeletonLine, SkeletonRegion } from '@/components/Skeleton'
 import { clearanceFormError, clearanceRequest, MAX_CLEARANCE_NOTE_LENGTH } from '@/lib/clearance'
 import { todayInManila } from '@/lib/format'
+import { useDialogFocus } from '@/lib/useDialogFocus'
 import { formInputClass } from '@/lib/form-classes'
 import {
   cxrText,
@@ -28,7 +29,6 @@ import {
 } from '@/lib/registry'
 
 const GREEN = '#006042'
-const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])'
 
 export function apiMessage(err: unknown, fallback: string) {
   if (err instanceof ApiError) return err.message || fallback
@@ -40,29 +40,7 @@ export function apiMessage(err: unknown, fallback: string) {
  * globals.css). Focus moves into the dialog and is trapped there, Escape closes it, and focus goes back to
  * whatever opened it. */
 export function ModalShell({ labelId, onClose, maxWidth, busy, children }: { labelId: string; onClose: () => void; maxWidth: number; busy?: boolean; children: ReactNode }) {
-  const dialogRef = useRef<HTMLDivElement>(null)
-
-  useEffect(() => {
-    const opener = document.activeElement as HTMLElement | null
-    dialogRef.current?.focus({ preventScroll: true })
-    return () => opener?.focus?.()
-  }, [])
-
-  useEffect(() => {
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape' && !busy) { onClose(); return }
-      if (e.key !== 'Tab' || !dialogRef.current) return
-      const items = [...dialogRef.current.querySelectorAll<HTMLElement>(FOCUSABLE)].filter((el) => el.offsetParent !== null)
-      if (items.length === 0) return
-      const first = items[0]
-      const last = items[items.length - 1]
-      const active = document.activeElement
-      if (e.shiftKey && (active === first || active === dialogRef.current)) { e.preventDefault(); last.focus() }
-      else if (!e.shiftKey && active === last) { e.preventDefault(); first.focus() }
-    }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose, busy])
+  const dialogRef = useDialogFocus<HTMLDivElement>({ onClose, busy })
 
   return createPortal(
     <motion.div className="print-portal" initial={{ opacity: 0 }} animate={{ opacity: 1 }} transition={{ duration: 0.2 }}

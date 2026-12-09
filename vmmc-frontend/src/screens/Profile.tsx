@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Lock, Smartphone, Shield, Activity, Check, User, LogOut, Clock, ChevronRight, ChevronLeft, X, Info, FileEdit, ShieldCheck, IdCard, RefreshCw, KeyRound, Download, Database, FileText, AlertCircle, UserCheck, Contact } from 'lucide-react'
 import { fadeRise } from '@/lib/motion'
 import { logout, getRole, getPreciseRole, getInitials, getUser, jobTitleUpdate, updateUser, type PreciseRole } from '@/lib/auth'
 import { createLatestOnly } from '@/lib/latest-only'
+import { useDialogFocus } from '@/lib/useDialogFocus'
 import { formInputClass } from '@/lib/form-classes'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { displayChangeValue, EMPLOYMENT_STATUS_OPTIONS } from '@/lib/employment-status'
@@ -385,6 +386,7 @@ export default function Profile() {
   }
 
   const [adminPrivacyView, setAdminPrivacyView] = useState<AdminPrivacyView>('list')
+  const pwId = useId() // prefix for the admin password boxes, so each label can be tied to its box (phone and desktop forms both exist in the page)
   const [currentPassword, setCurrentPassword] = useState('')
   const [newPassword, setNewPassword] = useState('')
   const [confirmPassword, setConfirmPassword] = useState('')
@@ -649,17 +651,8 @@ export default function Profile() {
     previousModal.current = activeModal
   }, [activeModal])
 
-  useEffect(() => {
-    if (!activeModal) return
-    const handleKeyDown = (event: KeyboardEvent) => {
-      if (event.key === 'Escape') {
-        setActiveModal(null)
-        setPrivacyView('list')
-      }
-    }
-    document.addEventListener('keydown', handleKeyDown)
-    return () => document.removeEventListener('keydown', handleKeyDown)
-  }, [activeModal])
+  // The window's keyboard behaviour (focus in, Tab kept inside, Escape, focus back): lib/useDialogFocus.ts.
+  const dialogRef = useDialogFocus<HTMLDivElement>({ open: activeModal !== null, onClose: closeModal, contentKey: activeModal === 'privacy' ? `privacy:${privacyView}` : (activeModal ?? '') })
 
   const removeDevice = async (id: string) => {
     setDevices(prev => prev.filter(d => d.id !== id))
@@ -936,13 +929,14 @@ export default function Profile() {
                   Update the password used to sign in to your Admin account.
                 </p>
                 {[
-                  { label: 'Current Password', value: currentPassword, onChange: setCurrentPassword },
-                  { label: 'New Password', value: newPassword, onChange: setNewPassword },
-                  { label: 'Confirm New Password', value: confirmPassword, onChange: setConfirmPassword },
+                  { id: `${pwId}-phone-current`, label: 'Current Password', value: currentPassword, onChange: setCurrentPassword },
+                  { id: `${pwId}-phone-new`, label: 'New Password', value: newPassword, onChange: setNewPassword },
+                  { id: `${pwId}-phone-confirm`, label: 'Confirm New Password', value: confirmPassword, onChange: setConfirmPassword },
                 ].map(f => (
                   <div key={f.label} style={{ marginBottom: 16 }}>
-                    <label style={{ display: 'block', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#5f6b7d', marginBottom: 6 }}>{f.label}</label>
+                    <label htmlFor={f.id} style={{ display: 'block', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#5f6b7d', marginBottom: 6 }}>{f.label}</label>
                     <input
+                      id={f.id}
                       type="password"
                       value={f.value}
                       onChange={e => f.onChange(e.target.value)}
@@ -953,12 +947,12 @@ export default function Profile() {
                   </div>
                 ))}
                 {pwAttempted && pwErrorMessage && (
-                  <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 12, fontWeight: 700, color: '#c53030', marginBottom: 16 }}>
+                  <motion.p role="alert" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 12, fontWeight: 700, color: '#c53030', marginBottom: 16 }}>
                     {pwErrorMessage}
                   </motion.p>
                 )}
                 {pwAttempted && !pwErrorMessage && pwServerError && (
-                  <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 12, fontWeight: 700, color: '#c53030', marginBottom: 16 }}>
+                  <motion.p role="alert" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 12, fontWeight: 700, color: '#c53030', marginBottom: 16 }}>
                     {pwServerError}
                   </motion.p>
                 )}
@@ -1324,26 +1318,26 @@ export default function Profile() {
                       </p>
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-5" style={{ marginBottom: 20 }}>
                         {[
-                          { label: 'Current Password', value: currentPassword, onChange: setCurrentPassword },
-                          { label: 'New Password', value: newPassword, onChange: setNewPassword },
+                          { id: `${pwId}-desk-current`, label: 'Current Password', value: currentPassword, onChange: setCurrentPassword },
+                          { id: `${pwId}-desk-new`, label: 'New Password', value: newPassword, onChange: setNewPassword },
                         ].map(f => (
                           <div key={f.label}>
-                            <label style={{ display: 'block', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#5f6b7d', marginBottom: 8 }}>{f.label}</label>
-                            <input type="password" value={f.value} onChange={e => f.onChange(e.target.value)} placeholder="••••••••" className={formInputClass} style={inputStyle} onFocus={focusInput} onBlur={blurInput} />
+                            <label htmlFor={f.id} style={{ display: 'block', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#5f6b7d', marginBottom: 8 }}>{f.label}</label>
+                            <input id={f.id} type="password" value={f.value} onChange={e => f.onChange(e.target.value)} placeholder="••••••••" className={formInputClass} style={inputStyle} onFocus={focusInput} onBlur={blurInput} />
                           </div>
                         ))}
                       </div>
                       <div style={{ marginBottom: 24, maxWidth: 320 }}>
-                        <label style={{ display: 'block', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#5f6b7d', marginBottom: 8 }}>Confirm New Password</label>
-                        <input type="password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} placeholder="••••••••" className={formInputClass} style={inputStyle} onFocus={focusInput} onBlur={blurInput} />
+                        <label htmlFor={`${pwId}-desk-confirm`} style={{ display: 'block', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#5f6b7d', marginBottom: 8 }}>Confirm New Password</label>
+                        <input id={`${pwId}-desk-confirm`} type="password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} placeholder="••••••••" className={formInputClass} style={inputStyle} onFocus={focusInput} onBlur={blurInput} />
                       </div>
                       {pwAttempted && pwErrorMessage && (
-                        <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 12, fontWeight: 700, color: '#c53030', marginBottom: 20 }}>
+                        <motion.p role="alert" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 12, fontWeight: 700, color: '#c53030', marginBottom: 20 }}>
                           {pwErrorMessage}
                         </motion.p>
                       )}
                       {pwAttempted && !pwErrorMessage && pwServerError && (
-                        <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 12, fontWeight: 700, color: '#c53030', marginBottom: 20 }}>
+                        <motion.p role="alert" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 12, fontWeight: 700, color: '#c53030', marginBottom: 20 }}>
                           {pwServerError}
                         </motion.p>
                       )}
@@ -1757,9 +1751,11 @@ export default function Profile() {
               transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
               role="dialog"
               aria-modal="true"
+              ref={dialogRef}
               aria-labelledby="profile-modal-title"
               tabIndex={-1}
               style={{
+                outline: 'none', // focused by code when it opens, never a Tab stop
                 background: '#fff',
                 borderRadius: 24,
                 width: activeModal === 'activity' ? 'calc(100vw - 48px)' : '100%',

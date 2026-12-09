@@ -1,12 +1,13 @@
 'use client'
 
-import { useEffect, useRef, useState, type ReactNode } from 'react'
+import { useEffect, useState, type ReactNode } from 'react'
 import { motion } from 'framer-motion'
 import { FileCheck, FileText, X, Clock, Eye, Check, User, Building2, Folder, FlaskConical, CalendarDays, ShieldCheck, ChevronDown, ExternalLink } from 'lucide-react'
 import { fadeRise } from '@/lib/motion'
 import { SkeletonBlock, SkeletonRegion, SkeletonTableRows, type SkeletonColumn } from '@/components/Skeleton'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { todayInManila } from '@/lib/format'
+import { useDialogFocus } from '@/lib/useDialogFocus'
 import { formInputClass } from '@/lib/form-classes'
 import { hasPrefill, initialResults, resultPayload, reviewResultError, type ReviewResults } from '@/lib/review-results'
 import { COMMON_VACCINES, QUARTERS, doseError, dosePayload, initialDose, type DoseForm } from '@/lib/review-dose'
@@ -298,7 +299,7 @@ export function VerificationModal({ item, initialAction, signatureId, onClose, o
   const setDoseField = <K extends keyof DoseForm>(key: K) => (value: DoseForm[K]) => { setDose(d => ({ ...d, [key]: value })); setError('') }
   const [saving, setSaving] = useState(false)
   const [error, setError] = useState('')
-  const dialogRef = useRef<HTMLDivElement>(null)
+  const dialogRef = useDialogFocus<HTMLDivElement>({ onClose, busy: saving })
 
   useEffect(() => {
     let cancelled = false
@@ -307,14 +308,6 @@ export function VerificationModal({ item, initialAction, signatureId, onClose, o
       .catch(() => { if (!cancelled) setFileState('error') })
     return () => { cancelled = true }
   }, [item.id])
-
-  useEffect(() => {
-    // Focus the window itself, not the notes box: focusing a textarea scrolls it into view and, on a phone, raises the keyboard.
-    dialogRef.current?.focus({ preventScroll: true })
-    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape' && !saving) onClose() }
-    document.addEventListener('keydown', onKey)
-    return () => document.removeEventListener('keydown', onKey)
-  }, [onClose, saving])
 
   const reject = action === 'reject'
   const save = async () => {
