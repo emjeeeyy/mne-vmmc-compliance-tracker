@@ -1,126 +1,88 @@
 /**
- * Phase 11 SQA — 50-concurrent-user stress test (buildspec §11 done-when).
+ * Stress test (Chapter 3 §3.6.2): many signed-in users opening their screens at the same moment.
+ * Target: typical answers under 3s with 50 to 300 users; fail on any answer over 10s or any error.
  *
- * Two phases:
- *  1. Sequentially authenticate the seeded demo accounts once each — a real 50-concurrent-user
- *     scenario is 50 different already-signed-in people, not 50 simultaneous fresh sign-ins
- *     against a handful of shared demo accounts. Doing this concurrently instead trips Supabase
- *     Auth's own sign-in abuse-rate-limiting on repeated attempts for the same identity, which is
- *     Supabase Auth infra behavior, not the backend under test.
- *  2. Fire `concurrency` concurrent authenticated request "sessions" (round-robin over the
- *     pre-authenticated tokens) against the heaviest real endpoints, measuring latency — this is
- *     the actual thing the buildspec's <3s / fail->10s target is about.
+ * Signing in needs an emailed code, so the script does not sign in. Give it the access tokens of test accounts that are
+ * already signed in (a real load is many people already signed in, not many simultaneous sign-ins):
  *
- * All requests go through the same @supabase/supabase-js REST client the app always uses, which
- * talks to Supabase's pooled PostgREST gateway (no direct Postgres connection exists in this
- * codebase to route around the pooler).
+ *   STRESS_STAFF_TOKEN=... STRESS_ADMIN_TOKEN=... npx ts-node scripts/stress-test.ts [users] [baseUrl]
  *
- * Usage: npx ts-node scripts/stress-test.ts [concurrency] [baseUrl]
+ * One user in ten is an administrator. It only reads, but every request is written to the audit log, which cannot be
+ * cleared. The server allows 120 requests a minute per route from one address (app.module.ts), so more than 120 users
+ * from one computer need that limit raised on the server being tested, or the answers are refusals (429).
  */
-import * as dotenv from 'dotenv';
-dotenv.config({ quiet: true } as never);
-
-const CONCURRENCY = Number(process.argv[2] ?? 50);
+const USERS = Number(process.argv[2] ?? 50);
 const BASE_URL = process.argv[3] ?? 'http://localhost:8443/api';
 const SLOW_THRESHOLD_MS = 3000;
 const FAIL_THRESHOLD_MS = 10000;
 
-const DEMO_PASSWORD = process.env.SEED_DEMO_PASSWORD ?? 'Vmmc@2026!';
-const STAFF_IDS = Array.from({ length: 20 }, (_, i) => {
-  const n = i + 1;
-  let yearPrefix = '25';
-  if (n <= 5) yearPrefix = '23';
-  else if (n <= 12) yearPrefix = '24';
-  return `VMMC-${yearPrefix}-${String(n).padStart(4, '0')}`;
-});
+const SCREENS = {
+  staff: ['/dashboard/overview', '/me/compliance-summary', '/me/documents', '/me/notifications'],
+  admin: ['/dashboard/overview', '/registry/ape', '/review-queue', '/me/notifications'],
+};
 
 interface Timing {
   label: string;
   ms: number;
-  ok: boolean;
-  status?: number;
+  status: number;
 }
 
-async function timed(label: string, fn: () => Promise<Response>): Promise<Timing> {
+async function timed(label: string, url: string, token: string): Promise<Timing> {
   const start = Date.now();
   try {
-    const res = await fn();
-    return { label, ms: Date.now() - start, ok: res.ok, status: res.status };
+    const res = await fetch(url, { headers: { Authorization: `Bearer ${token}` } });
+    await res.arrayBuffer(); // the answer is not "received" until its body is
+    return { label, ms: Date.now() - start, status: res.status };
   } catch {
-    return { label, ms: Date.now() - start, ok: false, status: -1 };
+    return { label, ms: Date.now() - start, status: -1 };
   }
-}
-
-async function loginOnce(employeeId: string): Promise<string | null> {
-  const portal = employeeId === 'VMMC-23-0001' ? 'admin' : 'staff';
-  const res = await fetch(`${BASE_URL}/auth/login`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ employeeId, password: DEMO_PASSWORD, portal }),
-  });
-  if (!res.ok) {
-    console.error(`login failed for ${employeeId}: ${res.status} ${(await res.text().catch(() => '')).slice(0, 200)}`);
-    return null;
-  }
-  const { accessToken } = (await res.json()) as { accessToken: string };
-  return accessToken;
-}
-
-async function runSession(token: string): Promise<Timing[]> {
-  const auth = { Authorization: `Bearer ${token}` };
-  return Promise.all([
-    timed('dashboard-overview', () => fetch(`${BASE_URL}/dashboard/overview`, { headers: auth })),
-    timed('compliance-summary', () => fetch(`${BASE_URL}/me/compliance-summary`, { headers: auth })),
-    timed('me-documents', () => fetch(`${BASE_URL}/me/documents`, { headers: auth })),
-    timed('me-notifications', () => fetch(`${BASE_URL}/me/notifications`, { headers: auth })),
-  ]);
 }
 
 async function main() {
-  console.log(`Phase 1: authenticating ${STAFF_IDS.length} seeded demo accounts (sequentially)...`);
-  const tokens: string[] = [];
-  for (const id of STAFF_IDS) {
-    const token = await loginOnce(id);
-    if (token) tokens.push(token);
-  }
-  console.log(`Authenticated ${tokens.length}/${STAFF_IDS.length} accounts.\n`);
-  if (tokens.length === 0) {
-    console.error('No accounts authenticated — aborting.');
-    process.exit(1);
+  const staffToken = process.env.STRESS_STAFF_TOKEN;
+  const adminToken = process.env.STRESS_ADMIN_TOKEN;
+  if (!staffToken || !adminToken) {
+    console.error('Set STRESS_STAFF_TOKEN and STRESS_ADMIN_TOKEN (see the comment at the top of this script).');
+    process.exit(2);
   }
 
-  console.log(`Phase 2: ${CONCURRENCY} concurrent authenticated sessions against ${BASE_URL}`);
+  console.log(`${USERS} users at once against ${BASE_URL}`);
   const start = Date.now();
-  const sessions = Array.from({ length: CONCURRENCY }, (_, i) => tokens[i % tokens.length]);
-  const results = await Promise.all(sessions.map((token) => runSession(token)));
-  const wallClockMs = Date.now() - start;
+  const all = (
+    await Promise.all(
+      Array.from({ length: USERS }, (_, i) => {
+        const role = i % 10 === 9 ? 'admin' : 'staff';
+        const token = role === 'admin' ? adminToken : staffToken;
+        return Promise.all(SCREENS[role].map((path) => timed(`${role} ${path}`, `${BASE_URL}${path}`, token)));
+      }),
+    )
+  ).flat();
+  const seconds = (Date.now() - start) / 1000;
 
-  const all = results.flat();
-  const failed = all.filter((t) => !t.ok);
-  const slow = all.filter((t) => t.ok && t.ms > SLOW_THRESHOLD_MS && t.ms <= FAIL_THRESHOLD_MS);
-  const tooSlow = all.filter((t) => t.ok && t.ms > FAIL_THRESHOLD_MS);
-  const times = all.filter((t) => t.ok).map((t) => t.ms).sort((a, b) => a - b);
-  const p50 = times[Math.floor(times.length * 0.5)] ?? 0;
-  const p95 = times[Math.floor(times.length * 0.95)] ?? 0;
-  const max = times[times.length - 1] ?? 0;
-
-  console.log(`\nTotal requests: ${all.length} (${CONCURRENCY} sessions x 4 requests each)`);
-  console.log(`Wall-clock time for all ${CONCURRENCY} concurrent sessions: ${wallClockMs}ms`);
-  console.log(`Failed requests: ${failed.length}`);
+  const failed = all.filter((t) => t.status < 200 || t.status >= 300);
+  const times = all.map((t) => t.ms).sort((a, b) => a - b);
+  const at = (share: number) => times[Math.min(times.length - 1, Math.floor(times.length * share))] ?? 0;
+  const summary = {
+    users: USERS,
+    requests: all.length,
+    seconds: Number(seconds.toFixed(1)),
+    requestsPerSecond: Number((all.length / seconds).toFixed(1)),
+    failed: failed.length,
+    over3s: times.filter((ms) => ms > SLOW_THRESHOLD_MS).length,
+    over10s: times.filter((ms) => ms > FAIL_THRESHOLD_MS).length,
+    medianMs: at(0.5),
+    p95Ms: at(0.95),
+    slowestMs: times[times.length - 1] ?? 0,
+  };
   if (failed.length > 0) {
-    const byStatus = new Map<string, number>();
-    for (const f of failed) {
-      const key = `${f.label}:${f.status}`;
-      byStatus.set(key, (byStatus.get(key) ?? 0) + 1);
-    }
-    console.log('  Failure breakdown (label:status -> count):', Object.fromEntries(byStatus));
+    const byStatus: Record<string, number> = {};
+    for (const f of failed) byStatus[`${f.label}:${f.status}`] = (byStatus[`${f.label}:${f.status}`] ?? 0) + 1;
+    console.log('Failures (screen:status -> count):', byStatus);
   }
-  console.log(`Requests over ${SLOW_THRESHOLD_MS}ms (but under fail threshold): ${slow.length}`);
-  console.log(`Requests over the ${FAIL_THRESHOLD_MS}ms fail threshold: ${tooSlow.length}`);
-  console.log(`p50: ${p50}ms | p95: ${p95}ms | max: ${max}ms`);
+  console.log('RESULT ' + JSON.stringify(summary));
 
-  const pass = failed.length === 0 && tooSlow.length === 0;
-  console.log(`\n${pass ? 'PASS' : 'FAIL'} — buildspec target: 50 concurrent sessions, <3s typical, fail only above 10s.`);
+  const pass = summary.failed === 0 && summary.over10s === 0;
+  console.log(pass ? 'PASS: no errors and nothing over 10s' : 'FAIL: errors or answers over 10s');
   process.exit(pass ? 0 : 1);
 }
 
