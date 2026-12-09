@@ -171,6 +171,18 @@ describe('ImmunizationsService: the same dose twice (HANDOFF row 30)', () => {
     expect(db.all('immunizations')).toHaveLength(1);
   });
 
+  it('names the vaccine tidily in the message, however many spaces it was typed with', async () => {
+    const { service } = build();
+    await service.create('emp-ana', dto);
+
+    await expect(service.create('emp-ana', { ...dto, vaccineType: '  hepatitis   b ' })).rejects.toThrow(
+      new ConflictException('Dose 1 of hepatitis b given on 2026-03-15 is already recorded for this person.'),
+    );
+    await expect(
+      service.createFromDocument('emp-ana', 'doc-1', { vaccine_type: ' HEPATITIS    B', dose: 1, administered_date: '2026-03-15', next_due_date: null, quarter: null }),
+    ).rejects.toThrow(new ConflictException('Dose 1 of HEPATITIS B given on 2026-03-15 is already recorded for this person.'));
+  });
+
   it('two clicks at the same moment record it once', async () => {
     const { db, service } = build();
 

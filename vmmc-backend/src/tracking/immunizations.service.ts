@@ -28,7 +28,8 @@ export interface DoseFields {
 
 /** Said when the database refuses a dose it already has (migration 20261210010000_immunization_dose_unique.sql). */
 const alreadyRecorded = (vaccine: string, dose: number, date: string) =>
-  new ConflictException(`Dose ${dose} of ${vaccine} given on ${date} is already recorded for this person.`);
+  // The vaccine as typed can carry extra spaces; the message names it tidily.
+  new ConflictException(`Dose ${dose} of ${vaccine.replace(/\s+/g, ' ').trim()} given on ${date} is already recorded for this person.`);
 
 @Injectable()
 export class ImmunizationsService {
