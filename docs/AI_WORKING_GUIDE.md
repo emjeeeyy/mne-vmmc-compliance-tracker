@@ -116,6 +116,9 @@ Each phase is one or more approvals, one item at a time.
    stale seed data, splitting `Profile.tsx`, the live row-level-security check.
 9. **Any time:** the client meeting (rows 2, 3, 6, 11, 27) and the paper and manuals (rows 4, 5, 7) before the defence.
    Phase 2 ideas (row 16) only if the project owner or the client asks.
+10. **Last, the project owner’s order (9 December 2026): the speed work and the stress test** (row 75): fewer trips to
+   Supabase per request, the Railway region, then a new test on a separate Supabase project, never the one the live
+   site uses. Until then Chapter 4 says the stress test failed.
 
 ## 7. First message to send
 
