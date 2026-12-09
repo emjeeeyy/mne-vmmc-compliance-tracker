@@ -424,6 +424,26 @@ describe('NotificationDispatcherService: escalation notices', () => {
     ]);
   });
 
+  it('records a skipped text, not a failed one, for a person with no mobile number, and says why', async () => {
+    const w = world();
+    w.db.rows('employees').find((e) => e.id === 'emp-ana')!.phone = null;
+
+    await w.service.handleEvent(BREACH);
+
+    expect(
+      w
+        .notificationsFor('emp-ana')
+        .map((n) => [n.channel, n.status, n.recipient])
+        .sort(),
+    ).toEqual([
+      ['EMAIL', 'SENT', 'emp-ana@example.test'],
+      ['IN_APP', 'SENT', 'VMMC-emp-ana'],
+      ['SMS', 'SKIPPED', 'no number on file'],
+    ]);
+    expect(w.sms.send).not.toHaveBeenCalled(); // nothing was attempted
+    expect(errorLog).not.toHaveBeenCalled(); // and it is not an error
+  });
+
   it('opens no escalation and tells no one for a Warning or Informational event', async () => {
     const w = world();
     w.db.seed('events', {

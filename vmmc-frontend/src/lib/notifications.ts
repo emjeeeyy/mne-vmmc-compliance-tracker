@@ -122,13 +122,15 @@ export function deliverySummary(channels: NotificationLogEntry['channels']): { l
   const sent = by('SENT')
   const logged = by('LOGGED')
   const failed = by('FAILED')
-  const other = channels.filter((c) => !['SENT', 'LOGGED', 'FAILED'].includes(c.status)).map((c) => c.channel)
+  const skipped = by('SKIPPED') // a text not attempted because the person has no number: not a failure
+  const other = channels.filter((c) => !['SENT', 'LOGGED', 'FAILED', 'SKIPPED'].includes(c.status)).map((c) => c.channel)
   const parts: string[] = []
   if (sent.length) parts.push(`Sent via ${joinNames(sent)}`)
   if (logged.length) parts.push(`${joinNames(logged)} logged only`)
   if (failed.length) parts.push(`${joinNames(failed)} failed`)
+  if (skipped.length) parts.push(`${joinNames(skipped)} skipped, no number on file`)
   if (other.length) parts.push(`${joinNames(other)} pending`)
-  return { label: parts.join(' · '), tone: failed.length ? 'bad' : logged.length || other.length ? 'warn' : 'ok' }
+  return { label: parts.join(' · '), tone: failed.length ? 'bad' : logged.length || skipped.length || other.length ? 'warn' : 'ok' }
 }
 
 /** "2026-10-19 16:00", in Philippine time (the hospital's clock), whatever the viewer's own time zone. */

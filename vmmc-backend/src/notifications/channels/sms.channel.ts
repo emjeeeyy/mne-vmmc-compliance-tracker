@@ -7,7 +7,9 @@ const BACKOFF_MS = [500, 1500];
 const TIMEOUT_MS = 10_000;
 
 export interface ChannelResult {
-  status: 'SENT' | 'FAILED' | 'LOGGED';
+  /** SKIPPED: nothing was attempted because there is nowhere to send it (a person with no mobile number). It is not a failure,
+   * and the log says so, so a missing number is not mistaken for the gateway being down. */
+  status: 'SENT' | 'FAILED' | 'LOGGED' | 'SKIPPED';
   providerRef: string | null;
   retryCount: number;
 }

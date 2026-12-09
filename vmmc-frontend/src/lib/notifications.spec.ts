@@ -78,6 +78,12 @@ describe('deliverySummary — says what really happened, never "sent" for a logg
     expect(deliverySummary([ch('IN_APP', 'SENT'), ch('SMS', 'LOGGED'), ch('EMAIL', 'FAILED')])).toEqual({ label: 'Sent via In-app · SMS logged only · Email failed', tone: 'bad' })
     expect(deliverySummary([ch('IN_APP', 'SENT'), ch('SMS', 'FAILED'), ch('EMAIL', 'FAILED')]).label).toBe('Sent via In-app · SMS & Email failed')
   })
+  it('a text skipped because there is no number on file is amber and says so, not called a failure', () => {
+    expect(deliverySummary([ch('IN_APP', 'SENT'), ch('SMS', 'SKIPPED'), ch('EMAIL', 'SENT')])).toEqual({ label: 'Sent via In-app & Email · SMS skipped, no number on file', tone: 'warn' })
+  })
+  it('a skipped text never hides a real failure beside it', () => {
+    expect(deliverySummary([ch('IN_APP', 'SENT'), ch('SMS', 'SKIPPED'), ch('EMAIL', 'FAILED')])).toEqual({ label: 'Sent via In-app · Email failed · SMS skipped, no number on file', tone: 'bad' })
+  })
   it('an unknown status is shown as pending (warn), and no channels at all is "Not dispatched"', () => {
     expect(deliverySummary([ch('EMAIL', 'QUEUED')])).toEqual({ label: 'Email pending', tone: 'warn' })
     expect(deliverySummary([])).toEqual({ label: 'Not dispatched', tone: 'none' })

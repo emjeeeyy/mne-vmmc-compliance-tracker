@@ -100,7 +100,7 @@ type MenuRow = { icon: typeof Clock; color: string; bg: string; label: string; m
 const mobileMenuRows: MenuRow[] = [
   { icon: Clock, color: '#4299e1', bg: '#ebf8ff', label: 'Activity Logs', modalKey: 'activity' },
   { icon: Shield, color: '#047857', bg: '#f0fff4', label: 'Privacy & Security', modalKey: 'privacy' },
-  { icon: User, color: '#92400e', bg: '#fffaf0', label: 'Account Security', modalKey: 'account' },
+  { icon: User, color: '#92400e', bg: '#fffaf0', label: 'Edit Contact Details', modalKey: 'account' },
   { icon: FileEdit, color: '#805ad5', bg: '#faf5ff', label: 'Request a Change', modalKey: 'changeRequests' },
 ]
 
@@ -109,7 +109,7 @@ const adminMenuRows: MenuRow[] = [
   { icon: Shield, color: '#047857', bg: '#f0fff4', label: 'Privacy & Security', modalKey: null, view: 'privacy' },
   { icon: FileEdit, color: '#805ad5', bg: '#faf5ff', label: 'Change Requests', modalKey: null, view: 'changeRequests' },
   { icon: AlertCircle, color: '#b42318', bg: '#fef2f2', label: 'System Audit Trail', modalKey: 'activity' },
-  { icon: User, color: '#92400e', bg: '#fffaf0', label: 'Account Security', modalKey: 'account' },
+  { icon: User, color: '#92400e', bg: '#fffaf0', label: 'Edit Contact Details', modalKey: 'account' },
   { icon: FileEdit, color: '#805ad5', bg: '#faf5ff', label: 'Request a Change', modalKey: 'changeRequests' },
   { icon: Download, color: '#59197a', bg: '#f5e4ff', label: 'Download Data Log', modalKey: null, action: 'download' },
 ]

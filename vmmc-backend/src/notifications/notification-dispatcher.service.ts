@@ -262,7 +262,7 @@ export class NotificationDispatcherService {
       // Never `body`: that is the email's wording, which can name a result, a vaccine or a reviewer's reason.
       result = recipient
         ? await this.smsChannel.send(recipient, smsText(event.event_subtype))
-        : { status: 'FAILED', providerRef: null, retryCount: 0 };
+        : { status: 'SKIPPED', providerRef: null, retryCount: 0 };
     } else {
       recipient = employee.email;
       if (recipient) {
@@ -297,7 +297,7 @@ export class NotificationDispatcherService {
         event_id: event.id,
         employee_id: employee.id,
         channel,
-        recipient: recipient ?? 'unknown',
+        recipient: recipient ?? (result.status === 'SKIPPED' ? 'no number on file' : 'unknown'),
         status: result.status,
         provider_ref: result.providerRef,
         retry_count: result.retryCount,
