@@ -37,7 +37,7 @@ const TYPE_CHOICES = [
 
 const labelStyle = { display: 'block', fontSize: 12, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#1f3151', marginBottom: 6 } as const
 const inputStyle = { width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, boxSizing: 'border-box', color: '#1f3151', background: '#fff' } as const
-const inputClass = 'outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#006042]'
+const inputClass = 'focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#006042]'
 const primaryStyle = { width: '100%', padding: '15px 0', minHeight: 44, borderRadius: 12, border: 'none', background: 'linear-gradient(to right, #1f3151 0%, #29476b 40%, #0c4f38 75%, #00703f 100%)', color: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 700 } as const
 const linkStyle = { background: 'none', border: 'none', padding: '0 4px', minHeight: 44, cursor: 'pointer', color: '#047857', fontSize: 13, fontWeight: 700, textDecoration: 'underline' } as const
 

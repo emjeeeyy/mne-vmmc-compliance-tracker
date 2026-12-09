@@ -7,6 +7,7 @@ import { ChevronLeft, BadgeCheck } from 'lucide-react'
 import VmmcSeal from '@/components/VmmcSeal'
 import OtpInput from '@/components/OtpInput'
 import { fadeRise } from '@/lib/motion'
+import { formInputClass } from '@/lib/form-classes'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 
 const PH_MOBILE_LENGTH = 11
@@ -283,7 +284,7 @@ export default function ForgotPassword() {
                 onChange={e => handleContactChange(e.target.value)}
                 placeholder="Email or Phone Number"
                 inputMode={isPhoneAttempt(contact) ? 'numeric' : 'email'}
-                style={{ width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', outline: 'none', color: '#1f3151', transition: 'border-color 0.2s', boxSizing: 'border-box', background: '#fff', marginBottom: 24 }}
+                className={formInputClass} style={{ width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', transition: 'border-color 0.2s', boxSizing: 'border-box', background: '#fff', marginBottom: 24 }}
                 onFocus={e => { e.currentTarget.style.borderColor = '#008d46' }}
                 onBlur={e => { e.currentTarget.style.borderColor = '#e2e8f0' }}
               />
@@ -324,7 +325,7 @@ export default function ForgotPassword() {
                   value={newPassword}
                   onChange={e => setNewPassword(e.target.value)}
                   placeholder="Enter new password"
-                  style={{ width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', outline: 'none', color: '#1f3151', transition: 'border-color 0.2s', boxSizing: 'border-box', background: '#fff' }}
+                  className={formInputClass} style={{ width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', transition: 'border-color 0.2s', boxSizing: 'border-box', background: '#fff' }}
                   onFocus={e => { e.currentTarget.style.borderColor = '#008d46' }}
                   onBlur={e => { e.currentTarget.style.borderColor = '#e2e8f0' }}
                 />
@@ -336,7 +337,7 @@ export default function ForgotPassword() {
                   value={confirmPassword}
                   onChange={e => setConfirmPassword(e.target.value)}
                   placeholder="Confirm new password"
-                  style={{ width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', outline: 'none', color: '#1f3151', transition: 'border-color 0.2s', boxSizing: 'border-box', background: '#fff' }}
+                  className={formInputClass} style={{ width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', transition: 'border-color 0.2s', boxSizing: 'border-box', background: '#fff' }}
                   onFocus={e => { e.currentTarget.style.borderColor = '#008d46' }}
                   onBlur={e => { e.currentTarget.style.borderColor = '#e2e8f0' }}
                 />
@@ -438,7 +439,7 @@ export default function ForgotPassword() {
                       onChange={e => handleContactChange(e.target.value)}
                       placeholder="Enter email or phone number"
                       inputMode={isPhoneAttempt(contact) ? 'numeric' : 'email'}
-                      style={{ width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', outline: 'none', color: '#1f3151', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
+                      className={formInputClass} style={{ width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
                       onFocus={e => { e.currentTarget.style.borderColor = '#008d46' }}
                       onBlur={e => { e.currentTarget.style.borderColor = '#e2e8f0' }}
                     />
@@ -501,7 +502,7 @@ export default function ForgotPassword() {
                         value={newPassword}
                         onChange={e => setNewPassword(e.target.value)}
                         placeholder="Enter new password"
-                        style={{ width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', outline: 'none', color: '#1f3151', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
+                        className={formInputClass} style={{ width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
                         onFocus={e => { e.currentTarget.style.borderColor = '#008d46' }}
                         onBlur={e => { e.currentTarget.style.borderColor = '#e2e8f0' }}
                       />
@@ -513,7 +514,7 @@ export default function ForgotPassword() {
                         value={confirmPassword}
                         onChange={e => setConfirmPassword(e.target.value)}
                         placeholder="Confirm new password"
-                        style={{ width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', outline: 'none', color: '#1f3151', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
+                        className={formInputClass} style={{ width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
                         onFocus={e => { e.currentTarget.style.borderColor = '#008d46' }}
                         onBlur={e => { e.currentTarget.style.borderColor = '#e2e8f0' }}
                       />

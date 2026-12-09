@@ -8,6 +8,7 @@ import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { SkeletonBlock, SkeletonLine, SkeletonRegion } from '@/components/Skeleton'
 import { clearanceFormError, clearanceRequest, MAX_CLEARANCE_NOTE_LENGTH } from '@/lib/clearance'
 import { todayInManila } from '@/lib/format'
+import { formInputClass } from '@/lib/form-classes'
 import {
   cxrText,
   genexpertText,
@@ -323,7 +324,7 @@ interface PreEmploymentApi { screening_result: string | null; fit_for_duty: bool
 
 export const fieldLabel: CSSProperties = { display: 'block', fontSize: 13, fontWeight: 500, color: '#454545', marginBottom: 6 }
 export const inputStyle: CSSProperties = { width: '100%', border: '1px solid #cfd6df', borderRadius: 10, background: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 13, color: '#1f2937', boxSizing: 'border-box', minHeight: 44, padding: '0 14px' }
-export const focusRing = 'outline-none placeholder:text-[#767676] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#006042]'
+export const focusRing = formInputClass
 const today = () => todayInManila()
 
 export function Field({ label, htmlFor, children }: { label: string; htmlFor: string; children: ReactNode }) {

@@ -12,6 +12,7 @@ import { isOpenRejection, resendPathFor, reviewedByLabel, submittedOn } from '@/
 import DocumentRowActions, { QUIET_REJECTED } from '@/components/DocumentRowActions'
 import { SkeletonBlock, SkeletonBorderedCard, SkeletonListRow, SkeletonMobileStaffCard, SkeletonRegion, SkeletonStaffCard, SkeletonTableRows, type SkeletonColumn } from '@/components/Skeleton'
 import ModulesRegistry from './ModulesRegistry'
+import { formInputClass } from '@/lib/form-classes'
 import { StaffRecordPrintModal } from './RegistryModals'
 
 type Status = 'Cleared' | 'Infiltrate (L)' | 'Not Detected' | 'Detected' | '—'
@@ -620,7 +621,7 @@ export default function Compliance() {
                     value={search}
                     onChange={e => setSearch(e.target.value)}
                     placeholder="Search by name or Employee ID..."
-                    style={{ width: '100%', padding: '13px 16px 13px 42px', border: 'none', borderRadius: 999, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', background: '#fff', outline: 'none', boxSizing: 'border-box', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}
+                    className={formInputClass} style={{ width: '100%', padding: '13px 16px 13px 42px', border: 'none', borderRadius: 999, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', background: '#fff', boxSizing: 'border-box', boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}
                   />
                 </motion.div>
 
@@ -715,7 +716,7 @@ export default function Compliance() {
                       value={search}
                       onChange={e => setSearch(e.target.value)}
                       placeholder="Search employee or peer compliance state.."
-                      style={{ width: '100%', padding: '14px 20px 14px 48px', border: 'none', borderRadius: 999, fontSize: 14, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', background: '#f8fafc', outline: 'none' }}
+                      className={formInputClass} style={{ width: '100%', padding: '14px 20px 14px 48px', border: 'none', borderRadius: 999, fontSize: 14, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', background: '#f8fafc' }}
                     />
                   </div>
                 </motion.div>

@@ -670,7 +670,7 @@ export default function Profile() {
     }
   }
 
-  const inputStyle = { width: '100%', padding: '12px 16px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 14, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', transition: 'border-color 0.2s' }
+  const inputStyle = { width: '100%', padding: '12px 16px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 14, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', transition: 'border-color 0.2s' }
   const focusInput = (e: React.FocusEvent<HTMLInputElement>) => { e.currentTarget.style.borderColor = '#008d46' }
   const blurInput = (e: React.FocusEvent<HTMLInputElement>) => { e.currentTarget.style.borderColor = '#e2e8f0' }
 
@@ -1329,13 +1329,13 @@ export default function Profile() {
                         ].map(f => (
                           <div key={f.label}>
                             <label style={{ display: 'block', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#5f6b7d', marginBottom: 8 }}>{f.label}</label>
-                            <input type="password" value={f.value} onChange={e => f.onChange(e.target.value)} placeholder="••••••••" style={inputStyle} onFocus={focusInput} onBlur={blurInput} />
+                            <input type="password" value={f.value} onChange={e => f.onChange(e.target.value)} placeholder="••••••••" className={formInputClass} style={inputStyle} onFocus={focusInput} onBlur={blurInput} />
                           </div>
                         ))}
                       </div>
                       <div style={{ marginBottom: 24, maxWidth: 320 }}>
                         <label style={{ display: 'block', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#5f6b7d', marginBottom: 8 }}>Confirm New Password</label>
-                        <input type="password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} placeholder="••••••••" style={inputStyle} onFocus={focusInput} onBlur={blurInput} />
+                        <input type="password" value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} placeholder="••••••••" className={formInputClass} style={inputStyle} onFocus={focusInput} onBlur={blurInput} />
                       </div>
                       {pwAttempted && pwErrorMessage && (
                         <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 12, fontWeight: 700, color: '#c53030', marginBottom: 20 }}>
@@ -2095,7 +2095,7 @@ export default function Profile() {
                   ].map(f => (
                     <div key={f.id} style={{ marginBottom: 16 }}>
                       <label htmlFor={f.id} style={{ display: 'block', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#5f6b7d', marginBottom: 6 }}>{f.label}</label>
-                      <input id={f.id} type="password" autoComplete={f.autoComplete} value={f.value} onChange={e => f.onChange(e.target.value)}
+                      <input id={f.id} type="password" className={formInputClass} autoComplete={f.autoComplete} value={f.value} onChange={e => f.onChange(e.target.value)}
                         style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', boxSizing: 'border-box', background: '#f8fafc' }}
                       />
                     </div>

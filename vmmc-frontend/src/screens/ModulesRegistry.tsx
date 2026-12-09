@@ -133,7 +133,7 @@ function StatusSelect({ value, options, onChange }: { value: StatusFilter; optio
     <div style={{ position: 'relative' }}>
       <span id={`${id}-label`} className="sr-only">Filter by status</span>
       <button ref={buttonRef} type="button" aria-haspopup="listbox" aria-expanded={open} aria-labelledby={`${id}-label ${id}-value`} onClick={() => setOpen((o) => !o)}
-        className="outline-none focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#006042]"
+        className="focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#006042]"
         style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 12, minHeight: 44, padding: '0 16px', border: 'none', borderRadius: 12, background: '#f4f7fb', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, cursor: 'pointer' }}
       >
         <span id={`${id}-value`}>{STATUS_FILTER_LABEL[value]}</span>
@@ -181,7 +181,7 @@ function TabStrip({ active, onChange }: { active: TabKey; onChange: (k: TabKey) 
         return (
           <button key={t.key} ref={(el) => { refs.current[t.key] = el }} role="tab" id={`tab-${t.key}`} aria-selected={selected} aria-controls="registry-panel" tabIndex={selected ? 0 : -1}
             onClick={() => onChange(t.key)} onKeyDown={(e) => onKey(e, i)}
-            className="outline-none focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#006042]"
+            className="focus-visible:outline-2 focus-visible:outline-offset-[-2px] focus-visible:outline-[#006042]"
             style={{ display: 'inline-flex', alignItems: 'center', gap: 9, minHeight: 46, padding: '0 clamp(10px, 1vw, 18px)', marginBottom: -2, border: 'none', borderBottom: `3px solid ${selected ? GREEN : 'transparent'}`, background: 'none', color: selected ? GREEN : '#5f6b7d', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: selected ? 700 : 500, cursor: 'pointer', whiteSpace: 'nowrap' }}
           >
             {t.icon}
@@ -636,7 +636,7 @@ export default function ModulesRegistry() {
           <label htmlFor={searchId} className="sr-only">Search staff by name, ID, or department</label>
           <Search size={18} color="#5f6b7d" aria-hidden="true" style={{ position: 'absolute', left: 18, top: '50%', transform: 'translateY(-50%)' }} />
           <input id={searchId} type="search" value={search} onChange={(e) => { setSearch(e.target.value); resetPage(); setPassportCount(PASSPORT_STEP) }} placeholder="Search staff name, ID, or department" autoComplete="off"
-            className="outline-none placeholder:text-[#667085] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#006042]"
+            className="placeholder:text-[#667085] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#006042]"
             style={{ width: '100%', minHeight: 44, padding: '0 16px 0 46px', border: 'none', borderRadius: 12, background: '#f4f7fb', fontFamily: 'Poppins,sans-serif', fontSize: 13, color: '#1f3151' }}
           />
         </div>

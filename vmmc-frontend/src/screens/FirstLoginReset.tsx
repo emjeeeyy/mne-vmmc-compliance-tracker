@@ -6,6 +6,7 @@ import { motion } from 'framer-motion'
 import { Eye, EyeOff, ShieldCheck } from 'lucide-react'
 import VmmcSeal from '@/components/VmmcSeal'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
+import { formInputClass } from '@/lib/form-classes'
 import { getUser, logout, setPasswordChangeRequired } from '@/lib/auth'
 import { pageAfterLogin } from '@/lib/return-to'
 
@@ -70,7 +71,7 @@ export default function FirstLoginReset() {
         <label style={{ display: 'block', fontSize: 12, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#1f3151', marginBottom: 6 }}>Current Password</label>
         <div style={{ position: 'relative' }}>
           <input type={showCurrent ? 'text' : 'password'} value={currentPassword} onChange={e => setCurrentPassword(e.target.value)} placeholder="Enter your current password"
-            style={{ width: '100%', padding: '14px 40px 14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, outline: 'none', boxSizing: 'border-box' }} />
+            className={formInputClass} style={{ width: '100%', padding: '14px 40px 14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, boxSizing: 'border-box' }} />
           <button type="button" onClick={() => setShowCurrent(v => !v)} style={{ position: 'absolute', right: 0, top: '50%', transform: 'translateY(-50%)', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', cursor: 'pointer', color: '#1f3151' }}>
             {showCurrent ? <EyeOff size={16} /> : <Eye size={16} />}
           </button>
@@ -81,7 +82,7 @@ export default function FirstLoginReset() {
         <label style={{ display: 'block', fontSize: 12, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#1f3151', marginBottom: 6 }}>New Password</label>
         <div style={{ position: 'relative' }}>
           <input type={showNew ? 'text' : 'password'} value={newPassword} onChange={e => setNewPassword(e.target.value)} placeholder="Create a new password"
-            style={{ width: '100%', padding: '14px 40px 14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, outline: 'none', boxSizing: 'border-box' }} />
+            className={formInputClass} style={{ width: '100%', padding: '14px 40px 14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, boxSizing: 'border-box' }} />
           <button type="button" onClick={() => setShowNew(v => !v)} style={{ position: 'absolute', right: 0, top: '50%', transform: 'translateY(-50%)', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', cursor: 'pointer', color: '#1f3151' }}>
             {showNew ? <EyeOff size={16} /> : <Eye size={16} />}
           </button>
@@ -92,7 +93,7 @@ export default function FirstLoginReset() {
         <label style={{ display: 'block', fontSize: 12, fontWeight: 800, letterSpacing: '0.08em', textTransform: 'uppercase', color: '#1f3151', marginBottom: 6 }}>Confirm New Password</label>
         <div style={{ position: 'relative' }}>
           <input type={showConfirm ? 'text' : 'password'} value={confirmPassword} onChange={e => setConfirmPassword(e.target.value)} placeholder="Re-enter your new password"
-            style={{ width: '100%', padding: '14px 40px 14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, outline: 'none', boxSizing: 'border-box' }} />
+            className={formInputClass} style={{ width: '100%', padding: '14px 40px 14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, boxSizing: 'border-box' }} />
           <button type="button" onClick={() => setShowConfirm(v => !v)} style={{ position: 'absolute', right: 0, top: '50%', transform: 'translateY(-50%)', width: 44, height: 44, display: 'flex', alignItems: 'center', justifyContent: 'center', background: 'none', border: 'none', cursor: 'pointer', color: '#1f3151' }}>
             {showConfirm ? <EyeOff size={16} /> : <Eye size={16} />}
           </button>

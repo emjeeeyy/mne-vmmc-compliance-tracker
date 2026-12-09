@@ -172,7 +172,7 @@ function DepartmentBars({ data }: { data: DepartmentClearance[] }) {
                     aria-label={`${d.name}: ${total} staff. ${SERIES.map(s => `${s.barLabel} ${d[s.key]}`).join(', ')}.`}
                     onMouseEnter={() => setActive(i)} onMouseLeave={() => setActive(null)} onFocus={() => setActive(i)} onBlur={() => setActive(null)}
                     initial={{ height: 0 }} animate={{ height: `${(total / top) * 100}%` }} transition={{ duration: 0.6, delay: i * 0.06, ease: [0.22, 1, 0.36, 1] }}
-                    className="outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827]"
+                    className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827]"
                     style={{ width: '70%', maxWidth: 112, display: 'flex', flexDirection: 'column-reverse', borderRadius: '4px 4px 0 0', overflow: 'hidden', opacity: active === null || active === i ? 1 : 0.55, transition: 'opacity 0.15s' }}
                   >
                     {segs.map(({ s, v }, k) => (
@@ -251,7 +251,7 @@ export function ComplianceDonut({ counts }: { counts: AdminOverview['clearanceCo
               strokeDasharray={`${Math.max(a.len - gap, 0.5)} ${C}`} strokeDashoffset={-a.offset} transform="rotate(-90 100 100)"
               tabIndex={0} role="img" aria-label={`${a.s.ringLabel}: ${a.v} of ${total} (${pct(a.v)}%)`}
               onMouseEnter={() => setActive(a.i)} onMouseLeave={() => setActive(null)} onFocus={() => setActive(a.i)} onBlur={() => setActive(null)}
-              className="outline-none" style={{ transition: 'stroke-width 0.15s', opacity: active === null || active === a.i ? 1 : 0.55 }}
+              className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#111827]" style={{ transition: 'stroke-width 0.15s', opacity: active === null || active === a.i ? 1 : 0.55 }}
             />
           ))}
         </svg>

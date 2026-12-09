@@ -7,6 +7,7 @@ import { fadeRise } from '@/lib/motion'
 import { SkeletonBlock, SkeletonRegion, SkeletonTableRows, type SkeletonColumn } from '@/components/Skeleton'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { todayInManila } from '@/lib/format'
+import { formInputClass } from '@/lib/form-classes'
 import { hasPrefill, initialResults, resultPayload, reviewResultError, type ReviewResults } from '@/lib/review-results'
 import { COMMON_VACCINES, QUARTERS, doseError, dosePayload, initialDose, type DoseForm } from '@/lib/review-dose'
 
@@ -220,7 +221,7 @@ function EmptyQueue() {
 
 const fieldLabel = { display: 'block', fontSize: 13, fontWeight: 500, color: '#454545', marginBottom: 8 } as const
 const inputBase = { width: '100%', border: '1px solid #e2e6ec', borderRadius: 12, background: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 13, color: '#1f2937', boxSizing: 'border-box' } as const
-const focusRing = 'outline-none placeholder:text-[#767676] focus-visible:outline-2 focus-visible:outline-offset-1 focus-visible:outline-[#006042]'
+const focusRing = formInputClass
 
 function DetailRow({ label, value, danger }: { label: string; value: string; danger?: boolean }) {
   return (

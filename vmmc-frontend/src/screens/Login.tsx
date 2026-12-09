@@ -11,6 +11,7 @@ import { fadeRise } from '@/lib/motion'
 import { login, takeSessionEndedNotice, type AuthSession, setPasswordChangeRequired } from '@/lib/auth'
 import { SESSION_ENDED_NOTICE } from '@/lib/session-ended'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
+import { formInputClass } from '@/lib/form-classes'
 import { pageAfterLogin } from '@/lib/return-to'
 import { readRememberedId, saveOrForgetId } from '@/lib/remembered-id'
 
@@ -227,7 +228,7 @@ export default function Login() {
           requestAnimationFrame(() => { if (document.activeElement === input) input.setSelectionRange(selectionStart, selectionEnd) })
         }}
         autoCapitalize="characters" autoCorrect="off" spellCheck={false}
-        style={{ width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', outline: 'none', color: '#1f3151', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
+        className={formInputClass} style={{ width: '100%', padding: '14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
         onFocus={e => { e.currentTarget.style.borderColor = '#008d46' }}
         onBlur={e => { e.currentTarget.style.borderColor = '#e2e8f0' }}
         onKeyDown={e => { if (e.key === 'Enter') handleLogin() }}
@@ -240,7 +241,7 @@ export default function Login() {
       <label style={{ display: 'block', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.08em', color: '#1f3151', marginBottom: 6 }}>Password</label>
       <div style={{ position: 'relative' }}>
         <input type={showPassword ? 'text' : 'password'} value={password} onChange={e => setPassword(e.target.value)} placeholder="Enter password"
-          style={{ width: '100%', padding: '14px 40px 14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', outline: 'none', color: '#1f3151', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
+          className={formInputClass} style={{ width: '100%', padding: '14px 40px 14px 16px', border: '1px solid #e2e8f0', borderRadius: 10, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', transition: 'border-color 0.2s', boxSizing: 'border-box' }}
           onFocus={e => { e.currentTarget.style.borderColor = '#008d46' }}
           onBlur={e => { e.currentTarget.style.borderColor = '#e2e8f0' }}
           onKeyDown={e => { if (e.key === 'Enter') handleLogin() }}

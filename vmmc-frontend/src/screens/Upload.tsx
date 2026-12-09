@@ -648,7 +648,7 @@ export default function Upload() {
                     onDragLeave={() => setDragging(false)}
                     onDrop={e => { e.preventDefault(); setDragging(false); const f = e.dataTransfer.files[0]; if (f) selectFile(f) }}
                     onClick={() => inputRef.current?.click()}
-                    className="outline-none focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#006042]"
+                    className="focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#006042]"
                     style={{ minHeight: 228, padding: '44px 20px 48px', borderRadius: 18, display: 'flex', flexDirection: 'column', alignItems: 'center', justifyContent: 'center', textAlign: 'center', cursor: 'pointer', backgroundColor: dragging || pendingFile ? '#f0faf4' : '#fafcfd', backgroundImage: dashedBorder(dragging || pendingFile ? '#008d46' : '#24755c'), transition: 'background-color 0.2s' }}
                   >
                     <span style={{ width: 60, height: 60, borderRadius: 12, background: '#e0f3e6', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
