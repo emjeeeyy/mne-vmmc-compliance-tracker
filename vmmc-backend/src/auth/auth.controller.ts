@@ -1,5 +1,6 @@
 import { Body, Controller, Headers, HttpCode, Ip, Post, Req, Res, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import type { Request, Response } from 'express';
 import { AuthService } from './auth.service';
 import { FirstLoginPasswordChangeDto } from './dto/first-login-password-change.dto';
@@ -15,6 +16,8 @@ import { VerifyOtpDto } from './dto/verify-otp.dto';
 import { SupabaseAuthGuard } from './guards/supabase-auth.guard';
 import type { RequestWithEmployee } from './types/request-with-employee';
 
+/** Each route below has a limit of its own per address per minute (auth-throttle.spec.ts says why these numbers). Generous: a whole
+ * ward shares the hospital's one public address. The per-account limits in the service are what hold against a determined guesser. */
 @ApiTags('auth')
 @Controller('auth')
 export class AuthController {
@@ -22,6 +25,7 @@ export class AuthController {
 
   @Post('login')
   @HttpCode(200)
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   // Two-factor sign-in is required for every account, so this never opens a session: it checks the password and emails the
   // code. The session cookie is only ever set by verify-login-otp below.
   async login(
@@ -37,6 +41,7 @@ export class AuthController {
 
   @Post('verify-login-otp')
   @HttpCode(200)
+  @Throttle({ default: { limit: 60, ttl: 60_000 } })
   async verifyLoginOtp(
     @Body() dto: VerifyLoginOtpDto,
     @Ip() ip: string,
@@ -53,24 +58,28 @@ export class AuthController {
 
   @Post('signup')
   @HttpCode(200)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   signup(@Body() dto: SignupDto) {
     return this.authService.signup(dto.email, dto.privacyAcknowledged);
   }
 
   @Post('signup/verify')
   @HttpCode(200)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   verifySignup(@Body() dto: VerifySignupDto) {
     return this.authService.verifySignupCode(dto.email, dto.otp, dto.employmentType);
   }
 
   @Post('signup/complete')
   @HttpCode(200)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   completeSignup(@Body() dto: CompleteSignupDto) {
     return this.authService.completeSignup(dto.signupToken, dto.password);
   }
 
   @Post('signup/request')
   @HttpCode(200)
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
   requestToJoin(@Body() dto: SignupRequestDto) {
     const { requestToken, ...form } = dto;
     return this.authService.requestToJoin(requestToken, form);
@@ -78,24 +87,28 @@ export class AuthController {
 
   @Post('first-login/change-password')
   @HttpCode(200)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   firstLoginChangePassword(@Body() dto: FirstLoginPasswordChangeDto) {
     return this.authService.completeFirstLoginPasswordChange(dto.employeeId, dto.currentPassword, dto.newPassword);
   }
 
   @Post('forgot-password')
   @HttpCode(200)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   forgotPassword(@Body() dto: ForgotPasswordDto) {
     return this.authService.forgotPassword(dto.contact);
   }
 
   @Post('verify-otp')
   @HttpCode(200)
+  @Throttle({ default: { limit: 30, ttl: 60_000 } })
   verifyOtp(@Body() dto: VerifyOtpDto) {
     return this.authService.verifyOtp(dto.contact, dto.otp);
   }
 
   @Post('reset-password')
   @HttpCode(200)
+  @Throttle({ default: { limit: 20, ttl: 60_000 } })
   resetPassword(@Body() dto: ResetPasswordDto) {
     return this.authService.resetPassword(dto.resetToken, dto.newPassword);
   }

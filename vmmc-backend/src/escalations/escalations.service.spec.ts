@@ -428,3 +428,22 @@ describe('EscalationsService: who may acknowledge and resolve', () => {
     );
   });
 });
+
+// HANDOFF row 34: the list is newest first, so when the database cuts a long answer at 1,000 rows it is the OLDEST escalations
+// that go, and an old one nobody has answered is exactly the one that must still be shown.
+describe('EscalationsService.findAll - more than the 1,000 rows the database answers at once', () => {
+  it('still lists the oldest escalation, which is still open', async () => {
+    const { db, service } = build();
+    const raise = (createdAt: string) => {
+      const event = db.seed('events', { employee_id: 'emp-ana', compliance_record_id: 'rec-ana', event_type: 'WARNING', event_subtype: 'MANUAL_REMINDER', severity: 1, message: 'm' });
+      return db.seed('escalations', { event_id: event.id, employee_id: 'emp-ana', escalated_to_id: 'emp-admin', created_at: createdAt });
+    };
+    const oldest = raise('2025-01-01T00:00:00.000Z');
+    for (let i = 0; i < 1_100; i++) raise('2026-06-15T00:00:00.000Z');
+
+    const list = await service.findAll(admin);
+
+    expect(list).toHaveLength(1_101);
+    expect(list[list.length - 1].id).toBe(oldest.id);
+  });
+});

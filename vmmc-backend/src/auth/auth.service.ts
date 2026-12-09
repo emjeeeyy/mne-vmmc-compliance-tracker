@@ -22,6 +22,7 @@ import { buildOtpEmail } from '../notifications/email-templates/otp.template';
 import { buildAccountReadyEmail, buildAlreadyRegisteredEmail, buildJoinCodeEmail, buildSignupCodeEmail } from '../notifications/email-templates/signup.template';
 import { SupabaseService } from '../supabase/supabase.service';
 import { decideLoginOtpIssue, LOGIN_OTP_ISSUE_WINDOW_MS } from './login-otp-limits';
+import { openPendingToken, sealPendingToken } from './pending-session-seal';
 import { Role } from './types/role';
 import { likeLiteral } from '../common/like-literal';
 import { manilaYear, todayInManila } from '../common/manila-date';
@@ -30,6 +31,12 @@ import { readSignupForm, type SignupRequestForm } from './signup-request-form';
 const OTP_TTL_MINUTES = 10;
 const LOGIN_OTP_TTL_MINUTES = 10;
 const LOGIN_OTP_MAX_ATTEMPTS = 5;
+/** Wrong tries one forgotten-password code allows, the same five as the sign-in and sign-up codes. */
+const RESET_OTP_MAX_ATTEMPTS = 5;
+const RESET_BAD_CODE = 'Invalid or expired code.';
+/** Shown when the session kept for the code step cannot be opened (a secret changed, or a row left from before it was sealed). */
+const SIGN_IN_TIMED_OUT = 'Your sign-in timed out. Please sign in again.';
+const RESET_REQUEST_ANSWER = 'If that account exists, a code has been sent.';
 /** Shown when the database could not be reached. It used to surface as "Invalid Employee ID or password" or "Invalid or
  * expired code", which sent people off retyping something that was right. */
 const SERVICE_UNAVAILABLE_MESSAGE = 'The service is temporarily unavailable. Please try again in a moment.';
@@ -161,6 +168,14 @@ export class AuthService {
     };
   }
 
+  /** Codes live ten minutes, so a row older than a day can never be used again; the sign-in ones also hold a session. Run when
+   * a new code is made, so no schedule is needed. Best effort: a failure is logged and never stops the code being sent. */
+  private async purgeOldCodes(table: 'login_otps' | 'password_reset_otps' | 'signup_otps') {
+    const dayAgo = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
+    const { error } = await this.supabaseService.getClient().from(table).delete().lt('created_at', dayAgo);
+    if (error) this.logger.warn(`Could not clear old rows from ${table}: ${error.message}`);
+  }
+
   /** Stashes the session signInWithPassword() already minted — there's no password to re-check in
    * verifyLoginOtp(), only employeeId/portal/otp, so this is the only place a session can come
    * from once the OTP step starts. See the migration's comment on login_otps for the full reasoning. */
@@ -174,6 +189,7 @@ export class AuthService {
     // How often a code may be issued (login-otp-limits.ts): a repeat of a login that was only just answered reuses the code
     // already on its way, and an account that keeps asking without using any is held back for a few minutes.
     const client = this.supabaseService.getClient();
+    await this.purgeOldCodes('login_otps');
     const since = new Date(Date.now() - LOGIN_OTP_ISSUE_WINDOW_MS).toISOString();
     const { data: recent, error: recentError } = await client
       .from('login_otps')
@@ -198,7 +214,8 @@ export class AuthService {
       employee_id: employee.id,
       otp_hash: otpHash,
       expires_at: expiresAt,
-      access_token: session.access_token,
+      // Sealed, not plain (pending-session-seal.ts): a copy of this table is not a set of working sessions.
+      access_token: sealPendingToken(session.access_token, this.configService.getOrThrow<string>('RESET_TOKEN_SECRET'), employee.id),
       token_expires_at: session.expires_at,
     });
     if (error) {
@@ -259,7 +276,8 @@ export class AuthService {
       await this.supabaseService
         .getClient()
         .from('login_otps')
-        .update({ attempt_count: data.attempt_count + 1 })
+        // The fifth wrong try locks the code for good, so the session waiting behind it is dropped with it.
+        .update(data.attempt_count + 1 >= LOGIN_OTP_MAX_ATTEMPTS ? { attempt_count: data.attempt_count + 1, access_token: '' } : { attempt_count: data.attempt_count + 1 })
         .eq('id', data.id);
       await this.logLoginFailure(employee.id, context, { employeeId, reason: 'invalid_login_otp' });
       // Say how many tries are left, so the lock never arrives without warning.
@@ -281,13 +299,17 @@ export class AuthService {
       throw new ForbiddenException(INACTIVE_ACCOUNT_MESSAGE);
     }
 
+    // Used up either way: a code opens one sign-in, and the session waiting behind it is blanked as it is handed over.
     await this.supabaseService
       .getClient()
       .from('login_otps')
-      .update({ consumed_at: new Date().toISOString() })
+      .update({ consumed_at: new Date().toISOString(), access_token: '' })
       .eq('id', data.id);
 
-    return this.finishLogin(employee, { access_token: data.access_token, expires_at: data.token_expires_at }, context);
+    const accessToken = openPendingToken(data.access_token, this.configService.getOrThrow<string>('RESET_TOKEN_SECRET'), employee.id);
+    if (!accessToken) throw new BadRequestException(SIGN_IN_TIMED_OUT);
+
+    return this.finishLogin(employee, { access_token: accessToken, expires_at: data.token_expires_at }, context);
   }
 
   /** Step 1 of 3: send a code to an address on the staff list. Every request is answered the same way. */
@@ -317,7 +339,7 @@ export class AuthService {
     const client = this.supabaseService.getClient();
     const dayAgo = new Date(Date.now() - 24 * 60 * 60_000).toISOString();
     // These rows hold the address of someone who may never join, so they are not kept past the day they count for.
-    await client.from('signup_otps').delete().is('employee_id', null).lt('created_at', dayAgo);
+    await this.purgeOldCodes('signup_otps');
 
     const { data, error: readError } = await client
       .from('signup_otps')
@@ -353,6 +375,7 @@ export class AuthService {
    * "too many" would tell a stranger that the address is on the list. */
   private async sendSignupMessage(employee: SignupEmployeeRow) {
     const client = this.supabaseService.getClient();
+    await this.purgeOldCodes('signup_otps');
     const since = new Date(Date.now() - LOGIN_OTP_ISSUE_WINDOW_MS).toISOString();
     const { data: recent, error: recentError } = await client
       .from('signup_otps')
@@ -610,14 +633,30 @@ export class AuthService {
     });
 
     // Always return the same generic response — don't reveal whether the contact matched an account.
-    if (!employee) return { message: 'If that account exists, a code has been sent.' };
+    if (!employee) return { message: RESET_REQUEST_ANSWER };
+
+    // How often a code may be sent (login-otp-limits.ts, the same rules as the sign-in code): a repeat of a request only just
+    // answered is answered by the code already on its way, and an account that keeps asking without using any is held back.
+    // Both end in the same answer as a sent code: this page must not say what the account has done, only that a code may come.
+    const client = this.supabaseService.getClient();
+    await this.purgeOldCodes('password_reset_otps');
+    const since = new Date(Date.now() - LOGIN_OTP_ISSUE_WINDOW_MS).toISOString();
+    const { data: recent, error: recentError } = await client
+      .from('password_reset_otps')
+      .select('created_at, expires_at, consumed_at, attempt_count')
+      .eq('employee_id', employee.id)
+      .gte('created_at', since);
+    if (recentError) {
+      this.logger.error(`Could not read recent password-reset codes: ${recentError.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+    if (decideLoginOtpIssue(recent ?? [], RESET_OTP_MAX_ATTEMPTS) !== 'issue') return { message: RESET_REQUEST_ANSWER };
 
     const otp = randomInt(0, 1_000_000).toString().padStart(6, '0');
     const otpHash = await bcrypt.hash(otp, 10);
     const expiresAt = new Date(Date.now() + OTP_TTL_MINUTES * 60_000).toISOString();
 
-    const { error } = await this.supabaseService
-      .getClient()
+    const { error } = await client
       .from('password_reset_otps')
       .insert({ employee_id: employee.id, otp_hash: otpHash, expires_at: expiresAt });
     if (error) throw new BadRequestException(error.message);
@@ -634,46 +673,62 @@ export class AuthService {
     // request hostage — the response below doesn't depend on the email having actually sent yet.
     void this.emailChannel.send(employee.email, otpEmail.subject, otpEmail.text, otpEmail.html);
 
-    return { message: 'If that account exists, a code has been sent.' };
+    return { message: RESET_REQUEST_ANSWER };
   }
 
   async verifyOtp(contact: string, otp: string) {
-    const employee = await this.findEmployeeByContact(contact);
-    if (!employee) {
-      await this.auditService.log({ actorId: null, action: 'PASSWORD_RESET_OTP_FAILED', entityType: 'auth' });
-      throw new BadRequestException('Invalid or expired code.');
-    }
+    const refuse = async (employeeId: string | null): Promise<never> => {
+      await this.auditService.log({
+        actorId: employeeId,
+        action: 'PASSWORD_RESET_OTP_FAILED',
+        entityType: 'auth',
+        ...(employeeId ? { entityId: employeeId } : {}),
+      });
+      // One message for an unknown account, an old code, a used-up code and a wrong one, so none shows who has an account.
+      throw new BadRequestException(RESET_BAD_CODE);
+    };
 
-    const { data, error } = await this.supabaseService
-      .getClient()
+    const employee = await this.findEmployeeByContact(contact);
+    if (!employee) return refuse(null);
+
+    const client = this.supabaseService.getClient();
+    const { data, error } = await client
       .from('password_reset_otps')
-      .select('id, otp_hash, expires_at, consumed_at')
+      .select('id, otp_hash, expires_at, attempt_count')
       .eq('employee_id', employee.id)
       .is('consumed_at', null)
       .order('created_at', { ascending: false })
       .limit(1)
       .maybeSingle();
-    if (error || !data) {
-      await this.auditService.log({ actorId: employee.id, action: 'PASSWORD_RESET_OTP_FAILED', entityType: 'auth', entityId: employee.id });
-      throw new BadRequestException('Invalid or expired code.');
+    // A failed lookup is the database being unreachable, not a wrong code: say so, and do not count it as a try.
+    if (error) {
+      this.logger.error(`Could not read the password-reset code: ${error.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
     }
+    if (!data || new Date(data.expires_at).getTime() < Date.now()) return refuse(employee.id);
 
-    if (new Date(data.expires_at).getTime() < Date.now()) {
-      await this.auditService.log({ actorId: employee.id, action: 'PASSWORD_RESET_OTP_FAILED', entityType: 'auth', entityId: employee.id });
-      throw new BadRequestException('Invalid or expired code.');
-    }
-    const matches = await bcrypt.compare(otp, data.otp_hash);
-    if (!matches) {
-      await this.auditService.log({ actorId: employee.id, action: 'PASSWORD_RESET_OTP_FAILED', entityType: 'auth', entityId: employee.id });
-      throw new BadRequestException('Invalid or expired code.');
-    }
+    // Five wrong tries and the code is dead, even for the right answer: checked before the compare, so a locked code never
+    // gives a verdict on what was typed.
+    if (data.attempt_count >= RESET_OTP_MAX_ATTEMPTS) return refuse(employee.id);
 
-    await this.supabaseService
-      .getClient()
+    // The try is claimed BEFORE the code is checked, and only if nobody else has claimed one since this was read
+    // (attempt_count is still what was read). Counting after the check let a burst of guesses sent together each read
+    // "no tries so far" and each be checked; now exactly one of them wins a claim, and the others are refused unchecked.
+    const { data: claimed, error: claimError } = await client
       .from('password_reset_otps')
-      .update({ consumed_at: new Date().toISOString() })
-      .eq('id', data.id);
+      .update({ attempt_count: data.attempt_count + 1 })
+      .eq('id', data.id)
+      .eq('attempt_count', data.attempt_count)
+      .select('id');
+    if (claimError) {
+      this.logger.error(`Could not record a password-reset try: ${claimError.message}`);
+      throw new ServiceUnavailableException(SERVICE_UNAVAILABLE_MESSAGE);
+    }
+    if (!claimed?.length) return refuse(employee.id);
 
+    if (!(await bcrypt.compare(otp, data.otp_hash))) return refuse(employee.id);
+
+    await client.from('password_reset_otps').update({ consumed_at: new Date().toISOString() }).eq('id', data.id);
     const resetToken = await this.jwtService.signAsync(
       { sub: employee.id, purpose: RESET_TOKEN_PURPOSE },
       { secret: this.configService.getOrThrow<string>('RESET_TOKEN_SECRET'), expiresIn: RESET_TOKEN_TTL },

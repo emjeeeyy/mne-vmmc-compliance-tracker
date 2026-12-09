@@ -116,6 +116,12 @@ export class ImportsService {
       const { error } = kind === 'STAFF'
         ? await target.upsert([...inserts, ...updates], { onConflict: 'employee_id' })
         : await target.insert(inserts);
+      // The same rows saved a moment ago by another import (the lock above is one server's memory, so a second server gets past
+      // it): the database refused them, and nothing from this file was kept. A new check shows them as already on file.
+      if (error?.code === '23505') {
+        this.logger.warn(`Import of ${kind} by ${actor.employeeId} saved nothing: some rows were saved a moment ago (${error.message})`);
+        throw new ConflictException('Some of these rows were saved a moment ago by another import, so nothing was added. Check the file again: the rows already saved will show as already on file.');
+      }
       if (error) {
         this.logger.error(`Import of ${kind} by ${actor.employeeId} failed and saved nothing: ${error.message}`);
         throw new InternalServerErrorException('The import could not be saved, and nothing was added or changed. Please try again.');

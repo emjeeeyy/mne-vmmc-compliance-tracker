@@ -444,3 +444,23 @@ describe('ImportsService: the staff list', () => {
     expect((await hospital({ SCAN_PAUSED: 'True ' }).service.check('STAFF', maria())).notes.join(' ')).toContain('Reminders are switched off');
   });
 });
+
+describe('ImportsService.commit: two imports of the same rows at the same moment (HANDOFF row 30)', () => {
+  // The lock that stops one file being imported twice lives in one server's memory. Two servers on one database each get past
+  // it, so the database's own rule (migration 20261210010000_immunization_dose_unique.sql) is what keeps the doses single.
+  it('saves the rows once, and tells the second import so instead of saying it could not be saved', async () => {
+    const { db, service } = build();
+    const sameRowsOtherBytes = FLU.replace(/\n/g, '\r\n'); // a different file hash, so this server's own lock does not catch it
+
+    const results = await Promise.allSettled([
+      service.commit(ADMIN, 'IMMUNIZATION', file(FLU)),
+      service.commit(ADMIN, 'IMMUNIZATION', file(sameRowsOtherBytes)),
+    ]);
+
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    const refused = results.find((r) => r.status === 'rejected') as PromiseRejectedResult;
+    expect(refused.reason).toBeInstanceOf(ConflictException);
+    expect((refused.reason as ConflictException).message).toContain('nothing was added');
+    expect(db.all('immunizations')).toHaveLength(2);
+  });
+});

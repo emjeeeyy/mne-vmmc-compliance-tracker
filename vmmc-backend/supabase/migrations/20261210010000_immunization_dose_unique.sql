@@ -1,0 +1,26 @@
+-- The same vaccine dose can no longer be recorded twice for one person (HANDOFF row 30).
+--
+-- Until now nothing in the database stopped it: a double click on "add", a request the browser repeated by itself, or two
+-- servers running the same import at once each saved the same dose, and every count that reads this table (the overdue scan,
+-- the registry's latest dose, the staff dashboard) took the copies for separate doses. The check that stops an import being run
+-- twice lives in one server's memory, so it cannot help when two servers share this database.
+--
+-- A dose is the same when person, vaccine, dose number and date given all match, and the vaccine is compared without regard to
+-- capitals or extra spaces ("Hepatitis B" and "hepatitis  b" are one vaccine, as the registry and the import already treat
+-- them). A different date, dose number or person is a different dose and is still allowed.
+--
+-- STEP 1: run this read-only query first. It must return NO rows. If it returns rows, the creation of the index below would
+-- fail, because those doses already exist more than once: decide which copy to keep (the copies are identical, so any one
+-- will do), delete the others by their id, and run the query again until it is empty. Nothing here deletes anything for you.
+--
+--   select employee_id,
+--          lower(btrim(regexp_replace(vaccine_type, '\s+', ' ', 'g'))) as vaccine,
+--          dose, administered_date, count(*) as copies, array_agg(id) as ids
+--   from immunizations
+--   group by 1, 2, 3, 4
+--   having count(*) > 1;
+--
+-- STEP 2: run the statement below. It adds an index and changes no row. Apply it BEFORE deploying the backend that reports "already
+-- recorded": without the index the backend still works, it simply cannot refuse a repeat.
+create unique index if not exists immunizations_dose_once_key
+  on immunizations (employee_id, lower(btrim(regexp_replace(vaccine_type, '\s+', ' ', 'g'))), dose, administered_date);

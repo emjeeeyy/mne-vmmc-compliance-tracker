@@ -519,13 +519,16 @@ export class DashboardService {
     const client = this.supabaseService.getClient();
     const cycleStart = `${cycleYear}-01-01T00:00:00.000Z`;
     try {
+      // A page at a time: the database answers at most 1,000 rows to one request and says nothing when it cuts (HANDOFF row 34).
       const [thisCycle, olderOpen] = await Promise.all([
-        client.from('escalations').select('status, acknowledged_at, created_at').gte('created_at', cycleStart).returns<EscalationAckRow[]>(),
-        client.from('escalations').select('id').eq('status', 'OPEN').lt('created_at', cycleStart).returns<{ id: string }[]>(),
+        readPages<EscalationAckRow>((from, to) =>
+          client.from('escalations').select('status, acknowledged_at, created_at').gte('created_at', cycleStart).order('id').range(from, to).returns<EscalationAckRow[]>(),
+        ),
+        readPages<{ id: string }>((from, to) =>
+          client.from('escalations').select('id').eq('status', 'OPEN').lt('created_at', cycleStart).order('id').range(from, to).returns<{ id: string }[]>(),
+        ),
       ]);
-      if (thisCycle.error) throw thisCycle.error;
-      if (olderOpen.error) throw olderOpen.error;
-      return summariseAcknowledgments(thisCycle.data ?? [], (olderOpen.data ?? []).length);
+      return summariseAcknowledgments(thisCycle, olderOpen.length);
     } catch (err) {
       this.logger.warn(`Could not read escalation acknowledgment times: ${err instanceof Error ? err.message : JSON.stringify(err)}`);
       return null;

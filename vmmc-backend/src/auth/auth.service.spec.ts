@@ -7,8 +7,10 @@ import { EmailChannel } from '../notifications/channels/email.channel';
 import { SupabaseService } from '../supabase/supabase.service';
 import { ChainResult, createSupabaseClientMock } from '../test-utils/supabase-chain-mock';
 import { AuthService } from './auth.service';
+import { sealPendingToken } from './pending-session-seal';
 
 const CONTEXT = { ipAddress: null, userAgent: null };
+const SECRET = 'test-secret-for-sealing';
 const BAD_SIGN_IN = 'Invalid Employee ID or password. First time here? Create your account first.';
 
 const EMPLOYEE_ROW = {
@@ -40,7 +42,7 @@ function build(chain: ChainResult[], passwordResult: unknown = PASSWORD_OK) {
   const supabaseService = { getClient: jest.fn(() => client), signInWithPassword } as unknown as SupabaseService;
   const auditService = { log: jest.fn().mockResolvedValue(undefined) } as unknown as AuditService;
   const emailChannel = { send: jest.fn().mockResolvedValue({ status: 'SENT', providerRef: null, retryCount: 0 }) } as unknown as EmailChannel;
-  const service = new AuthService(supabaseService, {} as ConfigService, {} as JwtService, auditService, emailChannel);
+  const service = new AuthService(supabaseService, { getOrThrow: () => SECRET } as unknown as ConfigService, {} as JwtService, auditService, emailChannel);
   return { service, client, calls, signInWithPassword, auditService, emailChannel };
 }
 
@@ -122,7 +124,7 @@ describe('AuthService and people who are not active', () => {
   it('the code step refuses a person who was made inactive after the password step, and does not use the code up', async () => {
     const { service, calls } = build([
       ok(INACTIVE_ROW),
-      ok({ id: 'otp-1', otp_hash: bcrypt.hashSync('654321', 4), expires_at: minutesFromNow(8), consumed_at: null, attempt_count: 0, access_token: 'token-1', token_expires_at: SESSION.expires_at }),
+      ok({ id: 'otp-1', otp_hash: bcrypt.hashSync('654321', 4), expires_at: minutesFromNow(8), consumed_at: null, attempt_count: 0, access_token: sealPendingToken('token-1', SECRET, 'employee-1'), token_expires_at: SESSION.expires_at }),
     ]);
 
     await expect(service.verifyLoginOtp('VMMC-24-0009', 'staff', '654321', CONTEXT)).rejects.toBeInstanceOf(ForbiddenException);
@@ -131,7 +133,7 @@ describe('AuthService and people who are not active', () => {
   });
 
   it('an active account signs in as before (the existing code-issuing tests above run on an ACTIVE row)', async () => {
-    const { service } = build([ok(EMPLOYEE_ROW), ok([]), ok(null)]);
+    const { service } = build([ok(EMPLOYEE_ROW), ok(null), ok([]), ok(null)]);
     await expect(service.login('VMMC-24-0009', 'pw', 'staff', CONTEXT)).resolves.toMatchObject({ mfaRequired: true });
   });
 });
@@ -160,20 +162,20 @@ describe('AuthService two-factor sign-in is required for every account', () => {
   // Team decision, 6 December 2026 (paper NFR-1 and FR-1.1): the old per-person switch (employees.two_factor_enabled) is no
   // longer read. Before, a person who had switched it off got a session from the password alone.
   it.each([false, null, undefined, true])('a correct password only asks for the emailed code, never opens a session (stored switch: %s)', async (stored) => {
-    const { service, calls, emailChannel, auditService } = build([ok({ ...EMPLOYEE_ROW, two_factor_enabled: stored }), ok([]), ok(null)]);
+    const { service, calls, emailChannel, auditService } = build([ok({ ...EMPLOYEE_ROW, two_factor_enabled: stored }), ok(null), ok([]), ok(null)]);
 
     const result = await service.login('VMMC-24-0009', 'pw', 'staff', CONTEXT);
 
     expect(result).toEqual({ mfaRequired: true, employeeId: 'VMMC-24-0009', portal: 'staff' });
     expect(result).not.toHaveProperty('accessToken');
-    expect(calls).toEqual(['employees', 'login_otps', 'login_otps']); // the code was stored
+    expect(calls).toEqual(['employees', 'login_otps', 'login_otps', 'login_otps']); // old rows cleared, recent ones read, the code stored
     expect(emailChannel.send).toHaveBeenCalledTimes(1);
     expect(emailChannel.send).toHaveBeenCalledWith('contact@vmmc.gov.ph', expect.any(String), expect.any(String), expect.any(String));
     expect(auditService.log).not.toHaveBeenCalledWith(expect.objectContaining({ action: 'LOGIN' })); // no sign-in is recorded until the code is entered
   });
 
   it('the admin portal asks for the code too', async () => {
-    const { service } = build([ok({ ...EMPLOYEE_ROW, role: 'ADMIN', two_factor_enabled: false }), ok([]), ok(null)]);
+    const { service } = build([ok({ ...EMPLOYEE_ROW, role: 'ADMIN', two_factor_enabled: false }), ok(null), ok([]), ok(null)]);
     await expect(service.login('VMMC-24-0009', 'pw', 'admin', CONTEXT)).resolves.toEqual({ mfaRequired: true, employeeId: 'VMMC-24-0009', portal: 'admin' });
   });
 });
@@ -189,49 +191,51 @@ describe('AuthService issuing a sign-in code', () => {
   });
 
   it('creates and emails one code when none was issued recently', async () => {
-    const { service, client, calls, emailChannel } = build([ok(EMPLOYEE_ROW), ok([]), ok(null)]);
+    const { service, client, calls, emailChannel } = build([ok(EMPLOYEE_ROW), ok(null), ok([]), ok(null)]);
 
     await expect(service.login('VMMC-24-0009', 'pw', 'staff', CONTEXT)).resolves.toMatchObject({ mfaRequired: true });
 
-    expect(calls).toEqual(['employees', 'login_otps', 'login_otps']);
-    expect(writeSpy(client, 2, 'insert')).toHaveBeenCalledWith(expect.objectContaining({ employee_id: 'employee-1', access_token: 'token-1' }));
+    expect(calls).toEqual(['employees', 'login_otps', 'login_otps', 'login_otps']);
+    // The session is stored sealed, never as the plain token (pending-session-seal.spec.ts).
+    expect(writeSpy(client, 3, 'insert')).toHaveBeenCalledWith(expect.objectContaining({ employee_id: 'employee-1', access_token: expect.stringMatching(/^v1:/) }));
+    expect(writeSpy(client, 3, 'insert')).not.toHaveBeenCalledWith(expect.objectContaining({ access_token: 'token-1' }));
     expect(emailChannel.send).toHaveBeenCalledTimes(1);
     expect(emailChannel.send).toHaveBeenCalledWith('contact@vmmc.gov.ph', expect.any(String), expect.any(String), expect.any(String));
   });
 
   it('a repeat of the same login (a code issued 10 seconds ago) creates and emails no second code', async () => {
-    const { service, calls, emailChannel } = build([ok(EMPLOYEE_ROW), ok([recentRow()])]);
+    const { service, calls, emailChannel } = build([ok(EMPLOYEE_ROW), ok(null), ok([recentRow()])]);
 
     await expect(service.login('VMMC-24-0009', 'pw', 'staff', CONTEXT)).resolves.toMatchObject({ mfaRequired: true });
 
-    expect(calls).toEqual(['employees', 'login_otps']); // read only, no insert
+    expect(calls).toEqual(['employees', 'login_otps', 'login_otps']); // old rows cleared and recent ones read, no insert
     expect(emailChannel.send).not.toHaveBeenCalled();
   });
 
   it('holds an account back after five unused codes in 15 minutes, with a 429 and no email', async () => {
     const stale = [60, 150, 300, 480, 660].map((s) => recentRow({ created_at: secondsAgo(s), expires_at: minutesFromNow(5) }));
-    const { service, calls, emailChannel } = build([ok(EMPLOYEE_ROW), ok(stale)]);
+    const { service, calls, emailChannel } = build([ok(EMPLOYEE_ROW), ok(null), ok(stale)]);
 
     const attempt = service.login('VMMC-24-0009', 'pw', 'staff', CONTEXT);
 
     await expect(attempt).rejects.toBeInstanceOf(HttpException);
     await expect(attempt).rejects.toMatchObject({ status: 429 });
-    expect(calls).toEqual(['employees', 'login_otps']);
+    expect(calls).toEqual(['employees', 'login_otps', 'login_otps']);
     expect(emailChannel.send).not.toHaveBeenCalled();
   });
 
   it('does not count codes that were used, so signing in and out repeatedly is allowed', async () => {
     const used = Array.from({ length: 8 }, (_, i) => recentRow({ created_at: secondsAgo(60 * (i + 1)), consumed_at: secondsAgo(55 * (i + 1)) }));
-    const { service, calls, emailChannel } = build([ok(EMPLOYEE_ROW), ok(used), ok(null)]);
+    const { service, calls, emailChannel } = build([ok(EMPLOYEE_ROW), ok(null), ok(used), ok(null)]);
 
     await expect(service.login('VMMC-24-0009', 'pw', 'staff', CONTEXT)).resolves.toMatchObject({ mfaRequired: true });
 
-    expect(calls).toEqual(['employees', 'login_otps', 'login_otps']);
+    expect(calls).toEqual(['employees', 'login_otps', 'login_otps', 'login_otps']);
     expect(emailChannel.send).toHaveBeenCalledTimes(1);
   });
 
   it('reports an unreachable database as unavailable when reading recent codes, and sends nothing', async () => {
-    const { service, emailChannel } = build([ok(EMPLOYEE_ROW), fail('TypeError: fetch failed')]);
+    const { service, emailChannel } = build([ok(EMPLOYEE_ROW), ok(null), fail('TypeError: fetch failed')]);
 
     await expect(service.login('VMMC-24-0009', 'pw', 'staff', CONTEXT)).rejects.toBeInstanceOf(ServiceUnavailableException);
 
@@ -239,7 +243,7 @@ describe('AuthService issuing a sign-in code', () => {
   });
 
   it('reports an unreachable database as unavailable when storing the code, and sends nothing', async () => {
-    const { service, emailChannel } = build([ok(EMPLOYEE_ROW), ok([]), fail('TypeError: fetch failed')]);
+    const { service, emailChannel } = build([ok(EMPLOYEE_ROW), ok(null), ok([]), fail('TypeError: fetch failed')]);
 
     await expect(service.login('VMMC-24-0009', 'pw', 'staff', CONTEXT)).rejects.toBeInstanceOf(ServiceUnavailableException);
 
@@ -256,7 +260,7 @@ describe('AuthService checking a sign-in code', () => {
     expires_at: minutesFromNow(8),
     consumed_at: null,
     attempt_count: 0,
-    access_token: 'token-1',
+    access_token: sealPendingToken('token-1', SECRET, 'employee-1'),
     token_expires_at: SESSION.expires_at,
     ...over,
   });
@@ -277,6 +281,8 @@ describe('AuthService checking a sign-in code', () => {
 
     const noneLeft = build([ok(EMPLOYEE_ROW), ok(otpRow({ attempt_count: 4 })), ok(null)]);
     await expect(noneLeft.service.verifyLoginOtp('VMMC-24-0009', 'staff', '000000', CONTEXT)).rejects.toThrow('No attempts left');
+    // The fifth wrong try locks the code, so the session waiting behind it is dropped with it.
+    expect(writeSpy(noneLeft.client, 2, 'update')).toHaveBeenCalledWith({ attempt_count: 5, access_token: '' });
   });
 
   it('refuses even the right code once five wrong tries are used, without counting it', async () => {
@@ -302,7 +308,7 @@ describe('AuthService checking a sign-in code', () => {
 
     await expect(service.verifyLoginOtp('VMMC-24-0009', 'staff', CODE, CONTEXT)).resolves.toMatchObject({ accessToken: 'token-1' });
 
-    expect(writeSpy(client, 2, 'update')).toHaveBeenCalledWith({ consumed_at: expect.any(String) });
+    expect(writeSpy(client, 2, 'update')).toHaveBeenCalledWith({ consumed_at: expect.any(String), access_token: '' });
   });
 });
 

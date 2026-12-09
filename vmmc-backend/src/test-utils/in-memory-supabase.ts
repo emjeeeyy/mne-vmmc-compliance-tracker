@@ -20,6 +20,9 @@ import { randomUUID } from 'crypto';
  * a trigger). The real-database run is the manual checklist in docs/HANDOFF.md.
  */
 
+/** supabase/config.toml, max_rows. */
+const MAX_ROWS_PER_REQUEST = 1000;
+
 type Row = Record<string, unknown>;
 interface DbError {
   code: string;
@@ -34,6 +37,8 @@ interface UniqueRule {
   name: string;
   columns: string[];
   when?: (row: Row) => boolean;
+  /** For an index on an expression (lower(...)): how a column is tidied before two rows are compared. */
+  normalise?: Record<string, (value: unknown) => unknown>;
 }
 interface TableSpec {
   columns: string[];
@@ -219,6 +224,15 @@ const TABLES: Record<string, TableSpec> = {
       },
     ],
   },
+  // The codes mailed for a forgotten password, and for the second step of signing in (which also holds the pending session).
+  password_reset_otps: {
+    columns: ['id', 'employee_id', 'otp_hash', 'expires_at', 'consumed_at', 'attempt_count', 'created_at'],
+    defaults: () => ({ consumed_at: null, attempt_count: 0, created_at: now() }),
+  },
+  login_otps: {
+    columns: ['id', 'employee_id', 'otp_hash', 'expires_at', 'consumed_at', 'attempt_count', 'access_token', 'token_expires_at', 'created_at'],
+    defaults: () => ({ consumed_at: null, attempt_count: 0, created_at: now() }),
+  },
   // A code belongs to a person on the staff list, or (employee_id empty) to an address that is not on it.
   signup_otps: {
     columns: ['id', 'employee_id', 'email', 'otp_hash', 'expires_at', 'consumed_at', 'attempt_count', 'created_at'],
@@ -346,7 +360,16 @@ const TABLES: Record<string, TableSpec> = {
       'document_id',
     ],
     defaults: () => ({ next_due_date: null, quarter: null, document_id: null }),
-    unique: [{ name: 'immunizations_document_id_key', columns: ['document_id'] }],
+    unique: [
+      { name: 'immunizations_document_id_key', columns: ['document_id'] },
+      // migration 20261210010000_immunization_dose_unique.sql: the same dose is recorded once. The vaccine is compared without
+      // regard to capitals or spacing, as the registry and the import compare it.
+      {
+        name: 'immunizations_dose_once_key',
+        columns: ['employee_id', 'vaccine_type', 'dose', 'administered_date'],
+        normalise: { vaccine_type: (value) => String(value).replace(/\s+/g, ' ').trim().toLowerCase() },
+      },
+    ],
   },
 };
 
@@ -356,6 +379,7 @@ type Relation =
 /** Embeds written without a foreign-key name. A hinted embed (`table!<child>_<column>_fkey`) is resolved from its name. */
 const RELATIONS: Record<string, Relation> = {
   'notifications>events': { kind: 'one', column: 'event_id' },
+  'escalations>events': { kind: 'one', column: 'event_id' },
   'employees>compliance_records': { kind: 'many', childColumn: 'employee_id' },
 };
 
@@ -679,12 +703,16 @@ class Query implements PromiseLike<Result> {
     this.rangeWindow = { from, to };
     return this;
   }
-  /** Only a leading text followed by `%` ("starts with"), which is what the services write. */
+  /** Only a text with one `%` at its end ("starts with") or at its start ("ends with"), which is what the services write. */
   like(column: string, pattern: string) {
-    const prefix = pattern.endsWith('%') ? pattern.slice(0, -1) : null;
-    if (prefix === null || prefix.includes('%') || prefix.includes('_'))
+    const startsWith = pattern.endsWith('%') ? pattern.slice(0, -1) : null;
+    const endsWith = pattern.startsWith('%') ? pattern.slice(1) : null;
+    const text = startsWith ?? endsWith;
+    if (text === null || text.includes('%') || text.includes('_'))
       return unsupported(`.like(..., "${pattern}")`);
-    return this.where(column, (v) => typeof v === 'string' && v.startsWith(prefix));
+    return this.where(column, (v) =>
+      typeof v === 'string' && (startsWith !== null ? v.startsWith(text) : v.endsWith(text)),
+    );
   }
   /** Only an exact match ignoring capitals (every `%` and `_` escaped), which is what the services write. */
   ilike(column: string, pattern: string) {
@@ -787,8 +815,10 @@ class Query implements PromiseLike<Result> {
     const windowed = this.rangeWindow
       ? projected.slice(this.rangeWindow.from, this.rangeWindow.to + 1)
       : projected;
+    // The live database answers at most max_rows (supabase/config.toml) rows to one request, whatever was asked for, and says
+    // nothing when it cuts. Copying that is what lets a test notice a list read that does not page (common/read-pages.ts).
     return this.finish(
-      this.limitCount === null ? windowed : windowed.slice(0, this.limitCount),
+      (this.limitCount === null ? windowed : windowed.slice(0, this.limitCount)).slice(0, MAX_ROWS_PER_REQUEST),
     );
   }
 
@@ -878,7 +908,10 @@ class Query implements PromiseLike<Result> {
         (other) =>
           other !== ignore &&
           (!rule.when || rule.when(other)) &&
-          rule.columns.every((column) => other[column] === row[column]),
+          rule.columns.every((column) => {
+            const tidy = rule.normalise?.[column] ?? ((value: unknown) => value);
+            return tidy(other[column]) === tidy(row[column]);
+          }),
       );
       if (clash)
         return dbError(

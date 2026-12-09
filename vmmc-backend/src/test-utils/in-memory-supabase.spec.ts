@@ -1,3 +1,4 @@
+import { readPages } from '../common/read-pages';
 import { InMemoryDatabase, parseSelect } from './in-memory-supabase';
 
 /** The in-memory database is what the golden-path test stands on, so its own behaviour is pinned here. */
@@ -265,6 +266,38 @@ describe('InMemoryDatabase - filters, order, update', () => {
   });
 });
 
+describe('InMemoryDatabase - the live database answers at most 1000 rows per request', () => {
+  // supabase/config.toml max_rows = 1000. Without this the test database was kinder than the real one, so a list read that
+  // forgot to page looked fine in every test and silently dropped people on the live site (HANDOFF row 34).
+  const seedDoses = (db: InMemoryDatabase, count: number) => {
+    for (let i = 0; i < count; i++) {
+      db.seed('immunizations', { employee_id: `e${i}`, vaccine_type: 'Hepatitis B', dose: 1, administered_date: '2026-01-01' });
+    }
+  };
+
+  it('cuts a long read at 1000 rows, even when a range asks for more, but never cuts a limit or a short range', async () => {
+    const { db, from } = setup();
+    seedDoses(db, 1200);
+
+    expect((await from('immunizations').select('employee_id')).data).toHaveLength(1000);
+    expect((await from('immunizations').select('employee_id').range(0, 1999)).data).toHaveLength(1000);
+    expect((await from('immunizations').select('employee_id').range(1000, 1999)).data).toHaveLength(200);
+    expect((await from('immunizations').select('employee_id').limit(5)).data).toHaveLength(5);
+  });
+
+  it('lets readPages read every row, a page at a time', async () => {
+    const { db } = setup();
+    seedDoses(db, 2300);
+
+    const rows = await readPages<{ id: string }>((fromRow, to) =>
+      db.client.from('immunizations').select('id').order('id').range(fromRow, to) as unknown as PromiseLike<{ data: { id: string }[] | null; error: unknown }>,
+    );
+
+    expect(rows).toHaveLength(2300);
+    expect(new Set(rows.map((r) => r.id)).size).toBe(2300);
+  });
+});
+
 describe('InMemoryDatabase - embedded selects', () => {
   function world() {
     const { db } = setup();
@@ -338,6 +371,19 @@ describe('InMemoryDatabase - embedded selects', () => {
     ]); // Ben has no 2026 record
   });
 
+  it('an escalation embeds its event without a foreign-key name, and both people by their foreign-key names', async () => {
+    const { db, from } = setup();
+    const event = db.seed('events', { employee_id: 'e1', event_type: 'EXCEPTION', event_subtype: 'SLA_BREACH', severity: 2, message: 'late' });
+    db.seed('employees', { id: 'e1', employee_id: 'VMMC-1', full_name: 'Ana', email: 'a@example.test' });
+    db.seed('employees', { id: 'h1', employee_id: 'VMMC-2', full_name: 'Head', email: 'h@example.test' });
+    db.seed('escalations', { event_id: event.id, employee_id: 'e1', escalated_to_id: 'h1' });
+
+    const { data, error } = await from('escalations').select('id, events!inner ( event_subtype ), employee:employees!escalations_employee_id_fkey ( full_name ), escalated_to:employees!escalations_escalated_to_id_fkey ( full_name )');
+
+    expect(error).toBeNull();
+    expect(data).toEqual([expect.objectContaining({ events: { event_subtype: 'SLA_BREACH' }, employee: { full_name: 'Ana' }, escalated_to: { full_name: 'Head' } })]);
+  });
+
   it('a notifications row embeds its event without a foreign-key name', async () => {
     const { db } = setup();
     db.seed('events', {
@@ -373,6 +419,19 @@ describe('InMemoryDatabase - matching an address however it is capitalised', () 
     const { data } = await from('employees').select('id').ilike('email', 'ana\\_cruz@example.test');
 
     expect(data).toEqual([{ id: 'e1' }]);
+  });
+
+  it('matches the end of a value too, which is how a phone number is found whether it was typed 09... or +639...', async () => {
+    const { db, from } = setup();
+    db.seed('employees', { id: 'e1', phone: '+639171234567' });
+    db.seed('employees', { id: 'e2', phone: '+639990000000' });
+
+    const { data } = await from('employees').select('id').like('phone', '%9171234567');
+
+    expect(data).toEqual([{ id: 'e1' }]);
+    expect(() => {
+      from('employees').like('phone', '%917%');
+    }).toThrow(/\.like\(/);
   });
 
   it('keeps one waiting sign-up request per address, and allows another once the first was decided', async () => {
@@ -448,5 +507,19 @@ describe('parseSelect', () => {
       ],
     );
     expect(node.embeds[1].select.embeds[0].table).toBe('x');
+  });
+});
+
+describe('InMemoryDatabase - the same dose is recorded once', () => {
+  // migration 20261210010000_immunization_dose_unique.sql: person, vaccine (any capitals or spacing), dose and date
+  it('refuses the same person, vaccine, dose and date twice, however the vaccine is written, and allows any difference', async () => {
+    const { from } = setup();
+    const dose = { employee_id: 'e1', vaccine_type: 'Hepatitis B', dose: 1, administered_date: '2026-03-15' };
+
+    expect((await from('immunizations').insert(dose)).error).toBeNull();
+    expect((await from('immunizations').insert({ ...dose, vaccine_type: '  hepatitis \t b ' })).error?.code).toBe('23505');
+    for (const other of [{ dose: 2 }, { administered_date: '2026-03-16' }, { employee_id: 'e2' }, { vaccine_type: 'Influenza' }]) {
+      expect((await from('immunizations').insert({ ...dose, ...other })).error).toBeNull();
+    }
   });
 });

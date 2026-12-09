@@ -1,4 +1,4 @@
-import { BadRequestException } from '@nestjs/common';
+import { BadRequestException, ConflictException } from '@nestjs/common';
 import { SupabaseService } from '../supabase/supabase.service';
 import { InMemoryDatabase } from '../test-utils/in-memory-supabase';
 import { ImmunizationsService } from './immunizations.service';
@@ -138,5 +138,70 @@ describe('ImmunizationsService.findOverdueDoses: the nightly scan', () => {
     seedDose(db, { vaccine_type: 'Hepatitis B' });
     seedDose(db, { vaccine_type: 'Influenza', dose: 1, administered_date: '2026-01-01', next_due_date: '2999-01-01' });
     expect((await service.findOverdueDoses()).map((d) => d.vaccine_type)).toEqual(['Hepatitis B']);
+  });
+
+  // HANDOFF row 34: the database answers at most 1,000 rows to one request and says nothing when it cuts. The scan reads
+  // newest first, so the doses cut off are the OLDEST, which are exactly the ones that are overdue.
+  it('still finds a person whose only dose is old and overdue when more than 1,000 other doses are on file', async () => {
+    const { db, service } = build();
+    for (let i = 0; i < 1_100; i++) {
+      seedDose(db, { employee_id: `someone-else-${i}`, administered_date: '2026-03-01', next_due_date: '2999-01-01' });
+    }
+    seedDose(db, { employee_id: 'emp-ana' });
+
+    const overdue = await service.findOverdueDoses();
+
+    expect(overdue.map((d) => d.employee_id)).toEqual(['emp-ana']);
+  });
+});
+
+describe('ImmunizationsService: the same dose twice (HANDOFF row 30)', () => {
+  // Nothing stopped one dose being saved twice: a double click, a retried request, or two imports of the same file at once.
+  // The database now refuses it (migration 20261210010000_immunization_dose_unique.sql) and the service says so in plain words.
+  const dto = { vaccineType: 'Hepatitis B', dose: 1, administeredDate: '2026-03-15' };
+  const ALREADY = 'Dose 1 of Hepatitis B given on 2026-03-15 is already recorded for this person.';
+
+  it('records a dose once, and refuses the same dose again however the vaccine is capitalised or spaced', async () => {
+    const { db, service } = build();
+    await service.create('emp-ana', dto);
+
+    await expect(service.create('emp-ana', dto)).rejects.toThrow(new ConflictException(ALREADY));
+    await expect(service.create('emp-ana', { ...dto, vaccineType: '  hepatitis   b ' })).rejects.toBeInstanceOf(ConflictException);
+
+    expect(db.all('immunizations')).toHaveLength(1);
+  });
+
+  it('two clicks at the same moment record it once', async () => {
+    const { db, service } = build();
+
+    const results = await Promise.allSettled([service.create('emp-ana', dto), service.create('emp-ana', dto)]);
+
+    expect(results.filter((r) => r.status === 'fulfilled')).toHaveLength(1);
+    expect(results.find((r) => r.status === 'rejected')).toMatchObject({ reason: expect.any(ConflictException) });
+    expect(db.all('immunizations')).toHaveLength(1);
+  });
+
+  it('still records another dose, another date, another vaccine, or the same dose for another person', async () => {
+    const { db, service } = build();
+    db.seed('employees', { id: 'emp-ben', employee_id: 'VMMC-26-0002', full_name: 'Ben Cruz' });
+    await service.create('emp-ana', dto);
+
+    await service.create('emp-ana', { ...dto, dose: 2 });
+    await service.create('emp-ana', { ...dto, administeredDate: '2026-03-16' });
+    await service.create('emp-ana', { ...dto, vaccineType: 'Influenza' });
+    await service.create('emp-ben', dto);
+
+    expect(db.all('immunizations')).toHaveLength(5);
+  });
+
+  it('an approved certificate for a dose that is already recorded is refused the same way, not with a database message', async () => {
+    const { db, service } = build();
+    await service.create('emp-ana', dto);
+
+    await expect(
+      service.createFromDocument('emp-ana', 'doc-1', { vaccine_type: 'hepatitis b', dose: 1, administered_date: '2026-03-15', next_due_date: null, quarter: null }),
+    ).rejects.toThrow(new ConflictException('Dose 1 of hepatitis b given on 2026-03-15 is already recorded for this person.'));
+
+    expect(db.all('immunizations')).toHaveLength(1);
   });
 });

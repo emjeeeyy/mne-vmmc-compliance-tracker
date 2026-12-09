@@ -397,7 +397,7 @@ describe('DashboardService.getOverview (admin) — the acknowledgment figure', (
         acknowledged_at: row.acknowledgedAfterMinutes === undefined ? null : at(row.created_at, row.acknowledgedAfterMinutes),
       });
     const broken: Record<string, unknown> = {};
-    for (const method of ['select', 'gte', 'lt', 'eq', 'returns']) broken[method] = () => broken;
+    for (const method of ['select', 'gte', 'lt', 'eq', 'order', 'range', 'returns']) broken[method] = () => broken;
     broken.then = (resolve: (value: unknown) => unknown, reject: (reason: unknown) => unknown) =>
       failing === 'throw' ? reject(new Error('network down')) : resolve({ data: null, error: { message: 'relation does not exist' } });
     let escalationQueries = 0; // the service asks for this cycle's rows first, then for the earlier open ones
@@ -464,6 +464,16 @@ describe('DashboardService.getOverview (admin) — the acknowledgment figure', (
     escalation({ created_at: '2026-01-01T00:00:00.000Z' }); // open, at the very start of this year: waiting, and counted once
     const overview = (await service.getOverview(admin)) as AdminOverview;
     expect(overview.acknowledgment).toEqual({ averageMinutes: 10, acknowledged: 1, waiting: 2 });
+  });
+
+  // HANDOFF row 34: the database answers at most 1,000 rows to one request and says nothing when it cuts.
+  it("counts every acknowledged escalation of the year when there are more than the 1,000 rows the database answers at once", async () => {
+    const { service, escalation } = build();
+    for (let i = 0; i < 1_100; i++) escalation({ created_at: '2026-03-02T09:00:00.000Z', status: 'ACKNOWLEDGED', acknowledgedAfterMinutes: 30 });
+
+    const overview = (await service.getOverview(admin)) as AdminOverview;
+
+    expect(overview.acknowledgment).toEqual({ averageMinutes: 30, acknowledged: 1_100, waiting: 0 });
   });
 
   it('with no escalations at all the average is null and nothing is waiting', async () => {

@@ -73,12 +73,16 @@ export class RegistryService {
           .range(from, to)
           .returns<YearRecordRow[]>(),
       ),
-      client
-        .from('documents')
-        .select('id, employee_id, exam_date, cxr_result, genexpert_result')
-        .eq('doc_type', 'APE')
-        .eq('review_status', 'APPROVED')
-        .returns<ApprovedApeRow[]>(),
+      readPages<ApprovedApeRow>((from, to) =>
+        client
+          .from('documents')
+          .select('id, employee_id, exam_date, cxr_result, genexpert_result')
+          .eq('doc_type', 'APE')
+          .eq('review_status', 'APPROVED')
+          .order('id')
+          .range(from, to)
+          .returns<ApprovedApeRow[]>(),
+      ),
       // Who cleared the people whose Critical case was closed lately (the physician's name and day are in the event).
       client
         .from('events')
@@ -88,48 +92,56 @@ export class RegistryService {
         .returns<ClinicalClosureRow[]>(),
       openCases(client),
     ]);
-    if (approved.error) throw approved.error;
     if (closures.error) throw closures.error;
-    return buildApeRows(people, currentExams(records, today), approved.data ?? [], today, closures.data ?? [], open);
+    return buildApeRows(people, currentExams(records, today), approved, today, closures.data ?? [], open);
   }
 
   async getPreEmployment(): Promise<PreEmploymentRegistryRow[]> {
     const [people, records] = await Promise.all([
       this.activePeople(),
-      this.supabaseService
-        .getClient()
-        .from('pre_employment')
-        .select('employee_id, screening_result, fit_for_duty, cleared_at')
-        .returns<PreEmploymentRow[]>(),
+      readPages<PreEmploymentRow>((from, to) =>
+        this.supabaseService
+          .getClient()
+          .from('pre_employment')
+          .select('employee_id, screening_result, fit_for_duty, cleared_at')
+          .order('id')
+          .range(from, to)
+          .returns<PreEmploymentRow[]>(),
+      ),
     ]);
-    if (records.error) throw records.error;
-    return buildPreEmploymentRows(people, records.data ?? []);
+    return buildPreEmploymentRows(people, records);
   }
 
   async getPep(): Promise<PepRegistryRow[]> {
     const [people, logs] = await Promise.all([
       this.activePeople(),
-      this.supabaseService
-        .getClient()
-        .from('pep_logs')
-        .select('id, employee_id, exposure_date, exposure_type, prophylaxis_status, follow_up_date')
-        .returns<PepLogRow[]>(),
+      readPages<PepLogRow>((from, to) =>
+        this.supabaseService
+          .getClient()
+          .from('pep_logs')
+          .select('id, employee_id, exposure_date, exposure_type, prophylaxis_status, follow_up_date')
+          .order('id')
+          .range(from, to)
+          .returns<PepLogRow[]>(),
+      ),
     ]);
-    if (logs.error) throw logs.error;
-    return buildPepRows(people, logs.data ?? []);
+    return buildPepRows(people, logs);
   }
 
   async getImmunizations(): Promise<ImmunizationRegistryRow[]> {
     const [people, doses] = await Promise.all([
       this.activePeople(),
-      this.supabaseService
-        .getClient()
-        .from('immunizations')
-        .select('employee_id, vaccine_type, dose, administered_date, next_due_date')
-        .returns<ImmunizationRow[]>(),
+      readPages<ImmunizationRow>((from, to) =>
+        this.supabaseService
+          .getClient()
+          .from('immunizations')
+          .select('employee_id, vaccine_type, dose, administered_date, next_due_date')
+          .order('id')
+          .range(from, to)
+          .returns<ImmunizationRow[]>(),
+      ),
     ]);
-    if (doses.error) throw doses.error;
-    return buildImmunizationRows(people, doses.data ?? []);
+    return buildImmunizationRows(people, doses);
   }
 
   /** Data for the printable Annual TB Health Clearance Certificate. Only ever issued for a person who is

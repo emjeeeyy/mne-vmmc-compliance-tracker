@@ -9,6 +9,7 @@ import { SupabaseService } from '../supabase/supabase.service';
 import { EmployeeContext } from '../auth/types/role';
 import { ACTIVE_STATUS } from '../common/employment-status';
 import { daysFromTo, todayInManila } from '../common/manila-date';
+import { readPages } from '../common/read-pages';
 
 interface EventRow {
   id: string;
@@ -235,28 +236,40 @@ export class EscalationsService {
 
   async findAll(currentUser: EmployeeContext) {
     const client = this.supabaseService.getClient();
-    let query = client
-      .from('escalations')
-      .select(
-        `id, status, breach_duration_days, acknowledged_at, resolved_at, created_at,
-         events!inner ( event_type, event_subtype, severity, message ),
-         employee:employees!escalations_employee_id_fkey ( id, employee_id, full_name ),
-         escalated_to:employees!escalations_escalated_to_id_fkey ( id, employee_id, full_name )`,
-      )
-      .order('created_at', { ascending: false });
-
-    if (currentUser.role === 'UNIT_HEAD') {
-      query = query.eq('escalated_to_id', currentUser.id);
-    } else if (currentUser.role !== 'ADMIN') {
+    if (currentUser.role !== 'UNIT_HEAD' && currentUser.role !== 'ADMIN') {
       throw new ForbiddenException(
         'You do not have permission to view escalations.',
       );
     }
 
-    const { data, error } = await query.returns<EscalationRow[]>();
-    if (error) throw new BadRequestException(error.message);
+    // A page at a time: the database answers at most 1,000 rows to one request and says nothing when it cuts, and the list is
+    // newest first, so the rows cut off would be the oldest, which may be the ones nobody has answered (HANDOFF row 34). The
+    // id after the date keeps the order the same from one page to the next.
+    let data: EscalationRow[];
+    try {
+      data = await readPages<EscalationRow>((from, to) => {
+        let query = client
+          .from('escalations')
+          .select(
+            `id, status, breach_duration_days, acknowledged_at, resolved_at, created_at,
+         events!inner ( event_type, event_subtype, severity, message ),
+         employee:employees!escalations_employee_id_fkey ( id, employee_id, full_name ),
+         escalated_to:employees!escalations_escalated_to_id_fkey ( id, employee_id, full_name )`,
+          )
+          .order('created_at', { ascending: false })
+          .order('id');
+        if (currentUser.role === 'UNIT_HEAD') {
+          query = query.eq('escalated_to_id', currentUser.id);
+        }
+        return query.range(from, to).returns<EscalationRow[]>();
+      });
+    } catch (error) {
+      throw new BadRequestException(
+        (error as { message?: string } | null)?.message ?? 'Could not read the escalations.',
+      );
+    }
 
-    return (data ?? []).map((row) => {
+    return data.map((row) => {
       const event = Array.isArray(row.events) ? row.events[0] : row.events;
       const employee = Array.isArray(row.employee)
         ? row.employee[0]
