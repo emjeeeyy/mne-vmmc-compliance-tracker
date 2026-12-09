@@ -603,6 +603,7 @@ describe('Golden path: upload -> approve -> cleared -> certificate', () => {
       {
         reviewStatus: 'REJECTED',
         rejectionReason: 'The image is blurry; please scan it again.',
+        sendAgain: true,
       },
     ]);
     await expect(w.registry.getClearanceCertificate(ana.id)).rejects.toThrow(
@@ -632,6 +633,10 @@ describe('Golden path: upload -> approve -> cleared -> certificate', () => {
       genexpertResult: 'NOT_APPLICABLE',
       validUntil: '2027-06-30',
     });
+    // Nothing is left to send again: the first rejection is history now that the clearer scan was approved.
+    expect(
+      (await w.documents.listMine(ana)).map((d) => d.sendAgain),
+    ).toEqual([false, false]);
   });
 
   it('a Hep B titer: the person is told in the app when it is approved, with no text or email and no result in the notice', async () => {

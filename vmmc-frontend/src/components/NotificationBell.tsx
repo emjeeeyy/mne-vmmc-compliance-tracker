@@ -3,7 +3,7 @@
 import { useId, useRef } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Bell } from 'lucide-react'
-import { bellBody, notificationStyle, timeAgo } from '@/lib/notifications'
+import { bellBody, notificationAction, notificationStyle, timeAgo } from '@/lib/notifications'
 import type { NotificationsState } from '@/lib/useNotifications'
 import { useDismiss } from '@/lib/useDismiss'
 
@@ -11,10 +11,12 @@ function NotificationPanel({
   id,
   state,
   onViewAll,
+  onNavigate,
 }: {
   id: string
   state: NotificationsState
   onViewAll: () => void
+  onNavigate: (href: string) => void
 }) {
   const { notifications, loadError, markError, retry } = state
   const body = bellBody(notifications, loadError)
@@ -58,12 +60,18 @@ function NotificationPanel({
         <div style={{ display: 'flex', flexDirection: 'column', gap: 2 }}>
           {(notifications ?? []).map((n) => {
             const style = notificationStyle(n.eventType)
+            const action = notificationAction(n.eventSubtype)
             return (
               <div key={n.id} style={{ display: 'flex', gap: 10, padding: '10px 12px', borderRadius: 10 }}>
                 <div style={{ width: 8, height: 8, borderRadius: '50%', background: style.color, marginTop: 5, flexShrink: 0 }} />
                 <div style={{ flex: 1, minWidth: 0 }}>
                   <div style={{ fontSize: 13, color: '#1f3151', fontWeight: 600, lineHeight: 1.4 }}>{n.message}</div>
                   <div style={{ fontSize: 12, color: '#5f6b7d', marginTop: 4 }}>{timeAgo(n.createdAt)}</div>
+                  {action && (
+                    <button type="button" onClick={() => onNavigate(action.href)} style={{ minHeight: 44, marginTop: 2, padding: 0, background: 'none', border: 'none', cursor: 'pointer', color: '#047857', fontFamily: 'Poppins, sans-serif', fontSize: 13, fontWeight: 700, textDecoration: 'underline' }}>
+                      {action.label}
+                    </button>
+                  )}
                 </div>
               </div>
             )
@@ -94,6 +102,7 @@ export default function NotificationBell({
   onToggle,
   onClose,
   onViewAll,
+  onNavigate,
 }: {
   variant: 'phone' | 'desktop'
   state: NotificationsState
@@ -101,6 +110,8 @@ export default function NotificationBell({
   onToggle: () => void
   onClose: () => void
   onViewAll: () => void
+  /** Go to a page a notice points to (closing the panel first). */
+  onNavigate: (href: string) => void
 }) {
   const containerRef = useRef<HTMLDivElement>(null)
   const triggerRef = useRef<HTMLButtonElement>(null)
@@ -155,7 +166,7 @@ export default function NotificationBell({
           {badge}
         </button>
       )}
-      <AnimatePresence>{open && <NotificationPanel id={panelId} state={state} onViewAll={onViewAll} />}</AnimatePresence>
+      <AnimatePresence>{open && <NotificationPanel id={panelId} state={state} onViewAll={onViewAll} onNavigate={onNavigate} />}</AnimatePresence>
     </div>
   )
 }

@@ -1,4 +1,5 @@
-import { getToken } from './auth'
+import { endSession, getToken } from './auth'
+import { isSessionEnded } from './session-ended'
 
 // .trim() matters here, not just tidiness — pasting into a host's env-var textarea (Vercel,
 // Railway, etc.) commonly leaves a trailing newline in the value, which silently breaks every
@@ -123,6 +124,10 @@ async function request<T>(path: string, options: ApiRequestOptions = {}): Promis
           lastError = new ApiError(res.status, res.statusText, parsedBody)
           continue
         }
+
+        // The server no longer accepts this sign-in (it timed out, or the account was made inactive): leave for the sign-in
+        // page now, with a notice, instead of showing every screen's own vague "could not load" for the rest of the visit.
+        if (isSessionEnded(res.status, parsedBody)) endSession()
 
         const message =
           (parsedBody as { message?: string } | undefined)?.message ?? res.statusText ?? 'Request failed'

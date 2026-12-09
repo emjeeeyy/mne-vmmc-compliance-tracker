@@ -23,6 +23,32 @@ export function toE164(raw: string): string {
   return national ? `${PH_COUNTRY_CODE}${national}` : ''
 }
 
+/**
+ * What to put in the save request for the mobile number, given what the person left in the box and what is saved.
+ *
+ * - Unchanged (the same number, however it is written): nothing, so the server keeps the saved number untouched. This
+ *   matters because a save sends the whole form: if "blank" always meant "remove", any save made while the saved number
+ *   had not loaded would wipe it.
+ * - Emptied: `{ phone: null }`, which removes it. Before 9 Dec 2026 a blank was simply left out of the request, so a
+ *   number could be changed but never taken off the account, and reminders kept going to it.
+ * - Changed or added: the number in +63 form.
+ */
+export function phoneChange(typed: string, saved: string): { phone?: string | null } {
+  const next = toE164(typed)
+  if (next === toE164(saved)) return {}
+  return { phone: next || null }
+}
+
+/** Reminders go out by text only when a mobile number is saved. Without one the person still gets the in-app notice and the email,
+ * but never a text, and nothing used to say so. */
+export const NO_NUMBER_PROMPT = 'No mobile number saved. Add one to get text reminders.'
+
+/** Whether Profile should ask this person to add a mobile number: only once the saved profile has loaded (or the prompt would
+ * flash for everyone), only if no number is saved, and not for an administrator, who has no screening reminders to text. */
+export function needsMobilePrompt(role: 'staff' | 'admin', savedPhone: string, profileLoaded: boolean): boolean {
+  return profileLoaded && role !== 'admin' && toNationalDigits(savedPhone) === ''
+}
+
 /** Complete and plausible: exactly 10 digits, starting with 9 (every PH mobile number does). */
 export function isValidPhMobile(raw: string): boolean {
   return /^9\d{9}$/.test(toNationalDigits(raw))

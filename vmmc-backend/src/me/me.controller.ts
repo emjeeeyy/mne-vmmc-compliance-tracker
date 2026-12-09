@@ -1,5 +1,6 @@
 import { Body, Controller, Delete, Get, Param, Patch, Post, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
+import { Throttle } from '@nestjs/throttler';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
@@ -14,6 +15,7 @@ import { SignaturesService } from '../signatures/signatures.service';
 import { ActivityService } from './activity.service';
 import { ActivityQueryDto } from './dto/activity-query.dto';
 import { CreateDeviceDto } from './dto/create-device.dto';
+import { ConfirmEmailChangeDto, RequestEmailChangeDto } from './dto/email-change.dto';
 import { UpdatePasswordDto } from './dto/update-password.dto';
 import { UpdatePinDto } from './dto/update-pin.dto';
 import { UpdatePrivacySettingsDto } from './dto/update-privacy-settings.dto';
@@ -48,6 +50,20 @@ export class MeController {
   @Idempotent()
   updateProfile(@CurrentUser() employee: EmployeeContext, @Body() dto: UpdateProfileDto) {
     return this.profileService.updateProfile(employee, dto);
+  }
+
+  /** Step 1 of changing the sign-in email: a code goes to the NEW address. Each call sends an email, so it is limited. */
+  @Post('email-change')
+  @Throttle({ default: { limit: 5, ttl: 60_000 } })
+  requestEmailChange(@CurrentUser() employee: EmployeeContext, @Body() dto: RequestEmailChangeDto) {
+    return this.profileService.requestEmailChange(employee, dto.email);
+  }
+
+  /** Step 2: the pass from step 1 and the code from the new inbox. Only now does the address change. */
+  @Post('email-change/confirm')
+  @Throttle({ default: { limit: 10, ttl: 60_000 } })
+  confirmEmailChange(@CurrentUser() employee: EmployeeContext, @Body() dto: ConfirmEmailChangeDto) {
+    return this.profileService.confirmEmailChange(employee, dto);
   }
 
   @Get('compliance-summary')
@@ -128,6 +144,12 @@ export class MeController {
   @Get('activity-logs')
   getActivityLogs(@CurrentUser() employee: EmployeeContext, @Query() query: ActivityQueryDto) {
     return this.activityService.listActivityLogs(employee, query.limit, query.beforeTimestamp, query.beforeId);
+  }
+
+  /** The whole personal log in one answer, for "Download Data Log" (the screen's own page-by-page route stays as it is). */
+  @Get('activity-logs/export')
+  exportActivityLogs(@CurrentUser() employee: EmployeeContext) {
+    return this.activityService.exportActivityLogs(employee);
   }
 
   @Get('login-history')

@@ -1,5 +1,15 @@
 import { describe, expect, it } from 'vitest'
-import { NOTIFICATION_MIN_GAP_MS, NOTIFICATION_REFRESH_MS, bellBody, deliverySummary, eventTitle, formatStamp, shouldRefreshNotifications, timeAgo, unreadCount, type NotificationItem, type NotificationLogEntry } from './notifications'
+import { NOTIFICATION_MIN_GAP_MS, NOTIFICATION_REFRESH_MS, bellBody, deliverySummary, eventTitle, formatStamp, notificationAction, shouldRefreshNotifications, timeAgo, unreadCount, type NotificationItem, type NotificationLogEntry } from './notifications'
+
+describe('notificationAction — only a sent-back document has somewhere to go', () => {
+  it('a rejected document leads to the Submit page', () => {
+    expect(notificationAction('DOCUMENT_REJECTED')).toEqual({ label: 'Send it again', href: '/upload' })
+  })
+
+  it.each(['SLA_BREACH', 'FIRST_REMINDER', 'CLEARANCE_RECORDED', 'ESCALATION_NOTICE', 'HEPB_TITER_APPROVED', ''])('%s has no action', (subtype) => {
+    expect(notificationAction(subtype)).toBeNull()
+  })
+})
 
 describe('timeAgo', () => {
   const now = Date.parse('2026-10-22T12:00:00Z')

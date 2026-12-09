@@ -1,5 +1,33 @@
 import { describe, expect, it } from 'vitest'
-import { isValidPhMobile, toE164, toNationalDigits } from './phone'
+import { NO_NUMBER_PROMPT, isValidPhMobile, needsMobilePrompt, phoneChange, toE164, toNationalDigits } from './phone'
+
+describe('needsMobilePrompt', () => {
+  it('asks a staff member with no saved number', () => {
+    expect(needsMobilePrompt('staff', '', true)).toBe(true)
+  })
+
+  it('asks when the saved value is only spaces or a bare country code (no usable number)', () => {
+    expect(needsMobilePrompt('staff', '   ', true)).toBe(true)
+    expect(needsMobilePrompt('staff', '+63', true)).toBe(true)
+  })
+
+  it('does not ask someone who has a number saved', () => {
+    expect(needsMobilePrompt('staff', '+639171234567', true)).toBe(false)
+  })
+
+  it('waits for the saved profile to load, so it does not flash for people who do have a number', () => {
+    expect(needsMobilePrompt('staff', '', false)).toBe(false)
+  })
+
+  it('does not ask an administrator, who has no screening reminders to text', () => {
+    expect(needsMobilePrompt('admin', '', true)).toBe(false)
+  })
+
+  it('says it plainly: no number saved, and what that means', () => {
+    expect(NO_NUMBER_PROMPT).toMatch(/no mobile number/i)
+    expect(NO_NUMBER_PROMPT).toMatch(/text reminders/i)
+  })
+})
 
 describe('toNationalDigits', () => {
   it.each([
@@ -42,6 +70,34 @@ describe('toE164', () => {
 
   it('round-trips: a stored +63 value reloads into the same number', () => {
     expect(toE164(toE164('09171234567'))).toBe('+639171234567')
+  })
+})
+
+// Real bug (found 9 Dec 2026): a blank number was never sent, so a saved number could not be removed. And the server never
+// returned the saved number, so the box was always blank: a "send blank = remove" rule alone would have wiped every saved
+// number on every save. So the number is sent only when the person actually changed it.
+describe('phoneChange', () => {
+  it('sends nothing when the number was not touched', () => {
+    expect(phoneChange('+639171234567', '+639171234567')).toEqual({})
+    expect(phoneChange('', '')).toEqual({})
+  })
+
+  it('sends null when the person emptied the box, which removes the saved number', () => {
+    expect(phoneChange('', '+639171234567')).toEqual({ phone: null })
+  })
+
+  it('sends the new number in +63 form when it was changed or added', () => {
+    expect(phoneChange('+639181234567', '+639171234567')).toEqual({ phone: '+639181234567' })
+    expect(phoneChange('+639171234567', '')).toEqual({ phone: '+639171234567' })
+    expect(phoneChange('09171234567', '')).toEqual({ phone: '+639171234567' })
+  })
+
+  it('treats the same number written another way as unchanged', () => {
+    expect(phoneChange('0917 123 4567', '+639171234567')).toEqual({})
+  })
+
+  it('reads a lone 0 as nothing typed, so it removes the number like an empty box (a bare +63 is never sent)', () => {
+    expect(phoneChange('0', '+639171234567')).toEqual({ phone: null })
   })
 })
 

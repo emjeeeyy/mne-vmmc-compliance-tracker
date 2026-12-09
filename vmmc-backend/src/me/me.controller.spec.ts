@@ -45,6 +45,19 @@ describe('MeController two-factor route', () => {
   });
 });
 
+describe('MeController activity log download', () => {
+  it('is its own route, GET /me/activity-logs/export, and asks for the caller\'s log only', async () => {
+    const exportActivityLogs = jest.fn().mockResolvedValue({ items: [], truncated: false });
+    const nothing = {} as never;
+    const controller = new MeController(nothing, nothing, nothing, nothing, nothing, nothing, nothing, { exportActivityLogs } as never);
+
+    expect(Reflect.getMetadata('path', MeController.prototype.exportActivityLogs)).toBe('activity-logs/export');
+    expect(Reflect.getMetadata('method', MeController.prototype.exportActivityLogs)).toBe(0); // RequestMethod.GET
+    await expect(controller.exportActivityLogs({ id: 'emp-1' } as never)).resolves.toEqual({ items: [], truncated: false });
+    expect(exportActivityLogs).toHaveBeenCalledWith({ id: 'emp-1' });
+  });
+});
+
 describe('MeController unread count', () => {
   it('is the very route the activity log leaves out, so a rename cannot quietly fill the log again', () => {
     const route = Reflect.getMetadata('path', MeController.prototype.getMyUnreadCount) as string;

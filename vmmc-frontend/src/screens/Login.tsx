@@ -8,9 +8,11 @@ import { Eye, EyeOff } from 'lucide-react'
 import VmmcSeal from '@/components/VmmcSeal'
 import OtpInput from '@/components/OtpInput'
 import { fadeRise } from '@/lib/motion'
-import { login, type AuthSession, setPasswordChangeRequired } from '@/lib/auth'
+import { login, takeSessionEndedNotice, type AuthSession, setPasswordChangeRequired } from '@/lib/auth'
+import { SESSION_ENDED_NOTICE } from '@/lib/session-ended'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { pageAfterLogin } from '@/lib/return-to'
+import { readRememberedId, saveOrForgetId } from '@/lib/remembered-id'
 
 interface MfaRequiredResponse {
   mfaRequired: true
@@ -26,6 +28,7 @@ export default function Login() {
   const [activeTab, setActiveTab] = useState<'staff' | 'admin'>('staff')
   const [showPassword, setShowPassword] = useState(false)
   const [remember, setRemember] = useState(false)
+  const [rememberFocus, setRememberFocus] = useState(false)
   const [employeeId, setEmployeeId] = useState('')
   const [password, setPassword] = useState('')
   const [attempted, setAttempted] = useState(false)
@@ -37,6 +40,18 @@ export default function Login() {
   const [now, setNow] = useState(() => Date.now())
   const [resending, setResending] = useState(false)
   const [resentNotice, setResentNotice] = useState(false)
+  // Sent back here because the session ended on its own: say so, once, instead of showing a bare sign-in page.
+  const [sessionEnded, setSessionEnded] = useState(false)
+  // The notice is taken (read and cleared) once. A development build runs an effect twice, and the second run must not undo the first.
+  useEffect(() => { if (takeSessionEndedNotice()) setSessionEnded(true) }, [])
+  // "Remember my ID": fill in the ID kept on this device by the last sign-in that ticked the box (the ID only, never a password).
+  // It runs after the first paint because storage is not there during the server render.
+  useEffect(() => {
+    const kept = readRememberedId()
+    if (!kept) return
+    setEmployeeId(current => current || kept)
+    setRemember(true)
+  }, [])
 
   // The cooldown is a fixed deadline, not "count down one tick at a time": a phone browser pauses timers while the
   // person is in their email app, and a tick-counter would still say "in 22s" long after 30s had really passed.
@@ -65,6 +80,8 @@ export default function Login() {
   const missingFields = !employeeId.trim() || !password.trim()
 
   const finishLogin = (session: AuthSession) => {
+    // Only a sign-in that worked changes what is remembered: a ticked box keeps the ID, an unticked one clears it.
+    saveOrForgetId(remember, employeeId)
     login(session)
     if (session.mustChangePassword) {
       setPasswordChangeRequired(true)
@@ -173,6 +190,12 @@ export default function Login() {
     setResentNotice(false)
   }
 
+  const endedNotice = sessionEnded && (
+    <p role="status" style={{ margin: '0 0 20px', padding: '10px 14px', background: '#fffaf0', border: '1px solid #feebc8', borderRadius: 10, fontSize: 13, fontWeight: 700, color: '#7b381b', lineHeight: 1.5 }}>
+      {SESSION_ENDED_NOTICE}
+    </p>
+  )
+
   const tabRow = (
     <div style={{ display: 'flex', gap: 8, marginBottom: 28 }}>
       <button
@@ -231,12 +254,13 @@ export default function Login() {
 
   const rememberRow = (
     <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginBottom: 14 }}>
-      <label style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 12, fontWeight: 700, color: '#1f3151' }}>
-        <div style={{ width: 14, height: 14, borderRadius: 4, background: remember ? '#008d46' : '#fff', border: remember ? 'none' : '1px solid #cbd5e0', display: 'flex', alignItems: 'center', justifyContent: 'center' }}>
-          {remember && <svg width="9" height="7" viewBox="0 0 10 8" fill="none" xmlns="http://www.w3.org/2000/svg"><path d="M1 4L3.5 6.5L9 1" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>}
-        </div>
-        <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} style={{ display: 'none' }} />
-        Remember Me
+      <label title="Keeps your Employee ID on this device so you do not type it next time. Your password is never saved." style={{ display: 'flex', alignItems: 'center', gap: 8, cursor: 'pointer', fontSize: 12, fontWeight: 700, color: '#1f3151', minHeight: 44 }}>
+        {/* The real checkbox sits invisibly over the drawn one so the keyboard and screen readers reach it (display:none hid it from both). */}
+        <span style={{ position: 'relative', width: 14, height: 14, flexShrink: 0, borderRadius: 4, background: remember ? '#008d46' : '#fff', border: remember ? 'none' : '1px solid #cbd5e0', display: 'flex', alignItems: 'center', justifyContent: 'center', outline: rememberFocus ? '2px solid #008d46' : 'none', outlineOffset: 2 }}>
+          {remember && <svg width="9" height="7" viewBox="0 0 10 8" fill="none" xmlns="http://www.w3.org/2000/svg" aria-hidden="true"><path d="M1 4L3.5 6.5L9 1" stroke="white" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round"/></svg>}
+          <input type="checkbox" checked={remember} onChange={e => setRemember(e.target.checked)} onFocus={e => setRememberFocus(e.currentTarget.matches(':focus-visible'))} onBlur={() => setRememberFocus(false)} style={{ position: 'absolute', left: -15, top: -15, width: 44, height: 44, margin: 0, opacity: 0, cursor: 'pointer' }} />
+        </span>
+        Remember my ID
       </label>
       <button onClick={() => router.push('/forgot-password')} style={{ background: 'none', border: 'none', cursor: 'pointer', color: '#047857', fontSize: 12, fontWeight: 700, textDecoration: 'underline', minHeight: 44, display: 'flex', alignItems: 'center' }}>Forgot Password?</button>
     </div>
@@ -368,6 +392,7 @@ export default function Login() {
           <motion.div initial={{ opacity: 0, y: 20 }} animate={{ opacity: 1, y: 0 }} transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1], delay: 0.15 }} style={{ marginTop: 32 }}>
             {mfaStep ? otpStep : (
               <>
+                {endedNotice}
                 {tabRow}
                 {employeeIdField}
                 {passwordField}
@@ -458,6 +483,7 @@ export default function Login() {
 
               {mfaStep ? otpStep : (
                 <>
+                  {endedNotice}
                   {tabRow}
                   {employeeIdField}
                   {passwordField}

@@ -89,6 +89,33 @@ describe('UpdateProfileDto: the name a person may set for themselves', () => {
     expect(dto.email).toBe('ana@example.com');
   });
 
+  describe('the mobile number', () => {
+    it('accepts a full international number and keeps it as typed', async () => {
+      await expect(send({ phone: '+639171234567' })).resolves.toMatchObject({ phone: '+639171234567' });
+    });
+
+    // Real bug (found 9 Dec 2026): there was no way to take a number off the account. null is "remove it".
+    it('accepts null, which removes the number', async () => {
+      const dto = await send({ phone: null });
+      expect(dto.phone).toBeNull();
+    });
+
+    it.each([['an empty box', ''], ['only spaces', '   ']])('reads %s as "remove the number" (null), not as an invalid number', async (_label, blank) => {
+      const dto = await send({ phone: blank });
+      expect(dto.phone).toBeNull();
+    });
+
+    it('still refuses something that is not a phone number, including the local 09 form the server cannot use', async () => {
+      expect(await messageFor({ phone: '09171234567' })).toContain('phone must be a valid phone number');
+      expect(await messageFor({ phone: 'call me' })).toContain('phone must be a valid phone number');
+    });
+
+    it('does not invent a number when none is sent', async () => {
+      const dto = await send({ fullName: 'Ana Reyes' });
+      expect(dto.phone).toBeUndefined();
+    });
+  });
+
   it('still refuses a field it does not know', async () => {
     expect(await messageFor({ fullName: 'Ana', role: 'ADMIN' })).toContain(
       'property role should not exist',

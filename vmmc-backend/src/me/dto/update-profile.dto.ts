@@ -18,6 +18,9 @@ import {
   trimString,
 } from '../../common/person-name';
 
+/** An empty box means "take my number off the account", the same as null. It must not reach @IsPhoneNumber(), which would call it invalid. */
+const blankToNull = ({ value }: { value: unknown }) => (typeof value === 'string' && value.trim() === '' ? null : value);
+
 export class UpdateProfileDto {
   @ApiPropertyOptional({ maxLength: MAX_NAME_LENGTH })
   @IsOptional()
@@ -33,8 +36,9 @@ export class UpdateProfileDto {
   @IsEmail()
   email?: string;
 
-  @ApiPropertyOptional()
+  @ApiPropertyOptional({ nullable: true, description: 'International form, e.g. +639171234567. null (or an empty string) removes the saved number; leaving the field out keeps it.' })
   @IsOptional()
+  @Transform(blankToNull)
   @IsPhoneNumber()
-  phone?: string;
+  phone?: string | null;
 }

@@ -73,4 +73,37 @@ describe('SupabaseAuthGuard', () => {
     const unknown = build(ok(null));
     await expect(unknown.guard.canActivate(unknown.context)).rejects.toThrow('Account not found.');
   });
+
+  // Step 4 of the staff review: the website signs the person out and says so, but only for a 401 that means "this sign-in no
+  // longer works". Every way the guard refuses must carry the code, or a person whose session ended gets a blank error instead.
+  describe('tells the website the session has ended', () => {
+    const codeOf = async (promise: Promise<unknown>) => {
+      try {
+        await promise;
+      } catch (error) {
+        return (error as UnauthorizedException).getResponse();
+      }
+      throw new Error('the guard let the request through');
+    };
+
+    it('on a missing token, an expired session, an unknown account and an inactive account', async () => {
+      const noToken = build(ok(EMPLOYEE));
+      (noToken.request as { headers: Record<string, string> }).headers = {};
+      const badSession = build(ok(EMPLOYEE), { data: { user: null }, error: { message: 'expired' } });
+      const unknown = build(ok(null));
+      const inactive = build(ok({ ...EMPLOYEE, employment_status: 'INACTIVE' }));
+
+      for (const { guard, context } of [noToken, badSession, unknown, inactive]) {
+        expect(await codeOf(guard.canActivate(context))).toMatchObject({ code: 'SESSION_ENDED' });
+      }
+    });
+
+    it('keeps the plain message for each, so an older website still shows it', async () => {
+      const inactive = build(ok({ ...EMPLOYEE, employment_status: 'INACTIVE' }));
+
+      expect(await codeOf(inactive.guard.canActivate(inactive.context))).toMatchObject({
+        message: 'This account is not active. Please contact the administrator.',
+      });
+    });
+  });
 });

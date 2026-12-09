@@ -8,6 +8,8 @@ import { fadeRise } from '@/lib/motion'
 import { getPreciseRole, getUser, type PreciseRole } from '@/lib/auth'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { registryTitle } from '@/lib/registry'
+import { isOpenRejection, resendPathFor, reviewedByLabel, submittedOn } from '@/lib/document-history'
+import DocumentRowActions, { QUIET_REJECTED } from '@/components/DocumentRowActions'
 import { SkeletonBlock, SkeletonBorderedCard, SkeletonListRow, SkeletonMobileStaffCard, SkeletonRegion, SkeletonStaffCard, SkeletonTableRows, type SkeletonColumn } from '@/components/Skeleton'
 import ModulesRegistry from './ModulesRegistry'
 import { StaffRecordPrintModal } from './RegistryModals'
@@ -252,6 +254,8 @@ interface MyDocument {
   reviewedBy: string | null
   rejectionReason: string | null
   reviewNotes?: string | null
+  /** True on the one rejection per category that is still owed. Optional: an older backend does not send it. */
+  sendAgain?: boolean
 }
 
 function documentTitle(doc: MyDocument) {
@@ -270,9 +274,6 @@ function documentTitle(doc: MyDocument) {
  * gives staff something to quote to TB DOTS, like the mockup's "DOC-904". */
 const documentRef = (id: string) => `DOC-${id.replace(/-/g, '').slice(0, 6).toUpperCase()}`
 const categoryLabel = (docType: string) => (docType === 'HEPB_TITER' ? 'Hep B Titer' : docType === 'IMMUNIZATION' ? 'Immunization' : 'APE Exam')
-const submittedOn = (iso: string) => new Date(iso).toLocaleDateString('en-CA')
-// Pending rows name the reviewing unit (as the mockup does); so do older reviewed rows that predate reviewer tracking.
-const verifiedBy = (doc: MyDocument) => (doc.reviewStatus === 'PENDING' ? 'TB DOTS Reviewer' : doc.reviewedBy ?? 'TB DOTS Reviewer')
 
 const historyStatus: Record<MyDocument['reviewStatus'], { label: string; bg: string; color: string; border: string }> = {
   PENDING: { label: 'Pending Verification', bg: '#fef2c0', color: '#852202', border: '#fde68a' },
@@ -291,8 +292,9 @@ function StatusGlyph({ status, color }: { status: MyDocument['reviewStatus']; co
   )
 }
 
-function HistoryStatusPill({ status }: { status: MyDocument['reviewStatus'] }) {
-  const s = historyStatus[status]
+/** `quiet` is a rejection that is history now (an older one, or one already sent again): grey, so only what is still owed is red. */
+function HistoryStatusPill({ status, quiet = false }: { status: MyDocument['reviewStatus']; quiet?: boolean }) {
+  const s = quiet ? { ...historyStatus[status], ...QUIET_REJECTED } : historyStatus[status]
   return (
     <span style={{ display: 'inline-flex', alignItems: 'center', gap: 6, height: 28, padding: '0 12px 0 8px', borderRadius: 999, background: s.bg, color: s.color, border: `1px solid ${s.border}`, fontSize: 12, fontWeight: 600, whiteSpace: 'nowrap' }}>
       <StatusGlyph status={status} color={s.color} />
@@ -321,7 +323,7 @@ const HISTORY_SKELETON_COLUMNS: SkeletonColumn[] = [
 
 /** Staff's "My Clearance & Logs": every document they've submitted and where its verification stands.
  * Layout measured from the mockup at 1440 (4vw side margins, 54px header row, 75px rows). */
-function MySubmissionHistory({ documents, loading, onUpload }: { documents: MyDocument[]; loading: boolean; onUpload: () => void }) {
+function MySubmissionHistory({ documents, loading, onUpload, onSendAgain }: { documents: MyDocument[]; loading: boolean; onUpload: () => void; onSendAgain: (docType: string) => void }) {
   const empty = !loading && documents.length === 0
   return (
     <div className="sm:-mx-6 sm:-mt-6 lg:-mx-12 lg:-mt-12 sm:px-6 lg:px-[4vw]" style={{ paddingTop: 'clamp(0px, 2.3vw, 44px)', fontFamily: 'Poppins,sans-serif' }}>
@@ -365,15 +367,16 @@ function MySubmissionHistory({ documents, loading, onUpload }: { documents: MyDo
                     <span style={{ display: 'inline-block', background: '#eef3f8', color: '#262c38', borderRadius: 6, padding: '5px 16px', fontSize: 11, fontWeight: 600, whiteSpace: 'nowrap' }}>{categoryLabel(doc.docType)}</span>
                   </td>
                   <td style={{ padding: '0 12px', fontSize: 14, color: '#5f6368', whiteSpace: 'nowrap' }}>{submittedOn(doc.uploadedAt)}</td>
-                  <td style={{ padding: '0 12px', fontSize: 14, color: '#5f6368', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{verifiedBy(doc)}</td>
+                  <td style={{ padding: '0 12px', fontSize: 14, color: '#5f6368', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{reviewedByLabel(doc)}</td>
                   <td style={{ padding: '12px 12px 12px 12px' }}>
-                    <HistoryStatusPill status={doc.reviewStatus} />
+                    <HistoryStatusPill status={doc.reviewStatus} quiet={doc.reviewStatus === 'REJECTED' && !isOpenRejection(doc)} />
                     {doc.reviewStatus === 'REJECTED' && doc.rejectionReason && (
-                      <div style={{ fontSize: 12, color: '#b42318', marginTop: 4, lineHeight: 1.35 }}>Reason: {doc.rejectionReason}</div>
+                      <div style={{ fontSize: 12, color: isOpenRejection(doc) ? '#b42318' : QUIET_REJECTED.color, marginTop: 4, lineHeight: 1.35 }}>Reason: {doc.rejectionReason}</div>
                     )}
                     {doc.reviewStatus === 'APPROVED' && doc.reviewNotes && (
                       <div style={{ fontSize: 12, color: '#4b5563', marginTop: 4, lineHeight: 1.35 }}>Reviewer note: {doc.reviewNotes}</div>
                     )}
+                    <div style={{ marginTop: 8 }}><DocumentRowActions doc={doc} onSendAgain={() => onSendAgain(doc.docType)} minHeight={40} /></div>
                   </td>
                 </tr>
               ))}
@@ -401,14 +404,15 @@ function MySubmissionHistory({ documents, loading, onUpload }: { documents: MyDo
                 <div style={{ fontSize: 11, color: '#64748b', marginTop: 1 }}>{documentRef(doc.id)} · {categoryLabel(doc.docType)}</div>
               </div>
             </div>
-            <div style={{ marginTop: 10 }}><HistoryStatusPill status={doc.reviewStatus} /></div>
+            <div style={{ marginTop: 10 }}><HistoryStatusPill status={doc.reviewStatus} quiet={doc.reviewStatus === 'REJECTED' && !isOpenRejection(doc)} /></div>
             {doc.reviewStatus === 'REJECTED' && doc.rejectionReason && (
-              <div style={{ fontSize: 12, color: '#b42318', marginTop: 6 }}>Reason: {doc.rejectionReason}</div>
+              <div style={{ fontSize: 12, color: isOpenRejection(doc) ? '#b42318' : QUIET_REJECTED.color, marginTop: 6 }}>Reason: {doc.rejectionReason}</div>
             )}
             {doc.reviewStatus === 'APPROVED' && doc.reviewNotes && (
               <div style={{ fontSize: 12, color: '#4b5563', marginTop: 6 }}>Reviewer note: {doc.reviewNotes}</div>
             )}
-            <div style={{ fontSize: 12, color: '#5f6368', marginTop: 10 }}>Submitted {submittedOn(doc.uploadedAt)} · {verifiedBy(doc)}</div>
+            <div style={{ fontSize: 12, color: '#5f6368', marginTop: 10 }}>Submitted {submittedOn(doc.uploadedAt)} · {reviewedByLabel(doc)}</div>
+            <div style={{ marginTop: 10 }}><DocumentRowActions doc={doc} onSendAgain={() => onSendAgain(doc.docType)} /></div>
           </div>
         ))}
         {empty && <div className="sm:col-span-2" style={{ background: '#fff', borderRadius: 14, border: '1px solid #e5e9f0' }}><EmptyHistory onUpload={onUpload} /></div>}
@@ -574,7 +578,7 @@ export default function Compliance() {
       )}
 
       {preciseRole === 'STAFF' ? (
-        <MySubmissionHistory documents={myDocuments} loading={loading} onUpload={() => router.push('/upload')} />
+        <MySubmissionHistory documents={myDocuments} loading={loading} onUpload={() => router.push('/upload')} onSendAgain={(docType) => router.push(resendPathFor(docType))} />
       ) : (
         <>
           {/* Mobile-native tracker (phones, < sm) */}

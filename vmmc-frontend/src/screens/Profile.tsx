@@ -3,15 +3,30 @@
 import { useEffect, useRef, useState } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
-import { Lock, Smartphone, Shield, Activity, Check, User, LogOut, Clock, ChevronRight, ChevronLeft, Eye, X, Info, FileEdit, ShieldCheck, IdCard, RefreshCw, KeyRound, Download, Database, FileText, AlertCircle, UserCheck, Contact } from 'lucide-react'
+import { Lock, Smartphone, Shield, Activity, Check, User, LogOut, Clock, ChevronRight, ChevronLeft, X, Info, FileEdit, ShieldCheck, IdCard, RefreshCw, KeyRound, Download, Database, FileText, AlertCircle, UserCheck, Contact } from 'lucide-react'
 import { fadeRise } from '@/lib/motion'
 import { logout, getRole, getPreciseRole, getInitials, updateUser, type PreciseRole } from '@/lib/auth'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { displayChangeValue, EMPLOYMENT_STATUS_OPTIONS } from '@/lib/employment-status'
 import { formatBirthDate, calculateAge, toCsv } from '@/lib/format'
+import {
+  DATA_LOG_PREPARING,
+  DATA_LOG_TIMEOUT_MS,
+  STAFF_LOG_SUBTITLE,
+  activityReference,
+  dataLogFileName,
+  dataLogReadyMessage,
+  dataLogRows,
+  formatAuditTimestamp,
+  type ActivityLogEntry,
+  type ActivityLogExport,
+} from '@/lib/activity-log'
 import { displayNameError } from '@/lib/name'
-import { PH_COUNTRY_CODE, isValidPhMobile, toE164, toNationalDigits } from '@/lib/phone'
+import { NO_NUMBER_PROMPT, PH_COUNTRY_CODE, isValidPhMobile, needsMobilePrompt, phoneChange, toE164, toNationalDigits } from '@/lib/phone'
+import { emailChanged, isPlausibleEmail, otherChanges } from '@/lib/contact-edit'
+import EmailCodeStep from '@/components/EmailCodeStep'
 import { TWO_FACTOR_STATUS, twoFactorExplanation } from '@/lib/two-factor'
+import { DEVICES_EXPLANATION, DEVICE_LATEST_BADGE, DEVICE_REMOVE_LABEL, removeDeviceAriaLabel } from '@/lib/devices'
 import { SkeletonLine, SkeletonRegion, SkeletonTableRows, type SkeletonColumn } from '@/components/Skeleton'
 
 function apiErrorMessage(err: unknown, fallback: string) {
@@ -20,7 +35,6 @@ function apiErrorMessage(err: unknown, fallback: string) {
   return fallback
 }
 
-interface ActivityLogEntry { title: string; time: string; ip: string | null; action?: string; entityType?: string | null; entityRef?: string | null }
 interface ActivityLogCursor { timestamp: string; id: string }
 interface ActivityLogPage { items: ActivityLogEntry[]; nextCursor: ActivityLogCursor | null }
 interface AuditTrailPage { items: AuditTrailEntry[]; nextCursor: ActivityLogCursor | null }
@@ -52,15 +66,9 @@ function auditSkeletonColumns(admin: boolean): SkeletonColumn[] {
   return AUDIT_COLUMNS.map((c, i) => ({ width: c.width, kind: i === 1 && admin ? 'two-line' : 'line' }))
 }
 
-/** "2026-08-20 14:10:02" in local time, matching the mockup's audit-table format. */
-function formatAuditTimestamp(iso: string) {
-  const d = new Date(iso)
-  const pad = (n: number) => String(n).padStart(2, '0')
-  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())} ${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`
-}
-
 /** ACCESS on "me-documents" -> "ACCESS_ME_DOCUMENTS", the mockup's VERB_OBJECT style. Falls back to the
- * readable title if an older API response has no raw code. */
+ * readable title if an older API response has no raw code. Used by the administrator's system-wide audit trail only: a
+ * person's own log is in plain words (lib/activity-log.ts). */
 function auditActionCode(log: ActivityLogEntry) {
   if (!log.action) return log.title
   return log.entityType ? `${log.action}_${log.entityType.replace(/[^a-z0-9]+/gi, '_').toUpperCase()}` : log.action
@@ -135,30 +143,26 @@ interface PerformanceStats { reviews: number; approvals: number; approvalRate: n
 
 type AdminPrivacyView = 'list' | 'password' | '2fa' | 'history'
 
-type PrivacyView = 'list' | 'pin' | 'devices' | 'data' | 'password' | '2fa'
+type PrivacyView = 'list' | 'devices' | 'password' | '2fa'
 
+/** The public Privacy Notice page. Signed-in people can read it from here too, in a new tab. */
+const PRIVACY_NOTICE_PATH = '/privacy'
+
+// There is no PIN (it was a second secret that nothing ever asked for: the password and the emailed code are what protect an
+// account) and no Data Privacy switches (they were saved and never read, and one promised encryption the system does not do).
+// "Privacy Notice" below the list opens the real notice instead.
 const mobilePrivacyRows: { icon: typeof Lock; label: string; view: PrivacyView }[] = [
   { icon: KeyRound, label: 'Change Password', view: 'password' },
   { icon: ShieldCheck, label: 'Two-Factor Authentication', view: '2fa' },
-  { icon: Lock, label: 'Change PIN', view: 'pin' },
-  { icon: Smartphone, label: 'Manage Devices', view: 'devices' },
-  { icon: Eye, label: 'Data Privacy Settings', view: 'data' },
+  { icon: Smartphone, label: 'Signed-in Devices', view: 'devices' },
 ]
 
 const privacyViewTitle: Record<PrivacyView, string> = {
   list: 'PRIVACY & SECURITY',
-  pin: 'CHANGE PIN',
-  devices: 'MANAGE DEVICES',
-  data: 'DATA PRIVACY SETTINGS',
+  devices: 'SIGNED-IN DEVICES',
   password: 'CHANGE PASSWORD',
   '2fa': 'TWO-FACTOR AUTHENTICATION',
 }
-
-const dataPrivacyOptions = [
-  { key: 'encryptRecords', label: 'Encrypt Health Records', desc: 'Apply end-to-end encryption to stored compliance and lab result data.' },
-  { key: 'shareAnalytics', label: 'Share Analytics with Department', desc: 'Allow anonymized compliance trends to be visible to your department head.' },
-  { key: 'telemetryLogging', label: 'Enable Telemetry Logging', desc: 'Log account activity on this device for security auditing purposes.' },
-] as const
 
 /** ISO timestamp -> "Today, 8:42 AM" / "Jul 12, 2026, 6:15 PM" */
 function formatRelativeTime(iso: string | null) {
@@ -185,20 +189,6 @@ function TwoFactorRequiredNote({ email, large }: { email: string; large?: boolea
   )
 }
 
-function ToggleSwitch({ checked, onChange, labelledBy }: { checked: boolean; onChange: () => void; labelledBy?: string }) {
-  return (
-    <button
-      role="switch"
-      aria-checked={checked}
-      aria-labelledby={labelledBy}
-      onClick={onChange}
-      style={{ width: 42, height: 24, borderRadius: 999, background: checked ? '#008d46' : '#e2e8f0', border: 'none', cursor: 'pointer', position: 'relative', flexShrink: 0, transition: 'background 0.2s' }}
-    >
-      <span style={{ position: 'absolute', top: 3, left: checked ? 21 : 3, width: 18, height: 18, borderRadius: '50%', background: '#fff', transition: 'left 0.2s', boxShadow: '0 1px 3px rgba(0,0,0,0.25)' }} />
-    </button>
-  )
-}
-
 export default function Profile() {
   const router = useRouter()
   const [displayName, setDisplayName] = useState('')
@@ -211,6 +201,13 @@ export default function Profile() {
   const savedContact = useRef({ displayName: '', email: '', phone: '' })
   const [saved, setSaved] = useState(false)
   const [saveError, setSaveError] = useState('')
+  // Changing the email takes two steps: a code goes to the NEW address, and only entering it changes the address (a mistyped
+  // address used to lock the person out). `emailPass` is what the server sent back for step 2.
+  const [emailStep, setEmailStep] = useState<'form' | 'code'>('form')
+  const [emailPass, setEmailPass] = useState<{ token: string; sentTo: string; minutes: number } | null>(null)
+  const [emailCode, setEmailCode] = useState('')
+  const [emailCodeError, setEmailCodeError] = useState('')
+  const [emailBusy, setEmailBusy] = useState(false)
   const [activeModal, setActiveModal] = useState<MobileModalKey | null>(null)
   const [privacyView, setPrivacyView] = useState<PrivacyView>('list')
   const [role, setRole] = useState<'staff' | 'admin'>('staff')
@@ -223,11 +220,18 @@ export default function Profile() {
   // False until the first page of the person's own log has answered (or failed), so the table shows loading rows
   // instead of flashing "No activity recorded yet" first.
   const [activityLoaded, setActivityLoaded] = useState(false)
+  // "Download Data Log": the server builds the whole file in one request, which takes a few seconds for a long log, so the
+  // person is told it is working (and the button waits) instead of seeing nothing happen.
+  const [dataLogStatus, setDataLogStatus] = useState<{ kind: 'preparing' | 'ready' | 'error'; text: string } | null>(null)
+  const dataLogBusy = dataLogStatus?.kind === 'preparing'
   const [loginHistoryEntries, setLoginHistoryEntries] = useState<LoginHistoryEntry[]>([])
   const [devices, setDevices] = useState<DeviceEntry[]>([])
+  /** False until the devices window has read the list once, so it says "Loading…" instead of "No devices on the list." for a moment. */
+  const [devicesLoaded, setDevicesLoaded] = useState(false)
   const [performanceStats, setPerformanceStats] = useState<PerformanceStats>({ reviews: 0, approvals: 0, approvalRate: 0 })
 
   const [myChangeRequests, setMyChangeRequests] = useState<ChangeRequestEntry[]>([])
+  const [myChangeRequestsLoaded, setMyChangeRequestsLoaded] = useState(false)
   const [pendingChangeRequests, setPendingChangeRequests] = useState<ChangeRequestEntry[]>([])
   const [crFieldName, setCrFieldName] = useState(EDITABLE_FIELDS[0].value)
   const [crRequestedValue, setCrRequestedValue] = useState('')
@@ -298,6 +302,7 @@ export default function Profile() {
         setJobTitle(data.jobTitle ?? '')
         setEmployeeId(data.employeeId)
         setBirthDate(data.birthDate)
+        setProfileLoaded(true)
       })
       .catch(() => {})
     api.get<ActivityLogPage>(`/me/activity-logs?limit=${ACTIVITY_PAGE_SIZE}`)
@@ -305,12 +310,19 @@ export default function Profile() {
       .catch(err => setActivityError(apiErrorMessage(err, 'Could not load activity history.')))
       .finally(() => setActivityLoaded(true))
     api.get<LoginHistoryEntry[]>('/me/login-history').then(setLoginHistoryEntries).catch(() => {})
-    api.get<DeviceEntry[]>('/me/devices').then(setDevices).catch(() => {})
-    api.get<Partial<typeof dataToggles>>('/me/privacy-settings')
-      .then((settings) => setDataToggles((prev) => ({ ...prev, ...settings })))
-      .catch(() => {}) // endpoint depends on a migration that may not be applied yet — keep local defaults
-    refreshMyChangeRequests()
   }, [])
+
+  // The devices list and the person's change requests are only ever shown inside their own windows, so they are read when that window
+  // opens (fresh each time) and not with the page: opening Profile used to make two more requests nobody was looking at yet.
+  useEffect(() => {
+    if (activeModal !== 'privacy' || privacyView !== 'devices') return
+    api.get<DeviceEntry[]>('/me/devices').then(setDevices).catch(() => {}).finally(() => setDevicesLoaded(true))
+  }, [activeModal, privacyView])
+
+  useEffect(() => {
+    if (activeModal !== 'changeRequests') return
+    refreshMyChangeRequests().finally(() => setMyChangeRequestsLoaded(true))
+  }, [activeModal])
 
   useEffect(() => {
     if (role !== 'admin') return
@@ -373,23 +385,13 @@ export default function Profile() {
     { icon: Clock, color: '#92400e', bg: '#fffaf0', label: 'Login History', subtitle: loginHistoryEntries[0] ? `Last active ${formatRelativeTime(loginHistoryEntries[0].time)}` : 'View recent sign-ins', view: 'history' },
   ]
 
-  const [currentPin, setCurrentPin] = useState('')
-  const [newPin, setNewPin] = useState('')
-  const [confirmPin, setConfirmPin] = useState('')
-  const [pinAttempted, setPinAttempted] = useState(false)
-  const [pinSaved, setPinSaved] = useState(false)
-  const [pinServerError, setPinServerError] = useState('')
-
-  const [dataToggles, setDataToggles] = useState({
-    encryptRecords: true,
-    shareAnalytics: false,
-    telemetryLogging: true,
-  })
-
   const handleLogout = () => { logout(); router.push('/login') }
 
   const [preciseRole, setPreciseRole] = useState<PreciseRole>('STAFF')
   const [departmentName, setDepartmentName] = useState('')
+  /** True once the saved profile has come back from the server. Until then "no mobile number" would only mean "not loaded yet",
+   * so the add-a-number prompt waits for this (a failed load leaves it false: better no prompt than a wrong one). */
+  const [profileLoaded, setProfileLoaded] = useState(false)
   const [auditTrail, setAuditTrail] = useState<AuditTrailEntry[] | null>(null)
   const [auditTrailCursor, setAuditTrailCursor] = useState<ActivityLogCursor | null>(null)
   const [auditTrailLoadingMore, setAuditTrailLoadingMore] = useState(false)
@@ -453,6 +455,7 @@ export default function Profile() {
       setJobTitle(profile.jobTitle ?? '')
       setEmployeeId(profile.employeeId)
       setBirthDate(profile.birthDate)
+      setProfileLoaded(true)
       setActivityLogs(logs.items)
       setActivityCursor(logs.nextCursor)
       setActivityError('')
@@ -466,42 +469,39 @@ export default function Profile() {
     }
   }
 
-  /** "Download Data Log": the signed-in person's own audit entries as CSV. */
+  /** "Download Data Log": the signed-in person's own log as CSV. The server reads all of it and answers ONCE; the page-by-page
+   * way sent one request per 30 entries (about 160 for a busy account) and ran out of time. The file holds what the screen
+   * lists, in the same plain words. */
   const downloadDataLog = async () => {
-    setActivityError('')
+    if (dataLogBusy) return
+    setDataLogStatus({ kind: 'preparing', text: DATA_LOG_PREPARING })
     try {
-      const allLogs = [...activityLogs]
-      let cursor = activityCursor
-      while (cursor) {
-        const page = await api.get<ActivityLogPage>(`/me/activity-logs?limit=${ACTIVITY_PAGE_SIZE}&beforeTimestamp=${encodeURIComponent(cursor.timestamp)}&beforeId=${encodeURIComponent(cursor.id)}`)
-        allLogs.push(...page.items)
-        cursor = page.nextCursor
-      }
-      const rows = allLogs.map(log => ({
-        timestamp: formatAuditTimestamp(log.time),
-        user: employeeId,
-        role: roleLabel,
-        action: auditActionCode(log),
-        resource: auditResource(log),
-        description: log.title,
-        ip_address: log.ip ?? '',
-      }))
-      const blob = new Blob([toCsv(rows)], { type: 'text/csv' })
+      const result = await api.get<ActivityLogExport>('/me/activity-logs/export', { timeoutMs: DATA_LOG_TIMEOUT_MS, maxRetries: 1 })
+      const items = result.items ?? []
+      const blob = new Blob([toCsv(dataLogRows(items, { employeeId, roleLabel }))], { type: 'text/csv' })
       const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url
-      a.download = `${employeeId || 'my'}-data-log.csv`
+      a.download = dataLogFileName(employeeId)
       a.click()
       URL.revokeObjectURL(url)
+      setDataLogStatus({ kind: 'ready', text: dataLogReadyMessage(items.length, Boolean(result.truncated)) })
     } catch (err) {
-      setActivityError(apiErrorMessage(err, 'Could not download the complete activity log. Please try again.'))
+      setDataLogStatus({ kind: 'error', text: apiErrorMessage(err, 'Could not download the activity log. Please try again.') })
     }
   }
 
+  /** The line under a Download Data Log button, drawn in each place that has one. A progress or done message sits in a polite
+   * live region that is always in the page (so a screen reader announces the text when it appears); a failure is an alert. */
+  const dataLogStatusLine = (marginTop: number) => dataLogStatus?.kind === 'error'
+    ? <p role="alert" style={{ margin: `${marginTop}px 0 0`, fontSize: 12, fontWeight: 600, lineHeight: 1.5, color: '#b42318' }}>{dataLogStatus.text}</p>
+    : <p role="status" style={{ margin: dataLogStatus ? `${marginTop}px 0 0` : 0, fontSize: 12, lineHeight: 1.5, color: dataLogStatus?.kind === 'ready' ? '#047857' : '#4a5568' }}>{dataLogStatus?.text}</p>
+
   const handleSave = async () => {
     setSaveError('')
-    // The number is optional: blank is simply not sent. Anything typed must be a full PH mobile number, and is
-    // sent as +639XXXXXXXXX (the backend's @IsPhoneNumber() rejects the local 09... form).
+    // The number is optional. Anything typed must be a full PH mobile number, and is sent as +639XXXXXXXXX (the backend's
+    // @IsPhoneNumber() rejects the local 09... form). It is sent only when the person changed it, and an emptied box
+    // sends null, which removes the saved number (see phoneChange in lib/phone.ts).
     if (phone && !isValidPhMobile(phone)) {
       setSaveError(`Enter a 10-digit mobile number after ${PH_COUNTRY_CODE}, starting with 9 (e.g. 917 123 4567).`)
       return
@@ -514,15 +514,24 @@ export default function Profile() {
       return
     }
     const savedName = displayName.trim()
+    // A different address is not saved by this request. It is where every sign-in code goes, so a mistyped one used to lock the
+    // person out. A code is emailed to it first, and only entering that code changes the address (see confirmEmailCode).
+    if (emailChanged(email, savedContact.current.email)) {
+      if (!isPlausibleEmail(email)) {
+        setSaveError('Enter a valid email address.')
+        return
+      }
+      await sendEmailCode()
+      return
+    }
     try {
-      await api.patch('/me/profile', { fullName: savedName, email, ...(phone ? { phone: toE164(phone) } : {}) })
-      // The server stores the address trimmed and lower-case, and the name trimmed, so show and remember them that way.
-      const savedEmail = email.trim().toLowerCase()
+      await api.patch('/me/profile', { fullName: savedName, ...phoneChange(phone, savedContact.current.phone) })
+      // The server stores the name trimmed, so show and remember it that way; the address was not touched, so tidy any stray spaces.
       setDisplayName(savedName)
-      setEmail(savedEmail)
+      setEmail(savedContact.current.email)
       setPhone(toE164(phone))
-      savedContact.current = { displayName: savedName, email: savedEmail, phone: toE164(phone) }
-      updateUser({ fullName: savedName, email: savedEmail }) // so the navbar shows the new name right away
+      savedContact.current = { ...savedContact.current, displayName: savedName, phone: toE164(phone) }
+      updateUser({ fullName: savedName }) // so the navbar shows the new name right away
       setSaved(true)
       // Show "Saved!" briefly, then close the window (same as the password window: success message, then it closes).
       setTimeout(() => { setSaved(false); closeModal() }, 1400)
@@ -530,6 +539,74 @@ export default function Profile() {
       setSaveError(apiErrorMessage(err, 'Could not save changes. Please try again.'))
     }
   }
+
+  /** Step 1 of a new email address: ask the server to email a code to it. Also what "Send a new code" calls. */
+  const sendEmailCode = async (): Promise<boolean> => {
+    setEmailBusy(true)
+    try {
+      const result = await api.post<{ changeToken: string; expiresMinutes: number; sentTo: string }>('/me/email-change', { email: email.trim() })
+      setEmailPass({ token: result.changeToken, sentTo: result.sentTo, minutes: result.expiresMinutes })
+      setEmailCode('')
+      setEmailCodeError('')
+      setEmailStep('code')
+      return true
+    } catch (err) {
+      const message = apiErrorMessage(err, 'Could not send the code. Please try again.')
+      // On the form the message goes under the form; on the code step (a resend) it goes under the code boxes.
+      if (emailStep === 'code') setEmailCodeError(message)
+      else setSaveError(message)
+      return false
+    } finally {
+      setEmailBusy(false)
+    }
+  }
+
+  /** Step 2: the code from the new inbox. The address changes only now; then whatever else was edited (name, number) is saved. */
+  const confirmEmailCode = async () => {
+    if (!emailPass || emailBusy) return
+    if (emailCode.length !== 6) {
+      setEmailCodeError('Enter the 6-digit code from the email.')
+      return
+    }
+    setEmailBusy(true)
+    setEmailCodeError('')
+    try {
+      await api.post('/me/email-change/confirm', { changeToken: emailPass.token, code: emailCode })
+    } catch (err) {
+      setEmailCodeError(apiErrorMessage(err, 'Could not confirm the code. Please try again.'))
+      setEmailBusy(false)
+      return
+    }
+    // The address is changed now, whatever happens to the rest.
+    const newEmail = emailPass.sentTo
+    setEmail(newEmail)
+    savedContact.current = { ...savedContact.current, email: newEmail }
+    updateUser({ email: newEmail })
+    setEmailPass(null)
+    setEmailStep('form')
+    const rest = otherChanges({ name: displayName, phone }, { name: savedContact.current.displayName, phone: savedContact.current.phone })
+    if (Object.keys(rest).length > 0) {
+      try {
+        await api.patch('/me/profile', rest)
+        const savedName = displayName.trim()
+        setDisplayName(savedName)
+        setPhone(toE164(phone))
+        savedContact.current = { displayName: savedName, email: newEmail, phone: toE164(phone) }
+        updateUser({ fullName: savedName })
+      } catch (err) {
+        setEmailBusy(false)
+        setSaveError(`Your new email address is confirmed and saved. Your other changes were not saved: ${apiErrorMessage(err, 'please try again.')}`)
+        return
+      }
+    }
+    setEmailBusy(false)
+    setSaved(true)
+    setTimeout(() => { setSaved(false); closeModal() }, 1400)
+  }
+
+  const showEmailCodeStep = emailStep === 'code' && emailPass !== null
+  // The button says what it will do: with a new address typed, saving first sends a code.
+  const saveLabel = emailChanged(email, savedContact.current.email) ? 'Send Code to New Email' : 'Save Changes'
 
   const closeModal = () => { setActiveModal(null); setPrivacyView('list') }
 
@@ -543,6 +620,10 @@ export default function Profile() {
       setEmail(savedContact.current.email)
       setPhone(savedContact.current.phone)
       setSaveError('')
+      setEmailStep('form')
+      setEmailPass(null)
+      setEmailCode('')
+      setEmailCodeError('')
     }
     previousModal.current = activeModal
   }, [activeModal])
@@ -559,33 +640,6 @@ export default function Profile() {
     return () => document.removeEventListener('keydown', handleKeyDown)
   }, [activeModal])
 
-  let pinErrorMessage = ''
-  if (!newPin || !confirmPin) pinErrorMessage = '*Please fill in all fields.'
-  else if (newPin.length < 4) pinErrorMessage = '*PIN must be at least 4 digits.'
-  else if (newPin !== confirmPin) pinErrorMessage = '*New PIN does not match.'
-
-  const handlePinInput = (setter: (v: string) => void) => (raw: string) => setter(raw.replace(/\D/g, '').slice(0, 6))
-
-  const handleUpdatePin = async () => {
-    setPinAttempted(true)
-    setPinServerError('')
-    if (pinErrorMessage) return
-    try {
-      await api.patch('/me/security/pin', { currentPin: currentPin || undefined, newPin })
-      setPinSaved(true)
-      setTimeout(() => {
-        setPinSaved(false)
-        setCurrentPin('')
-        setNewPin('')
-        setConfirmPin('')
-        setPinAttempted(false)
-        setPrivacyView('list')
-      }, 1400)
-    } catch (err) {
-      setPinServerError(apiErrorMessage(err, 'Could not update PIN. Please try again.'))
-    }
-  }
-
   const removeDevice = async (id: string) => {
     setDevices(prev => prev.filter(d => d.id !== id))
     try {
@@ -593,14 +647,6 @@ export default function Profile() {
     } catch {
       api.get<DeviceEntry[]>('/me/devices').then(setDevices).catch(() => {}) // out of sync — resync from the server
     }
-  }
-
-  const toggleDataPrivacy = (key: keyof typeof dataToggles) => {
-    setDataToggles(prev => {
-      const next = { ...prev, [key]: !prev[key] }
-      api.patch('/me/privacy-settings', { [key]: next[key] }).catch(() => {})
-      return next
-    })
   }
 
   const inputStyle = { width: '100%', padding: '12px 16px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 14, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', transition: 'border-color 0.2s' }
@@ -839,8 +885,7 @@ export default function Profile() {
                   </motion.button>
                 ))}
                 {[
-                  { icon: Lock, color: '#4299e1', bg: '#ebf8ff', label: 'Change PIN', subtitle: 'Confirm sensitive actions', view: 'pin' as const },
-                  { icon: Smartphone, color: '#047857', bg: '#f0fff4', label: 'Signed-in Devices', subtitle: 'Review and remove devices', view: 'devices' as const },
+                  { icon: Smartphone, color: '#047857', bg: '#f0fff4', label: 'Signed-in Devices', subtitle: 'Browsers you have signed in from', view: 'devices' as const },
                 ].map((row, i) => (
                   <motion.button
                     key={row.label}
@@ -1019,6 +1064,36 @@ export default function Profile() {
             </>
           )}
 
+          {/* Where reminders go: the same email, mobile number and department the desktop card shows. The phone card used to show only
+              the name, job and birthday, so nobody could see which number or email their reminders were going to. */}
+          <dl style={{ width: '100%', margin: '0 0 20px', padding: '16px 0 0', borderTop: '1px solid #eef1f5', display: 'grid', gap: 12 }}>
+            {[
+              ...(role === 'admin' ? [] : [{ label: 'Department', value: departmentName || '—' }]),
+              { label: 'Email', value: email || '—' },
+              { label: 'Mobile', value: phone || 'Not set' },
+            ].map(f => (
+              <div key={f.label} style={{ display: 'grid', gridTemplateColumns: '84px minmax(0, 1fr)', gap: 10, alignItems: 'baseline' }}>
+                <dt style={{ fontSize: 12, color: '#5f6b7d', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.04em' }}>{f.label}</dt>
+                <dd style={{ margin: 0, fontSize: 13, fontWeight: 800, color: '#1f3151', lineHeight: 1.35, overflowWrap: 'anywhere' }}>{f.value}</dd>
+              </div>
+            ))}
+          </dl>
+
+          {needsMobilePrompt(role, phone, profileLoaded) && (
+            <div style={{ width: '100%', display: 'flex', flexDirection: 'column', gap: 10, background: '#fffaf0', border: '1px solid #feebc8', borderRadius: 14, padding: 14, marginBottom: 20 }}>
+              <div style={{ display: 'flex', gap: 10 }}>
+                <Info size={16} color="#dd8b3a" strokeWidth={2} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
+                <span style={{ fontSize: 12, fontWeight: 700, color: '#92400e', lineHeight: 1.5 }}>{NO_NUMBER_PROMPT}</span>
+              </div>
+              <button
+                onClick={() => setActiveModal('account')}
+                style={{ width: '100%', padding: '13px 0', minHeight: 44, background: '#fff', color: '#92400e', border: '1px solid #feebc8', borderRadius: 999, fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', cursor: 'pointer' }}
+              >
+                Add number
+              </button>
+            </div>
+          )}
+
           <button
             onClick={handleLogout}
             style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: '13px 0', minHeight: 44, background: '#fff5f5', color: '#b42318', border: 'none', borderRadius: 999, fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 800, letterSpacing: '0.04em', textTransform: 'uppercase', cursor: 'pointer' }}
@@ -1039,13 +1114,13 @@ export default function Profile() {
             initial="hidden"
             animate="visible"
             onClick={() => (row.view ? setAdminView(row.view) : row.action === 'download' ? void downloadDataLog() : row.modalKey && setActiveModal(row.modalKey))}
-            disabled={row.action === 'download' && activityLogs.length === 0}
-            style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 14, background: '#fff', borderRadius: 16, padding: '16px', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', marginBottom: 12, border: 'none', cursor: 'pointer', opacity: row.action === 'download' && activityLogs.length === 0 ? 0.6 : 1 }}
+            disabled={row.action === 'download' && (activityLogs.length === 0 || dataLogBusy)}
+            style={{ width: '100%', display: 'flex', alignItems: 'center', gap: 14, background: '#fff', borderRadius: 16, padding: '16px', boxShadow: '0 2px 8px rgba(0,0,0,0.04)', marginBottom: 12, border: 'none', cursor: row.action === 'download' && dataLogBusy ? 'wait' : 'pointer', opacity: row.action === 'download' && (activityLogs.length === 0 || dataLogBusy) ? 0.6 : 1 }}
           >
             <div style={{ width: 38, height: 38, borderRadius: 10, background: row.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
               <row.icon size={18} color={row.color} />
             </div>
-            <span style={{ flex: 1, fontSize: 13, fontWeight: 700, color: '#1f3151', letterSpacing: '0.02em', textTransform: 'uppercase', textAlign: 'left' }}>{row.label}</span>
+            <span style={{ flex: 1, fontSize: 13, fontWeight: 700, color: '#1f3151', letterSpacing: '0.02em', textTransform: 'uppercase', textAlign: 'left' }}>{row.action === 'download' && dataLogBusy ? 'Preparing…' : row.label}</span>
             {row.action ? null : <ChevronRight size={18} color="#cbd5e0" />}
           </motion.button>
         ))}
@@ -1068,6 +1143,7 @@ export default function Profile() {
         {role === 'admin' && !activeModal && activityError && (
           <p role="alert" style={{ fontSize: 12, fontWeight: 700, color: '#b42318', margin: '0 4px 12px' }}>{activityError}</p>
         )}
+        {role === 'admin' && !activeModal && <div style={{ margin: '0 4px 12px' }}>{dataLogStatusLine(0)}</div>}
 
           </>
         )}
@@ -1389,13 +1465,23 @@ export default function Profile() {
                 {[
                   { label: 'Department / Unit Assignment', value: departmentName || '—', screenedOnly: true },
                   { label: 'Official Email Address', value: email || '—' },
-                  { label: 'Contact Number', value: phone || 'Not set' },
+                  { label: 'Contact Number', value: phone || 'Not set', prompt: needsMobilePrompt(role, phone, profileLoaded) },
                   { label: 'APE Schedule', value: birthDate ? `Birth month · ${new Date(birthDate).toLocaleDateString('en-US', { month: 'long', timeZone: 'UTC' })}` : '—', screenedOnly: true },
                 // An administrator belongs to no department and has no annual exam of their own.
                 ].filter(tile => role !== 'admin' || !tile.screenedOnly).map(tile => (
                   <div key={tile.label} style={{ background: '#f7f9fc', border: '1px solid #e5e9f0', borderRadius: 12, padding: '14px 16px', minWidth: 0 }}>
                     <div style={{ fontSize: 11, fontWeight: 500, color: '#5f6b7d', textTransform: 'uppercase', letterSpacing: '0.03em' }}>{tile.label}</div>
                     <div title={tile.value} style={{ fontSize: 15, fontWeight: 700, color: '#111827', marginTop: 4, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{tile.value}</div>
+                    {tile.prompt && (
+                      <>
+                        <div style={{ fontSize: 12, color: '#92400e', lineHeight: 1.45, marginTop: 6 }}>{NO_NUMBER_PROMPT}</div>
+                        <button onClick={() => setActiveModal('account')}
+                          style={{ display: 'inline-flex', alignItems: 'center', height: 38, padding: '0 14px', marginTop: 8, background: '#fff', border: '1px solid #feebc8', borderRadius: 8, color: '#92400e', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}
+                        >
+                          Add number
+                        </button>
+                      </>
+                    )}
                   </div>
                 ))}
               </div>
@@ -1412,12 +1498,13 @@ export default function Profile() {
                 >
                   <KeyRound size={15} aria-hidden="true" /> Change Password
                 </button>
-                <button onClick={downloadDataLog} disabled={activityLogs.length === 0}
-                  style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 38, padding: '0 14px', background: '#f5e4ff', border: '1px solid #e2c6f7', borderRadius: 8, color: '#59197a', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: activityLogs.length === 0 ? 'default' : 'pointer', opacity: activityLogs.length === 0 ? 0.6 : 1 }}
+                <button onClick={downloadDataLog} disabled={activityLogs.length === 0 || dataLogBusy}
+                  style={{ display: 'inline-flex', alignItems: 'center', gap: 8, height: 38, padding: '0 14px', background: '#f5e4ff', border: '1px solid #e2c6f7', borderRadius: 8, color: '#59197a', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: dataLogBusy ? 'wait' : activityLogs.length === 0 ? 'default' : 'pointer', opacity: activityLogs.length === 0 || dataLogBusy ? 0.6 : 1 }}
                 >
-                  <Download size={15} aria-hidden="true" /> Download Data Log
+                  <Download size={15} aria-hidden="true" /> {dataLogBusy ? 'Preparing…' : 'Download Data Log'}
                 </button>
               </div>
+              {dataLogStatusLine(12)}
             </motion.div>
 
             {/* Security controls */}
@@ -1487,7 +1574,7 @@ export default function Profile() {
                   <AlertCircle size={17} color="#dc2626" aria-hidden="true" /> System Activity &amp; Audit Trail
                 </h2>
                 <div style={{ fontSize: 13, color: '#5e6d85', marginTop: 2 }}>
-                  {role === 'admin' ? 'Recent recorded actions across the system, from the append-only audit log' : 'Your own recorded actions, from the system\u2019s append-only audit log'}
+                  {role === 'admin' ? 'Recent recorded actions across the system, from the append-only audit log' : STAFF_LOG_SUBTITLE}
                 </div>
               </div>
               {role !== 'admin' && (activityLogs.length > AUDIT_ROWS_SHOWN || Boolean(activityCursor)) && (
@@ -1533,8 +1620,8 @@ export default function Profile() {
                           <td style={{ padding: '0 12px 0 24px', whiteSpace: 'nowrap' }}>{formatAuditTimestamp(log.time)}</td>
                           <td style={{ padding: '0 12px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{employeeId}</td>
                           <td style={{ padding: '0 12px', whiteSpace: 'nowrap' }}>{roleLabel}</td>
-                          <td title={log.title} style={{ padding: '0 12px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{auditActionCode(log)}</td>
-                          <td style={{ padding: '0 12px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{auditResource(log)}</td>
+                          <td style={{ padding: '0 12px', lineHeight: 1.35, overflowWrap: 'anywhere' }}>{log.title}</td>
+                          <td style={{ padding: '0 12px', lineHeight: 1.35, overflowWrap: 'anywhere' }}>{activityReference(log)}</td>
                         </tr>
                       ))}
                 </tbody>
@@ -1606,21 +1693,22 @@ export default function Profile() {
           >
             <h2 style={{ fontSize: 15, fontWeight: 700, color: '#111827', margin: '0 0 14px' }}>More Account Settings</h2>
             <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-3 gap-3">
-              {[
+              {([
                 { icon: <User size={16} aria-hidden="true" />, label: 'Edit Contact Details', onClick: () => setActiveModal('account') },
-                { icon: <Lock size={16} aria-hidden="true" />, label: 'Change PIN', onClick: () => { setActiveModal('privacy'); setPrivacyView('pin') } },
+                { icon: <KeyRound size={16} aria-hidden="true" />, label: 'Change Password', onClick: () => setActiveModal('password') },
                 { icon: <Smartphone size={16} aria-hidden="true" />, label: 'Signed-in Devices', onClick: () => { setActiveModal('privacy'); setPrivacyView('devices') } },
-                { icon: <Eye size={16} aria-hidden="true" />, label: 'Data Privacy Settings', onClick: () => { setActiveModal('privacy'); setPrivacyView('data') } },
+                { icon: <FileText size={16} aria-hidden="true" />, label: 'Privacy Notice', href: PRIVACY_NOTICE_PATH },
                 { icon: <FileEdit size={16} aria-hidden="true" />, label: 'Request a Change', onClick: () => setActiveModal('changeRequests') },
                 ...(role === 'admin' ? [{ icon: <Clock size={16} aria-hidden="true" />, label: 'Login History', onClick: () => { setAdminView('privacy'); setAdminPrivacyView('history') } }] : []),
                 { icon: <LogOut size={16} aria-hidden="true" />, label: 'Log Out', onClick: handleLogout, danger: true },
-              ].map(item => (
-                <button key={item.label} onClick={item.onClick}
-                  style={{ display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, padding: '0 14px', background: item.danger ? '#fff5f5' : '#f7f9fc', border: `1px solid ${item.danger ? '#fecdca' : '#e5e9f0'}`, borderRadius: 10, color: item.danger ? '#b42318' : '#374151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer', textAlign: 'left' }}
-                >
-                  {item.icon}<span style={{ flex: 1 }}>{item.label}</span>{!item.danger && <ChevronRight size={15} color="#94a3b8" aria-hidden="true" />}
-                </button>
-              ))}
+              ] as { icon: React.ReactNode; label: string; onClick?: () => void; href?: string; danger?: boolean }[]).map(item => {
+                const tileStyle = { display: 'flex', alignItems: 'center', gap: 10, minHeight: 44, padding: '0 14px', background: item.danger ? '#fff5f5' : '#f7f9fc', border: `1px solid ${item.danger ? '#fecdca' : '#e5e9f0'}`, borderRadius: 10, color: item.danger ? '#b42318' : '#374151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer', textAlign: 'left', textDecoration: 'none' } as const
+                const inside = <>{item.icon}<span style={{ flex: 1 }}>{item.label}</span>{!item.danger && <ChevronRight size={15} color="#94a3b8" aria-hidden="true" />}</>
+                // The notice is a page, not a window: it opens in its own tab so nobody loses their place here.
+                return item.href
+                  ? <a key={item.label} href={item.href} target="_blank" rel="noopener noreferrer" aria-label={`${item.label} (opens in a new tab)`} style={tileStyle}>{inside}</a>
+                  : <button key={item.label} onClick={item.onClick} style={tileStyle}>{inside}</button>
+              })}
             </div>
           </motion.div>
         </div>
@@ -1694,7 +1782,7 @@ export default function Profile() {
                   )}
                   {activeModal === 'activity' && (
                     <span style={{ flexBasis: '100%', fontSize: 12, color: '#5e6d85', lineHeight: 1.4 }}>
-                      {role === 'admin' ? 'Recent recorded actions across the system, from the append-only audit log' : 'Your own recorded actions, from the system\u2019s append-only audit log'}
+                      {role === 'admin' ? 'Recent recorded actions across the system, from the append-only audit log' : STAFF_LOG_SUBTITLE}
                     </span>
                   )}
                 </div>
@@ -1705,17 +1793,46 @@ export default function Profile() {
 
               {activeModal === 'activity' && role !== 'admin' && (
                 <div className="sm:hidden" style={{ padding: '12px 22px', borderBottom: '1px solid #e2e8f0', flexShrink: 0 }}>
-                  <button onClick={downloadDataLog} disabled={activityLogs.length === 0}
-                    style={{ width: '100%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 44, padding: '0 14px', background: '#f5e4ff', border: '1px solid #e2c6f7', borderRadius: 10, color: '#59197a', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: activityLogs.length === 0 ? 'default' : 'pointer', opacity: activityLogs.length === 0 ? 0.6 : 1 }}
+                  <button onClick={downloadDataLog} disabled={activityLogs.length === 0 || dataLogBusy}
+                    style={{ width: '100%', display: 'inline-flex', alignItems: 'center', justifyContent: 'center', gap: 8, minHeight: 44, padding: '0 14px', background: '#f5e4ff', border: '1px solid #e2c6f7', borderRadius: 10, color: '#59197a', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: dataLogBusy ? 'wait' : activityLogs.length === 0 ? 'default' : 'pointer', opacity: activityLogs.length === 0 || dataLogBusy ? 0.6 : 1 }}
                   >
-                    <Download size={15} aria-hidden="true" /> Download Data Log
+                    <Download size={15} aria-hidden="true" /> {dataLogBusy ? 'Preparing…' : 'Download Data Log'}
                   </button>
+                  {dataLogStatusLine(10)}
                 </div>
               )}
 
               {activeModal === 'activity' && role !== 'admin' && (
                 <div role="region" aria-label="All account activity" tabIndex={0} style={{ overflow: 'auto', minHeight: 0, flex: '1 1 auto', overscrollBehavior: 'contain' }}>
-                  <table style={{ width: '100%', minWidth: 760, borderCollapse: 'collapse', tableLayout: 'fixed' }}>
+                  {/* A phone shows each entry as a card (the sentence first, then its time and kind), the same shape as the administrator's
+                      audit trail below: a five-column table is wider than a phone, and the sentence would sit off-screen to the right. */}
+                  {!activityLoaded && (
+                    <div className="sm:hidden" aria-hidden="true" style={{ padding: '4px 22px 8px' }}>
+                      {[0, 1, 2, 3, 4, 5].map(i => (
+                        <div key={i} style={{ padding: '12px 0', borderTop: i > 0 ? '1px solid #eef1f5' : 'none' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '2px 10px', flexWrap: 'wrap' }}>
+                            <SkeletonLine width="100%" line={19.5} bar={13} style={{ width: `${[64, 62, 66, 63, 65, 62][i]}%` }} />
+                            <SkeletonLine width="100%" line={18} bar={12} style={{ width: 116 }} />
+                          </div>
+                          <SkeletonLine width="48%" line={18} bar={12} style={{ marginTop: 2 }} />
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                  {activityLogs.length > 0 && (
+                    <ul className="sm:hidden" style={{ listStyle: 'none', margin: 0, padding: '4px 22px 8px' }}>
+                      {activityLogs.map((log, i) => (
+                        <li key={`${log.time}-${log.title}-${i}`} style={{ padding: '12px 0', borderTop: i > 0 ? '1px solid #eef1f5' : 'none' }}>
+                          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', gap: '2px 10px', flexWrap: 'wrap' }}>
+                            <span style={{ fontSize: 13, fontWeight: 700, color: '#1f3151', overflowWrap: 'anywhere' }}>{log.title}</span>
+                            <span style={{ fontSize: 12, color: '#5f6b7d' }}>{formatAuditTimestamp(log.time)}</span>
+                          </div>
+                          <div style={{ fontSize: 12, color: '#4b5563', marginTop: 2, overflowWrap: 'anywhere' }}>{activityReference(log)}</div>
+                        </li>
+                      ))}
+                    </ul>
+                  )}
+                  <table className="hidden sm:table" style={{ width: '100%', minWidth: 760, borderCollapse: 'collapse', tableLayout: 'fixed' }}>
                     <caption className="sr-only">All of your recorded account activity</caption>
                     <colgroup>{AUDIT_COLUMNS.map(c => <col key={c.label} style={{ width: c.width }} />)}</colgroup>
                     <thead>
@@ -1734,8 +1851,8 @@ export default function Profile() {
                           <td style={{ padding: '0 12px 0 24px', whiteSpace: 'nowrap' }}>{formatAuditTimestamp(log.time)}</td>
                           <td style={{ padding: '0 12px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{employeeId}</td>
                           <td style={{ padding: '0 12px', whiteSpace: 'nowrap' }}>{roleLabel}</td>
-                          <td title={log.title} style={{ padding: '0 12px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{auditActionCode(log)}</td>
-                          <td style={{ padding: '0 12px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>{auditResource(log)}</td>
+                          <td style={{ padding: '0 12px', lineHeight: 1.35, overflowWrap: 'anywhere' }}>{log.title}</td>
+                          <td style={{ padding: '0 12px', lineHeight: 1.35, overflowWrap: 'anywhere' }}>{activityReference(log)}</td>
                         </tr>
                       ))}
                     </tbody>
@@ -1810,59 +1927,18 @@ export default function Profile() {
                       <ChevronRight size={16} color="#cbd5e0" />
                     </button>
                   ))}
-                </div>
-              )}
-
-              {activeModal === 'privacy' && privacyView === 'pin' && (
-                <div>
-                  <p style={{ fontSize: 12, color: '#5f6b7d', lineHeight: 1.6, marginBottom: 20 }}>
-                    Secure your account with a unique lockpin. You&apos;ll use this PIN to confirm sensitive actions.
-                  </p>
-                  {[
-                    { label: 'Current PIN', value: currentPin, onChange: handlePinInput(setCurrentPin) },
-                    { label: 'New PIN', value: newPin, onChange: handlePinInput(setNewPin) },
-                    { label: 'Confirm New PIN', value: confirmPin, onChange: handlePinInput(setConfirmPin) },
-                  ].map(f => (
-                    <div key={f.label} style={{ marginBottom: 16 }}>
-                      <label style={{ display: 'block', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#5f6b7d', marginBottom: 6 }}>{f.label}</label>
-                      <input
-                        type="password"
-                        inputMode="numeric"
-                        value={f.value}
-                        onChange={e => f.onChange(e.target.value)}
-                        placeholder="••••"
-                        style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 15, letterSpacing: '0.3em', fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
-                      />
-                    </div>
-                  ))}
-                  {pinAttempted && pinErrorMessage && (
-                    <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 12, fontWeight: 700, color: '#c53030', marginBottom: 16 }}>
-                      {pinErrorMessage}
-                    </motion.p>
-                  )}
-                  {pinAttempted && !pinErrorMessage && pinServerError && (
-                    <motion.p initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 12, fontWeight: 700, color: '#c53030', marginBottom: 16 }}>
-                      {pinServerError}
-                    </motion.p>
-                  )}
-                  <button
-                    onClick={handleUpdatePin}
-                    style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 14, minHeight: 44, background: '#008541', color: '#fff', border: 'none', borderRadius: 14, fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}
-                  >
-                    <AnimatePresence mode="wait">
-                      {pinSaved
-                        ? <motion.span key="saved" initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Check size={15} /> PIN Updated!</motion.span>
-                        : <motion.span key="save" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>Update PIN</motion.span>
-                      }
-                    </AnimatePresence>
-                  </button>
+                  <a href={PRIVACY_NOTICE_PATH} target="_blank" rel="noopener noreferrer" aria-label="Privacy Notice (opens in a new tab)" style={{ width: '100%', boxSizing: 'border-box', display: 'flex', alignItems: 'center', gap: 12, background: '#f8fafc', borderRadius: 14, padding: '14px 16px', minHeight: 44, textDecoration: 'none' }}>
+                    <FileText size={17} color="#1f3151" strokeWidth={1.5} aria-hidden="true" />
+                    <span style={{ flex: 1, fontSize: 13, fontWeight: 700, color: '#1f3151', textAlign: 'left' }}>Privacy Notice</span>
+                    <ChevronRight size={16} color="#cbd5e0" aria-hidden="true" />
+                  </a>
                 </div>
               )}
 
               {activeModal === 'privacy' && privacyView === 'devices' && (
                 <div>
                   <p style={{ fontSize: 12, color: '#5f6b7d', lineHeight: 1.6, marginBottom: 16 }}>
-                    View and authenticate devices linked to your VMMC profile.
+                    {DEVICES_EXPLANATION}
                   </p>
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     {devices.map(d => (
@@ -1875,52 +1951,54 @@ export default function Profile() {
                           <div style={{ fontSize: 12, color: '#5f6b7d', marginTop: 2 }}>{d.deviceType ?? 'Device'} • {formatRelativeTime(d.lastActive)}</div>
                         </div>
                         {d.isCurrent ? (
-                          <span style={{ fontSize: 12, fontWeight: 800, color: '#047857', background: '#e6f9ee', borderRadius: 999, padding: '4px 8px', textTransform: 'uppercase', flexShrink: 0, whiteSpace: 'nowrap' }}>This Device</span>
+                          <span style={{ fontSize: 12, fontWeight: 800, color: '#047857', background: '#e6f9ee', borderRadius: 999, padding: '4px 8px', textTransform: 'uppercase', flexShrink: 0, whiteSpace: 'nowrap' }}>{DEVICE_LATEST_BADGE}</span>
                         ) : (
-                          <button onClick={() => removeDevice(d.id)} style={{ fontSize: 12, fontWeight: 800, color: '#b42318', background: 'none', border: 'none', cursor: 'pointer', textTransform: 'uppercase', flexShrink: 0, minHeight: 44, padding: '0 4px', display: 'flex', alignItems: 'center' }}>Remove</button>
+                          <button onClick={() => removeDevice(d.id)} aria-label={removeDeviceAriaLabel(d.name)} style={{ fontSize: 12, fontWeight: 800, color: '#b42318', background: 'none', border: 'none', cursor: 'pointer', textTransform: 'uppercase', flexShrink: 0, minHeight: 44, padding: '0 4px', display: 'flex', alignItems: 'center', textAlign: 'right' }}>{DEVICE_REMOVE_LABEL}</button>
                         )}
                       </div>
                     ))}
-                    {devices.length === 0 && (
-                      <div style={{ textAlign: 'center', color: '#5f6b7d', fontSize: 12, padding: '20px 0' }}>No other devices registered.</div>
+                    {!devicesLoaded && devices.length === 0 && (
+                      <div role="status" style={{ textAlign: 'center', color: '#5f6b7d', fontSize: 12, padding: '20px 0' }}>Loading…</div>
+                    )}
+                    {devicesLoaded && devices.length === 0 && (
+                      <div style={{ textAlign: 'center', color: '#5f6b7d', fontSize: 12, padding: '20px 0' }}>No devices on the list.</div>
                     )}
                   </div>
                 </div>
               )}
 
-              {activeModal === 'privacy' && privacyView === 'data' && (
-                <div>
-                  <p style={{ fontSize: 12, color: '#5f6b7d', lineHeight: 1.6, marginBottom: 4 }}>
-                    Enforce health registry encryption and adjust data telemetry visibility rules.
-                  </p>
-                  <div>
-                    {dataPrivacyOptions.map((opt, i) => (
-                      <div key={opt.key} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '14px 0', borderTop: i > 0 ? '1px solid #e2e8f0' : 'none' }}>
-                        <div style={{ flex: 1 }}>
-                          <div id={`dp-label-${opt.key}`} style={{ fontSize: 13, fontWeight: 700, color: '#1f3151', marginBottom: 2 }}>{opt.label}</div>
-                          <div style={{ fontSize: 12, color: '#5f6b7d', lineHeight: 1.4 }}>{opt.desc}</div>
-                        </div>
-                        <ToggleSwitch checked={dataToggles[opt.key]} onChange={() => toggleDataPrivacy(opt.key)} labelledBy={`dp-label-${opt.key}`} />
-                      </div>
-                    ))}
-                  </div>
-                </div>
+              {activeModal === 'account' && showEmailCodeStep && emailPass && (
+                <EmailCodeStep
+                  sentTo={emailPass.sentTo}
+                  minutes={emailPass.minutes}
+                  code={emailCode}
+                  onCode={v => { setEmailCode(v); if (emailCodeError) setEmailCodeError('') }}
+                  error={emailCodeError}
+                  busy={emailBusy}
+                  onConfirm={confirmEmailCode}
+                  onResend={sendEmailCode}
+                  onBack={() => { setEmailStep('form'); setEmailCode(''); setEmailCodeError('') }}
+                />
               )}
 
-              {activeModal === 'account' && (
+              {activeModal === 'account' && !showEmailCodeStep && (
                 <div>
                   {[
-                    { id: 'acct-name', label: 'Display Name', value: displayName, onChange: setDisplayName },
-                    { id: 'acct-email', label: 'Email Address', value: email, onChange: setEmail },
+                    { id: 'acct-name', label: 'Display Name', value: displayName, onChange: setDisplayName, type: 'text', autoComplete: 'name', hint: '' },
+                    { id: 'acct-email', label: 'Email Address', value: email, onChange: setEmail, type: 'email', autoComplete: 'email', hint: emailChanged(email, savedContact.current.email) ? 'We will email a 6-digit code to this address. It becomes your sign-in email only after you enter the code.' : '' },
                   ].map(f => (
                     <div key={f.label} style={{ marginBottom: 16 }}>
                       <label htmlFor={f.id} style={{ display: 'block', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#5f6b7d', marginBottom: 6 }}>{f.label}</label>
                       <input
                         id={f.id}
+                        type={f.type}
+                        autoComplete={f.autoComplete}
+                        aria-describedby={f.hint ? `${f.id}-hint` : undefined}
                         value={f.value}
                         onChange={e => f.onChange(e.target.value)}
                         style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
                       />
+                      {f.hint && <p id={`${f.id}-hint`} style={{ fontSize: 12, color: '#5f6b7d', lineHeight: 1.4, margin: '6px 0 0' }}>{f.hint}</p>}
                     </div>
                   ))}
                   {/* Mobile number: a fixed +63 sits in front, so the person types only the 10 digits after it. A leading 0
@@ -1938,6 +2016,7 @@ export default function Profile() {
                         inputMode="numeric"
                         autoComplete="tel-national"
                         aria-label={`Mobile number (country code ${PH_COUNTRY_CODE} is added automatically)`}
+                        aria-describedby="acct-phone-hint"
                         placeholder="9XX XXX XXXX"
                         value={toNationalDigits(phone)}
                         onChange={e => setPhone(toE164(e.target.value))}
@@ -1945,18 +2024,20 @@ export default function Profile() {
                         style={{ flex: 1, minWidth: 0, padding: '12px 14px 12px 8px', border: 'none', fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', background: 'transparent' }}
                       />
                     </div>
+                    <p id="acct-phone-hint" style={{ fontSize: 12, color: '#5f6b7d', lineHeight: 1.4, margin: '6px 0 0' }}>Used for text reminders. Empty the box and save to remove your number.</p>
                   </div>
                   {saveError && (
                     <p role="alert" style={{ fontSize: 12, fontWeight: 700, color: '#c53030', marginBottom: 12 }}>{saveError}</p>
                   )}
                   <button
                     onClick={handleSave}
-                    style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 14, minHeight: 44, background: '#008541', color: '#fff', border: 'none', borderRadius: 14, fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 700, cursor: 'pointer', marginTop: 4 }}
+                    disabled={emailBusy}
+                    style={{ width: '100%', display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 8, padding: 14, minHeight: 44, background: '#008541', color: '#fff', border: 'none', borderRadius: 14, fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 700, cursor: emailBusy ? 'default' : 'pointer', opacity: emailBusy ? 0.6 : 1, marginTop: 4 }}
                   >
                     <AnimatePresence mode="wait">
                       {saved
                         ? <motion.span key="saved" initial={{ opacity: 0, scale: 0.8 }} animate={{ opacity: 1, scale: 1 }} exit={{ opacity: 0 }} style={{ display: 'flex', alignItems: 'center', gap: 6 }}><Check size={15} /> Saved!</motion.span>
-                        : <motion.span key="save" initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>Save Changes</motion.span>
+                        : <motion.span key={saveLabel} initial={{ opacity: 0 }} animate={{ opacity: 1 }} exit={{ opacity: 0 }}>{emailBusy ? 'Sending code…' : saveLabel}</motion.span>
                       }
                     </AnimatePresence>
                   </button>
@@ -2005,7 +2086,7 @@ export default function Profile() {
                       id="cr-field"
                       value={crFieldName}
                       onChange={e => { setCrFieldName(e.target.value); setCrRequestedValue('') }}
-                      style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
+                      style={{ width: '100%', padding: '12px 14px', minHeight: 44, border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
                     >
                       {EDITABLE_FIELDS.filter(f => role !== 'admin' || f.value !== 'department_code').map(f => <option key={f.value} value={f.value}>{f.label}</option>)}
                     </select>
@@ -2019,7 +2100,7 @@ export default function Profile() {
                         id="cr-value"
                         value={crRequestedValue}
                         onChange={e => setCrRequestedValue(e.target.value)}
-                        style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
+                        style={{ width: '100%', padding: '12px 14px', minHeight: 44, border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', outline: 'none', boxSizing: 'border-box', background: '#f8fafc' }}
                       >
                         <option value="">Choose a status…</option>
                         {EMPLOYMENT_STATUS_OPTIONS.map(o => <option key={o.value} value={o.value}>{o.label}</option>)}
@@ -2059,7 +2140,10 @@ export default function Profile() {
                   </button>
 
                   <div style={{ fontSize: 12, fontWeight: 800, color: '#5f6b7d', letterSpacing: '0.08em', textTransform: 'uppercase', marginBottom: 10 }}>Your Requests</div>
-                  {myChangeRequests.length === 0 && (
+                  {!myChangeRequestsLoaded && myChangeRequests.length === 0 && (
+                    <div role="status" style={{ fontSize: 12, color: '#5f6b7d', textAlign: 'center', padding: '16px 0' }}>Loading…</div>
+                  )}
+                  {myChangeRequestsLoaded && myChangeRequests.length === 0 && (
                     <div style={{ fontSize: 12, color: '#5f6b7d', textAlign: 'center', padding: '16px 0' }}>No requests yet.</div>
                   )}
                   {myChangeRequests.map(cr => {

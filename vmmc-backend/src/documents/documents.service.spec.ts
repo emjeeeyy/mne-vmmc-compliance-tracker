@@ -363,6 +363,61 @@ describe('DocumentsService.listMine — review fields for the "My Clearance & Lo
     const chain = (client.from as jest.Mock).mock.results[0].value as { eq: jest.Mock };
     expect(chain.eq).toHaveBeenCalledWith('employee_id', EMPLOYEE.id);
   });
+
+  describe('sendAgain: which rejection the person still has to redo', () => {
+    const row = (id: string, review_status: string, uploaded_at: string, doc_type = 'HEPB_TITER') => ({
+      ...baseRow, id, doc_type, review_status, uploaded_at, compliance_record_id: null, reviewed_at: null, rejection_reason: null, reviewer: null,
+    });
+
+    it('is true only on the newest rejection of a category; the older one is history', async () => {
+      const { service } = buildService([{
+        // listMine asks newest first
+        data: [row('new', 'REJECTED', '2026-05-01T01:00:00Z'), row('old', 'REJECTED', '2026-04-01T01:00:00Z')],
+        error: null,
+      }]);
+
+      const docs = await service.listMine(EMPLOYEE);
+
+      expect(docs.map((d) => [d.id, d.sendAgain])).toEqual([['new', true], ['old', false]]);
+    });
+
+    it('is false on a rejection that a newer upload has already answered', async () => {
+      const { service } = buildService([{
+        data: [row('resent', 'PENDING', '2026-05-01T01:00:00Z'), row('rejected', 'REJECTED', '2026-04-01T01:00:00Z')],
+        error: null,
+      }]);
+
+      const docs = await service.listMine(EMPLOYEE);
+
+      expect(docs.map((d) => [d.id, d.sendAgain])).toEqual([['resent', false], ['rejected', false]]);
+    });
+
+    it('is false on an upload that was not rejected', async () => {
+      const { service } = buildService([{ data: [row('ok', 'APPROVED', '2026-05-01T01:00:00Z', 'APE')], error: null }]);
+
+      const [doc] = await service.listMine(EMPLOYEE);
+
+      expect(doc.sendAgain).toBe(false);
+    });
+
+    it('keeps the exam link out of what it sends back (the screen has no use for it)', async () => {
+      const { service } = buildService([{ data: [row('a', 'REJECTED', '2026-05-01T01:00:00Z', 'APE')], error: null }]);
+
+      const [doc] = await service.listMine(EMPLOYEE);
+
+      expect(doc).not.toHaveProperty('compliance_record_id');
+      expect(doc).not.toHaveProperty('complianceRecordId');
+    });
+
+    it('asks the database for the exam link, which the rule needs to tell one X-ray exam from another', async () => {
+      const { service, client } = buildService([{ data: [], error: null }]);
+
+      await service.listMine(EMPLOYEE);
+
+      const chain = (client.from as jest.Mock).mock.results[0].value as { select: jest.Mock };
+      expect(chain.select.mock.calls[0][0]).toContain('compliance_record_id');
+    });
+  });
 });
 
 /** What an approved exam (APE) with no compliance_record_id asks the database for after the approving update. */

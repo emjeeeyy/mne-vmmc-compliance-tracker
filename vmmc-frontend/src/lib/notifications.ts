@@ -46,6 +46,12 @@ export const NOTIFICATION_KIND: Record<NotificationItem['eventType'], { label: s
   INFORMATIONAL: { label: 'Update', bg: '#dff3e6', fg: '#00643a' },
 }
 
+/** Where a notice can take the person to act on it. Only a document that was sent back has one: the Submit page opens with
+ * that document listed at the top (its reason and a "Send again" button), so the notice does not have to carry the category. */
+export function notificationAction(eventSubtype: string): { label: string; href: string } | null {
+  return eventSubtype === 'DOCUMENT_REJECTED' ? { label: 'Send it again', href: '/upload' } : null
+}
+
 export function timeAgo(iso: string, now = Date.now()) {
   const minutes = Math.floor((now - new Date(iso).getTime()) / 60_000)
   if (minutes < 1) return 'Just now'

@@ -8,7 +8,8 @@ import { SkeletonBlock, SkeletonRegion } from '@/components/Skeleton'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { readScanPaused, SCAN_PAUSED_TEXT } from '@/lib/scan-status'
 import { getPreciseRole } from '@/lib/auth'
-import { deliverySummary, eventTitle, formatStamp, NOTIFICATION_KIND, NOTIFICATIONS_READ_EVENT, timeAgo, type DeliveryTone, type NotificationItem, type NotificationLogEntry } from '@/lib/notifications'
+import Link from 'next/link'
+import { deliverySummary, eventTitle, formatStamp, NOTIFICATION_KIND, NOTIFICATIONS_READ_EVENT, notificationAction, timeAgo, type DeliveryTone, type NotificationItem, type NotificationLogEntry } from '@/lib/notifications'
 
 interface Escalation {
   id: string
@@ -387,15 +388,21 @@ export default function Notifications() {
         )}
         {shownItems.length > 0 && (
           <ul style={{ listStyle: 'none', margin: '14px 0 0', padding: 0 }}>
-            {shownItems.map((n) => (
-              <li key={n.id} style={{ display: 'flex', gap: 14, alignItems: 'flex-start', padding: '16px 0', borderTop: '1px solid #eef1f5' }}>
-                <div style={{ flex: 1, minWidth: 0 }}>
-                  <KindTag type={n.eventType} />
-                  <p style={{ fontSize: 13, color: '#1f2937', lineHeight: 1.55, margin: '6px 0 0' }}>{n.message}</p>
-                </div>
-                <time dateTime={n.createdAt} title={fullStamp(n.createdAt)} style={{ fontSize: 13, color: '#5f6b7d', whiteSpace: 'nowrap', flexShrink: 0 }}>{timeAgo(n.createdAt)}</time>
-              </li>
-            ))}
+            {shownItems.map((n) => {
+              const action = notificationAction(n.eventSubtype)
+              return (
+                <li key={n.id} style={{ display: 'flex', gap: 14, alignItems: 'flex-start', padding: '16px 0', borderTop: '1px solid #eef1f5' }}>
+                  <div style={{ flex: 1, minWidth: 0 }}>
+                    <KindTag type={n.eventType} />
+                    <p style={{ fontSize: 13, color: '#1f2937', lineHeight: 1.55, margin: '6px 0 0' }}>{n.message}</p>
+                    {action && (
+                      <Link href={action.href} style={{ display: 'inline-flex', alignItems: 'center', minHeight: 44, marginTop: 4, color: '#047857', fontSize: 13, fontWeight: 700, textDecoration: 'underline' }}>{action.label}</Link>
+                    )}
+                  </div>
+                  <time dateTime={n.createdAt} title={fullStamp(n.createdAt)} style={{ fontSize: 13, color: '#5f6b7d', whiteSpace: 'nowrap', flexShrink: 0 }}>{timeAgo(n.createdAt)}</time>
+                </li>
+              )
+            })}
           </ul>
         )}
       </Card>

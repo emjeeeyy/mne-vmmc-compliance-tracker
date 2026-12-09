@@ -14,6 +14,7 @@ import { assertExamDateNotInFuture } from './exam-date';
 import { ALLOWED_MIME_TYPES, detectFileType } from './file-type';
 import { assertDoseDateNotInFuture, resolveReviewDose } from './review-dose';
 import { describeResultCorrections, resolveReviewResults } from './review-results';
+import { rejectionsToSendAgain } from './send-again';
 
 const MAX_FILE_SIZE_BYTES = 5 * 1024 * 1024;
 const BUCKET = 'documents';
@@ -36,6 +37,7 @@ interface MyDocumentRow {
   file_type: string;
   file_size_bytes: number;
   uploaded_at: string;
+  compliance_record_id: string | null;
   reviewed_at: string | null;
   rejection_reason: string | null;
   review_notes: string | null;
@@ -186,20 +188,24 @@ export class DocumentsService {
   }
 
   /** The owner's own history, so it also carries who reviewed each document and why it was rejected —
-   * the "My Clearance & Logs" table's Verified By column and the reason a rejected upload needs redoing. */
+   * the "My Clearance & Logs" table's Verified By column and the reason a rejected upload needs redoing.
+   * `sendAgain` is true on the one rejection per category that is still owed (see `rejectionsToSendAgain`); an older
+   * rejection, or one a newer upload already answered, is history and the screen shows it quietly. */
   async listMine(employee: EmployeeContext) {
     const { data, error } = await this.supabaseService
       .getClient()
       .from('documents')
       .select(
-        `${DOCUMENT_COLUMNS}, reviewed_at, rejection_reason, review_notes,
+        `${DOCUMENT_COLUMNS}, compliance_record_id, reviewed_at, rejection_reason, review_notes,
          reviewer:employees!documents_reviewed_by_fkey ( full_name )`,
       )
       .eq('employee_id', employee.id)
       .order('uploaded_at', { ascending: false })
       .returns<MyDocumentRow[]>();
     if (error) throw new BadRequestException(error.message);
-    return (data ?? []).map((row) => {
+    const rows = data ?? [];
+    const owed = rejectionsToSendAgain(rows);
+    return rows.map((row) => {
       const reviewer = Array.isArray(row.reviewer) ? row.reviewer[0] : row.reviewer;
       return {
         ...this.toResponse(row),
@@ -207,6 +213,7 @@ export class DocumentsService {
         reviewedAt: row.reviewed_at,
         rejectionReason: row.rejection_reason,
         reviewNotes: row.review_notes,
+        sendAgain: owed.has(row.id),
       };
     });
   }

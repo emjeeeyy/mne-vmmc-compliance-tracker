@@ -7,6 +7,8 @@ interface ErrorBody {
   error: string;
   path: string;
   timestamp: string;
+  /** Present only when the error carries one (see `sessionEnded`): lets the website tell one kind of 401 from another. */
+  code?: string;
 }
 
 /**
@@ -29,6 +31,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
     const statusCode = isHttpException ? exception.getStatus() : HttpStatus.INTERNAL_SERVER_ERROR;
 
     let message: string;
+    let code: string | undefined;
     if (isHttpException) {
       const responseBody = exception.getResponse();
       message =
@@ -36,6 +39,8 @@ export class AllExceptionsFilter implements ExceptionFilter {
           ? responseBody
           : ((responseBody as { message?: string | string[] }).message as string | string[] | undefined)
               ?.toString() ?? exception.message;
+      const carried = typeof responseBody === 'string' ? undefined : (responseBody as { code?: unknown }).code;
+      if (typeof carried === 'string') code = carried;
     } else {
       message = 'Internal server error.';
     }
@@ -46,6 +51,7 @@ export class AllExceptionsFilter implements ExceptionFilter {
       error: isHttpException ? exception.name : 'InternalServerError',
       path: request.url,
       timestamp: new Date().toISOString(),
+      ...(code ? { code } : {}),
     };
 
     if (statusCode >= 500) {

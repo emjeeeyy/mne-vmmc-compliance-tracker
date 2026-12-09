@@ -353,6 +353,64 @@
         ]
       }
     },
+    "/api/me/email-change": {
+      "post": {
+        "operationId": "MeController_requestEmailChange",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/RequestEmailChangeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/email-change/confirm": {
+      "post": {
+        "operationId": "MeController_confirmEmailChange",
+        "parameters": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ConfirmEmailChangeDto"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "me"
+        ]
+      }
+    },
     "/api/me/compliance-summary": {
       "get": {
         "operationId": "MeController_getComplianceSummary",
@@ -697,6 +755,25 @@
             }
           }
         ],
+        "responses": {
+          "200": {
+            "description": ""
+          }
+        },
+        "security": [
+          {
+            "access-token": []
+          }
+        ],
+        "tags": [
+          "me"
+        ]
+      }
+    },
+    "/api/me/activity-logs/export": {
+      "get": {
+        "operationId": "MeController_exportActivityLogs",
+        "parameters": [],
         "responses": {
           "200": {
             "description": ""
@@ -2447,9 +2524,40 @@
             "type": "string"
           },
           "phone": {
-            "type": "string"
+            "type": "object",
+            "nullable": true,
+            "description": "International form, e.g. +639171234567. null (or an empty string) removes the saved number; leaving the field out keeps it."
           }
         }
+      },
+      "RequestEmailChangeDto": {
+        "type": "object",
+        "properties": {
+          "email": {
+            "type": "string",
+            "example": "name@example.com"
+          }
+        },
+        "required": [
+          "email"
+        ]
+      },
+      "ConfirmEmailChangeDto": {
+        "type": "object",
+        "properties": {
+          "changeToken": {
+            "type": "string",
+            "description": "The changeToken returned by POST /me/email-change."
+          },
+          "code": {
+            "type": "string",
+            "example": "482913"
+          }
+        },
+        "required": [
+          "changeToken",
+          "code"
+        ]
       },
       "UploadSignatureDto": {
         "type": "object",

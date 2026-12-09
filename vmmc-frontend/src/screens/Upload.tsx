@@ -2,13 +2,15 @@
 
 import { useEffect, useId, useState, useRef, type ReactNode } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
-import { CloudUpload, FileText, FileCheck, Clock, Camera, File, X, ChevronRight, ChevronDown } from 'lucide-react'
+import { CloudUpload, FileText, FileCheck, Camera, File, X, ChevronRight, ChevronDown } from 'lucide-react'
 import { fadeRise } from '@/lib/motion'
 import { SkeletonIconRow, SkeletonRegion } from '@/components/Skeleton'
 import { getRole } from '@/lib/auth'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { sectionLabel, todayInManila } from '@/lib/format'
 import { uploadCategoryFrom, type UploadCategory } from '@/lib/dashboard-extras'
+import { afterNewSubmission, categoryOf, isOpenRejection } from '@/lib/document-history'
+import DocumentRowActions, { QUIET_REJECTED } from '@/components/DocumentRowActions'
 import { ReviewQueueTable, VerificationModal, type ReviewQueueEntry, type ReviewAction } from './DocumentVerification'
 
 /** Backend shape from POST /documents and GET /me/documents. */
@@ -26,6 +28,9 @@ interface DocumentEntry {
   fileType: string
   fileSizeBytes: number
   uploadedAt: string
+  /** Only on GET /me/documents, not on the answer to a new upload: the reviewer's reason, and whether this rejection is still owed. */
+  rejectionReason?: string | null
+  sendAgain?: boolean
 }
 
 const ACCEPTED_EXTENSIONS = ['.pdf', '.png', '.jpeg', '.jpg']
@@ -78,6 +83,45 @@ const reviewBadgeStyles: Record<DocumentEntry['reviewStatus'], { bg: string; col
   REJECTED: { bg: '#fff5f5', color: '#b42318', border: '#feb2b2', label: 'Rejected' },
 }
 
+/** A rejection that is history (older, or already sent again) is shown in quiet grey, so only what is still owed is red. */
+function badgeFor(doc: DocumentEntry) {
+  const badge = reviewBadgeStyles[doc.reviewStatus]
+  return doc.reviewStatus === 'REJECTED' && !isOpenRejection(doc) ? { ...badge, ...QUIET_REJECTED } : badge
+}
+
+/** The reviewer's reason under a rejected upload; red while it is still owed, grey once it is history. */
+function RejectionReason({ doc, marginTop }: { doc: DocumentEntry; marginTop: number }) {
+  if (doc.reviewStatus !== 'REJECTED' || !doc.rejectionReason) return null
+  return <div style={{ fontSize: 12, lineHeight: 1.4, marginTop, color: isOpenRejection(doc) ? '#b42318' : QUIET_REJECTED.color }}>Reason: {doc.rejectionReason}</div>
+}
+
+/** At the top of the Submit page: what was sent back and still has to be sent again, with the reviewer's reason, so the
+ * person does not have to scroll past the form to find out. Nothing shows when nothing is owed. */
+function ResendNotice({ docs, onSendAgain, spacing }: { docs: DocumentEntry[]; onSendAgain: (docType: string) => void; spacing: number }) {
+  const titleId = useId()
+  if (docs.length === 0) return null
+  return (
+    <section aria-labelledby={titleId} style={{ background: '#fff5f5', border: '1px solid #feb2b2', borderRadius: 14, padding: '14px 16px', marginBottom: spacing, fontFamily: 'Poppins,sans-serif' }}>
+      <h2 id={titleId} style={{ fontSize: 14, fontWeight: 700, color: '#b42318', margin: 0 }}>
+        {docs.length === 1 ? 'A document was sent back' : `${docs.length} documents were sent back`}. Please send {docs.length === 1 ? 'it' : 'them'} again.
+      </h2>
+      <ul style={{ listStyle: 'none', margin: '10px 0 0', padding: 0, display: 'flex', flexDirection: 'column', gap: 12 }}>
+        {docs.map(doc => (
+          <li key={doc.id} style={{ display: 'flex', flexWrap: 'wrap', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
+            <div style={{ minWidth: 0, flex: '1 1 200px' }}>
+              <div style={{ fontSize: 13, fontWeight: 600, color: '#1f3151', overflowWrap: 'anywhere' }}>{labelFor(doc)}</div>
+              {doc.rejectionReason && <div style={{ fontSize: 12, color: '#b42318', lineHeight: 1.4, marginTop: 2 }}>Reason: {doc.rejectionReason}</div>}
+            </div>
+            <button type="button" onClick={() => onSendAgain(doc.docType)} style={{ minHeight: 44, padding: '0 16px', background: '#006042', color: '#fff', border: 'none', borderRadius: 8, fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer', whiteSpace: 'nowrap' }}>
+              Send again
+            </button>
+          </li>
+        ))}
+      </ul>
+    </section>
+  )
+}
+
 /** CSS `dashed` can't set dash length; the mockup's dropzone uses long dashes, so draw them with SVG. */
 function dashedBorder(color: string) {
   const svg = `<svg xmlns='http://www.w3.org/2000/svg' width='100%' height='100%'><rect width='100%' height='100%' fill='none' rx='18' ry='18' stroke='${color}' stroke-width='3' stroke-dasharray='9 7'/></svg>`
@@ -125,6 +169,8 @@ interface UploadFormFieldsProps {
   notes: string
   setNotes: (v: string) => void
   formError: string
+  /** Shown after an upload went through, so the person knows it was sent and what happens next. */
+  success: string
   submitting: boolean
   retrying: boolean
   onSubmit: () => void
@@ -161,8 +207,11 @@ function UploadFormFields(p: UploadFormFieldsProps) {
           <input id={`${id}-date`} type="date" value={p.examDate} max={todayInManila()} onChange={e => p.setExamDate(e.target.value)} className={formInputClass} style={{ ...formInputStyle, color: p.examDate ? '#454545' : '#767676' }} />
         </div>
         <div className="sm:col-span-2">
-          <label htmlFor={`${id}-dept`} style={formLabelStyle}>Department *</label>
-          <input id={`${id}-dept`} readOnly value={sectionLabel(p.department?.name, p.department?.code)} className={formInputClass} style={{ ...formInputStyle, background: '#f8fafc', cursor: 'default' }} />
+          {/* Not a field: the section comes from the person's account and cannot be changed here, so it is plain text, not a grey box that looks like an input. */}
+          <span style={formLabelStyle}>Department</span>
+          <p style={{ margin: 0, fontFamily: 'Poppins,sans-serif', fontSize: 14, fontWeight: 600, color: '#1f3151', lineHeight: 1.4 }}>
+            {sectionLabel(p.department?.name, p.department?.code)}
+          </p>
         </div>
       </div>
 
@@ -195,7 +244,13 @@ function UploadFormFields(p: UploadFormFieldsProps) {
         </motion.p>
       )}
 
-      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 40 }}>
+      {p.success && (
+        <motion.p role="status" initial={{ opacity: 0, y: -4 }} animate={{ opacity: 1, y: 0 }} style={{ fontSize: 13, fontWeight: 600, color: '#00522f', background: '#e6f9ee', border: '1px solid #c6f6d5', borderRadius: 10, padding: '10px 14px', lineHeight: 1.45, margin: '16px 0 0' }}>
+          {p.success}
+        </motion.p>
+      )}
+
+      <div style={{ display: 'flex', justifyContent: 'flex-end', marginTop: 24 }}>
         <motion.button
           onClick={p.onSubmit}
           disabled={p.submitting}
@@ -203,7 +258,7 @@ function UploadFormFields(p: UploadFormFieldsProps) {
           whileTap={p.submitting ? undefined : { scale: 0.98 }}
           style={{ minHeight: 44, padding: '0 28px', display: 'flex', alignItems: 'center', justifyContent: 'center', background: '#006042', color: '#fff', border: 'none', borderRadius: 8, fontFamily: 'Poppins,sans-serif', fontSize: 14, fontWeight: 600, cursor: p.submitting ? 'default' : 'pointer', opacity: p.submitting ? 0.75 : 1, whiteSpace: 'nowrap' }}
         >
-          {p.submitting ? (p.retrying ? 'Retrying…' : 'Saving…') : 'Save Clearance Record'}
+          {p.submitting ? (p.retrying ? 'Retrying…' : 'Sending…') : 'Submit for review'}
         </motion.button>
       </div>
     </div>
@@ -238,6 +293,7 @@ export default function Upload() {
   const [submitting, setSubmitting] = useState(false)
   const [retrying, setRetrying] = useState(false)
   const [formError, setFormError] = useState('')
+  const [success, setSuccess] = useState('')
 
   useEffect(() => {
     setRole(getRole())
@@ -291,8 +347,20 @@ export default function Upload() {
     const error = validateFileClientSide(file)
     if (error) { setFormError(error); return }
     setFormError('')
+    setSuccess('')
     setPendingFile(file)
     setUploadKey(crypto.randomUUID())
+  }
+
+  // "Send again": choose the category that was sent back and bring the person to the form, which is on the same page.
+  // Both the phone and the desktop form are in the page; only the one that shows has a box, so that is the one used.
+  const startResend = (docType: string) => {
+    const asked = categoryOf(docType)
+    if (asked) setCategory(asked)
+    setSuccess('')
+    const form = Array.from(document.querySelectorAll<HTMLElement>('[data-submit-form]')).find(el => el.offsetParent !== null)
+    form?.scrollIntoView({ block: 'start' })
+    form?.querySelector<HTMLElement>('select')?.focus({ preventScroll: true })
   }
 
   const resetForm = () => {
@@ -313,6 +381,7 @@ export default function Upload() {
     if (examDate > todayInManila()) { setFormError(isDose ? 'The date cannot be in the future. Enter the day the dose was actually given.' : 'The exam date cannot be in the future. Enter the day the exam was actually taken.'); return }
 
     setFormError('')
+    setSuccess('')
     setSubmitting(true)
     setRetrying(false)
     try {
@@ -328,8 +397,9 @@ export default function Upload() {
         idempotencyKey: uploadKey,
         onRetry: () => setRetrying(true),
       })
-      setDocuments(prev => [doc, ...prev])
+      setDocuments(prev => afterNewSubmission(prev, doc))
       resetForm()
+      setSuccess('Your document was sent to TB DOTS for review. We will notify you when it has been checked.')
     } catch (err) {
       setFormError(apiErrorMessage(err, 'Upload failed. Please try again.'))
     } finally {
@@ -344,6 +414,7 @@ export default function Upload() {
   }
 
   const pendingQueue = reviewQueue
+  const openRejections = documents.filter(isOpenRejection)
 
   if (!role) return null
 
@@ -403,7 +474,9 @@ export default function Upload() {
           <div style={{ fontSize: 12, color: '#5f6b7d', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', marginTop: 2 }}>Upload &amp; Records</div>
         </motion.div>
 
-        <motion.div custom={1} variants={fadeRise} initial="hidden" animate="visible" style={{ background: '#fff', borderRadius: 20, padding: 20, boxShadow: '0 2px 8px rgba(0,0,0,0.04)', marginBottom: 20 }}>
+        <ResendNotice docs={openRejections} onSendAgain={startResend} spacing={16} />
+
+        <motion.div data-submit-form custom={1} variants={fadeRise} initial="hidden" animate="visible" style={{ background: '#fff', borderRadius: 20, padding: 20, boxShadow: '0 2px 8px rgba(0,0,0,0.04)', marginBottom: 20 }}>
           <UploadFormFields
             category={category} setCategory={setCategory}
             title={title} setTitle={setTitle}
@@ -436,6 +509,7 @@ export default function Upload() {
             }
             notes={notes} setNotes={setNotes}
             formError={formError}
+            success={success}
             submitting={submitting}
             retrying={retrying}
             onSubmit={handleSaveClearanceRecord}
@@ -499,27 +573,32 @@ export default function Upload() {
         <div style={{ fontSize: 12, color: '#5f6b7d', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 12 }}>Recent Submissions</div>
         {docsLoading && <SkeletonRegion label="Loading your submissions">{[0, 1, 2].map(i => <SkeletonIconRow key={i} />)}</SkeletonRegion>}
         <AnimatePresence initial={false}>
-          {!docsLoading && documents.map((doc, i) => (
-            <motion.div
-              key={doc.id}
-              initial={{ opacity: 0, height: 0, y: -10 }}
-              animate={{ opacity: 1, height: 'auto', y: 0 }}
-              exit={{ opacity: 0, height: 0 }}
-              transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-              custom={i + 2}
-              variants={fadeRise}
-              style={{ display: 'flex', alignItems: 'center', gap: 14, padding: 14, background: '#fff', borderRadius: 16, boxShadow: '0 2px 8px rgba(0,0,0,0.04)', marginBottom: 12, overflow: 'hidden' }}
-            >
-              <div style={{ width: 40, height: 40, borderRadius: 10, background: '#fff5f5', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                <FileText size={18} color="#e53e3e" />
-              </div>
-              <div style={{ flex: 1, minWidth: 0 }}>
-                <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 800, color: '#1f3151', marginBottom: 2, overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{labelFor(doc)}</div>
-                <div style={{ fontSize: 12, color: '#5f6b7d' }}>SUBMITTED: {shortDate(formatUploadedAt(doc.uploadedAt))}</div>
-              </div>
-              <Clock size={18} color="#a0aec0" style={{ flexShrink: 0 }} />
-            </motion.div>
-          ))}
+          {!docsLoading && documents.map((doc, i) => {
+            const badge = badgeFor(doc)
+            return (
+              <motion.div
+                key={doc.id}
+                initial={{ opacity: 0, height: 0, y: -10 }}
+                animate={{ opacity: 1, height: 'auto', y: 0 }}
+                exit={{ opacity: 0, height: 0 }}
+                transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
+                custom={i + 2}
+                variants={fadeRise}
+                style={{ display: 'flex', alignItems: 'flex-start', gap: 14, padding: 14, background: '#fff', borderRadius: 16, boxShadow: '0 2px 8px rgba(0,0,0,0.04)', marginBottom: 12, overflow: 'hidden' }}
+              >
+                <div style={{ width: 40, height: 40, borderRadius: 10, background: badge.bg, display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                  <FileText size={18} color={badge.color} aria-hidden="true" />
+                </div>
+                <div style={{ flex: 1, minWidth: 0 }}>
+                  <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 800, color: '#1f3151', marginBottom: 2, overflowWrap: 'anywhere' }}>{labelFor(doc)}</div>
+                  <div style={{ fontSize: 12, color: '#5f6b7d' }}>SUBMITTED: {shortDate(formatUploadedAt(doc.uploadedAt))}</div>
+                  <span style={{ display: 'inline-block', marginTop: 8, background: badge.bg, color: badge.color, border: `1px solid ${badge.border}`, borderRadius: 999, padding: '3px 12px', fontSize: 12, fontWeight: 600 }}>{badge.label}</span>
+                  <RejectionReason doc={doc} marginTop={6} />
+                  <div style={{ marginTop: 10 }}><DocumentRowActions doc={doc} onSendAgain={() => startResend(doc.docType)} /></div>
+                </div>
+              </motion.div>
+            )
+          })}
         </AnimatePresence>
           </>
         )}
@@ -543,7 +622,13 @@ export default function Upload() {
             <p style={{ fontSize: 13, color: '#5e6d85', lineHeight: 1.5, margin: '4px 0 0' }}>Upload your diagnostic reports, chest radiographs, Hep B titer results, or immunization certificates directly to the VMMC TB DOTS Program for review and clearance.</p>
           </motion.div>
 
-          <motion.div custom={1} variants={fadeRise} initial="hidden" animate="visible" className="mx-auto w-full lg:w-[79.5%]"
+          {openRejections.length > 0 && (
+            <div className="mx-auto w-full lg:w-[79.5%]" style={{ marginTop: 'clamp(24px, 2.4vw, 40px)' }}>
+              <ResendNotice docs={openRejections} onSendAgain={startResend} spacing={0} />
+            </div>
+          )}
+
+          <motion.div data-submit-form custom={1} variants={fadeRise} initial="hidden" animate="visible" className="mx-auto w-full lg:w-[79.5%]"
             style={{ marginTop: 'clamp(24px, 2.4vw, 40px)', background: '#fff', borderRadius: 18, padding: 30 }}
           >
             <UploadFormFields
@@ -587,6 +672,7 @@ export default function Upload() {
               }
               notes={notes} setNotes={setNotes}
               formError={formError}
+              success={success}
               submitting={submitting}
               retrying={retrying}
               onSubmit={handleSaveClearanceRecord}
@@ -603,7 +689,7 @@ export default function Upload() {
               {docsLoading && <SkeletonRegion label="Loading your submissions" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>{[0, 1, 2].map(i => <SkeletonIconRow key={i} variant="bordered" end="badge" />)}</SkeletonRegion>}
               <AnimatePresence initial={false}>
                 {!docsLoading && documents.map((doc, i) => {
-                  const badge = reviewBadgeStyles[doc.reviewStatus]
+                  const badge = badgeFor(doc)
                   return (
                     <motion.div
                       key={doc.id}
@@ -611,23 +697,30 @@ export default function Upload() {
                       animate={{ opacity: 1, height: 'auto', y: 0 }}
                       exit={{ opacity: 0, height: 0 }}
                       transition={{ duration: 0.35, ease: [0.22, 1, 0.36, 1] }}
-                      style={{ display: 'flex', alignItems: 'center', gap: 14, padding: '12px 16px', border: '1px solid #ebebeb', borderRadius: 12, background: '#fafcfd', overflow: 'hidden' }}
+                      style={{ padding: '12px 16px', border: '1px solid #ebebeb', borderRadius: 12, background: '#fafcfd', overflow: 'hidden' }}
                     >
-                      <div style={{ width: 40, height: 40, borderRadius: 10, background: '#e0f3e6', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
-                        <FileText size={18} color="#004627" aria-hidden="true" />
+                      <div style={{ display: 'flex', alignItems: 'center', gap: 14 }}>
+                        <div style={{ width: 40, height: 40, borderRadius: 10, background: '#e0f3e6', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0 }}>
+                          <FileText size={18} color="#004627" aria-hidden="true" />
+                        </div>
+                        <div style={{ flex: 1, minWidth: 0 }}>
+                          <div style={{ fontSize: 14, fontWeight: 600, color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{labelFor(doc)}</div>
+                          <div style={{ fontSize: 12, color: '#5f6b7d', marginTop: 2 }}>{formatFileSize(doc.fileSizeBytes)} · {formatUploadedAt(doc.uploadedAt)}</div>
+                        </div>
+                        <motion.span
+                          initial={i === 0 ? { scale: 0.7, opacity: 0 } : false}
+                          animate={{ scale: 1, opacity: 1 }}
+                          transition={{ delay: 0.25, duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
+                          style={{ background: badge.bg, color: badge.color, border: `1px solid ${badge.border}`, borderRadius: 999, padding: '4px 12px', fontSize: 12, fontWeight: 600, flexShrink: 0 }}
+                        >
+                          {badge.label}
+                        </motion.span>
                       </div>
-                      <div style={{ flex: 1, minWidth: 0 }}>
-                        <div style={{ fontSize: 14, fontWeight: 600, color: '#111827', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>{labelFor(doc)}</div>
-                        <div style={{ fontSize: 12, color: '#5f6b7d', marginTop: 2 }}>{formatFileSize(doc.fileSizeBytes)} · {formatUploadedAt(doc.uploadedAt)}</div>
+                      {/* Under the title, in line with its text (the icon box is 40px wide with a 14px gap). */}
+                      <div style={{ marginLeft: 54 }}>
+                        <RejectionReason doc={doc} marginTop={8} />
+                        <div style={{ marginTop: 10 }}><DocumentRowActions doc={doc} onSendAgain={() => startResend(doc.docType)} minHeight={40} /></div>
                       </div>
-                      <motion.span
-                        initial={i === 0 ? { scale: 0.7, opacity: 0 } : false}
-                        animate={{ scale: 1, opacity: 1 }}
-                        transition={{ delay: 0.25, duration: 0.3, ease: [0.22, 1, 0.36, 1] }}
-                        style={{ background: badge.bg, color: badge.color, border: `1px solid ${badge.border}`, borderRadius: 999, padding: '4px 12px', fontSize: 12, fontWeight: 600, flexShrink: 0 }}
-                      >
-                        {badge.label}
-                      </motion.span>
                     </motion.div>
                   )
                 })}

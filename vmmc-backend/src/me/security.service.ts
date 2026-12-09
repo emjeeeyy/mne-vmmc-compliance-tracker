@@ -9,6 +9,9 @@ export const TWO_FACTOR_REQUIRED_MESSAGE = 'Two-factor authentication is require
 export class SecurityService {
   constructor(private readonly supabaseService: SupabaseService) {}
 
+  /** No screen calls this any more: the app has no PIN (nothing ever asked for one; the password and the emailed code protect an
+   * account), and the Profile page's "Change PIN" became "Change Password". The route stays only so an older frontend does not
+   * get a 404; remove it, and the `pin_hash` column, once both sides are deployed and the adviser has agreed (PAPER_REQUIREMENTS §8). */
   async updatePin(currentUser: EmployeeContext, currentPin: string | undefined, newPin: string) {
     const client = this.supabaseService.getClient();
     const { data: employee } = await client.from('employees').select('pin_hash').eq('id', currentUser.id).single();

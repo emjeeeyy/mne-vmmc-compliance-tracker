@@ -101,9 +101,10 @@ export default function Layout({ children }: { children: React.ReactNode }) {
   const closeNav = useCallback(() => setOpenMenu((current) => (current === 'nav' ? null : current)), [])
   useDismiss(openMenu === 'nav', closeNav, headerRef, burgerRef)
 
-  const viewAllNotifications = () => {
+  const viewAllNotifications = () => goFromBell('/notifications')
+  const goFromBell = (href: string) => {
     setOpenMenu(null)
-    router.push('/notifications')
+    router.push(href)
   }
 
   const handleLogout = () => {
@@ -156,7 +157,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
           open={openMenu === 'bell-phone'}
           onToggle={() => toggleMenu('bell-phone')}
           onClose={closePhoneBell}
-          onViewAll={viewAllNotifications}
+          onViewAll={viewAllNotifications} onNavigate={goFromBell}
         />
       </header>
 
@@ -224,7 +225,7 @@ export default function Layout({ children }: { children: React.ReactNode }) {
               open={openMenu === 'bell-desktop'}
               onToggle={() => toggleMenu('bell-desktop')}
               onClose={closeDesktopBell}
-              onViewAll={viewAllNotifications}
+              onViewAll={viewAllNotifications} onNavigate={goFromBell}
             />
 
             <ProfileMenu

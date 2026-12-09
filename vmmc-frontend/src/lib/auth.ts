@@ -1,4 +1,4 @@
-import { forgetPage } from './return-to'
+import { forgetPage, rememberPage } from './return-to'
 
 export type UserRole = 'staff' | 'admin'
 export type PreciseRole = 'STAFF' | 'UNIT_HEAD' | 'ADMIN'
@@ -24,6 +24,8 @@ export interface AuthSession {
 const STORAGE_KEY = 'vmmc_session'
 /** The token itself, kept in this tab's session storage ONLY in the split-site mode described below. */
 const TOKEN_KEY = 'vmmc_token'
+/** Set when a session ended on its own (it timed out, or the server stopped accepting it), so the sign-in page can say so. */
+const ENDED_KEY = 'vmmc_session_ended'
 const API_URL = process.env.NEXT_PUBLIC_API_URL?.trim() ?? 'http://localhost:8443/api'
 
 /**
@@ -67,6 +69,7 @@ function readSession(): AuthSession | null {
     if (session.expiresAt * 1000 < Date.now()) {
       sessionStorage.removeItem(STORAGE_KEY)
       sessionStorage.removeItem(TOKEN_KEY)
+      sessionStorage.setItem(ENDED_KEY, '1')
       return null
     }
     return session
@@ -86,6 +89,27 @@ export function login(session: AuthSession) {
   // The token never goes into the session summary above. It is stored separately, and only when a cookie cannot work.
   if (keepTokenInBrowser() && accessToken) sessionStorage.setItem(TOKEN_KEY, accessToken)
   else sessionStorage.removeItem(TOKEN_KEY)
+  sessionStorage.removeItem(ENDED_KEY)
+}
+
+/** True once if this tab's session ended on its own since the person last signed in; the sign-in page uses it to say so. */
+export function takeSessionEndedNotice(): boolean {
+  if (typeof window === 'undefined') return false
+  const ended = sessionStorage.getItem(ENDED_KEY) !== null
+  sessionStorage.removeItem(ENDED_KEY)
+  return ended
+}
+
+/** The server said this session no longer works (see `isSessionEnded`): sign out here, remember the page, and go to the sign-in
+ * page, which tells the person what happened. Does nothing in a tab that is not signed in (the sign-in page itself), which
+ * also means several requests failing at the same moment send the person there once. */
+export function endSession() {
+  if (typeof window === 'undefined' || sessionStorage.getItem(STORAGE_KEY) === null) return
+  rememberPage(window.location.pathname)
+  sessionStorage.removeItem(STORAGE_KEY)
+  sessionStorage.removeItem(TOKEN_KEY)
+  sessionStorage.setItem(ENDED_KEY, '1')
+  window.location.replace('/login')
 }
 
 export function setPasswordChangeRequired(required: boolean) {
@@ -117,6 +141,7 @@ export function logout() {
   const token = getToken()
   sessionStorage.removeItem(STORAGE_KEY)
   sessionStorage.removeItem(TOKEN_KEY)
+  sessionStorage.removeItem(ENDED_KEY)
   forgetPage()
 
   if (session) {

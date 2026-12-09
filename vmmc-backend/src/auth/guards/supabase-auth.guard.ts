@@ -1,5 +1,6 @@
-import { CanActivate, ExecutionContext, Injectable, UnauthorizedException } from '@nestjs/common';
+import { CanActivate, ExecutionContext, Injectable } from '@nestjs/common';
 import { INACTIVE_ACCOUNT_MESSAGE, isActiveEmployee } from '../../common/employment-status';
+import { sessionEnded } from '../../common/session-ended';
 import { SupabaseService } from '../../supabase/supabase.service';
 import { RequestWithEmployee } from '../types/request-with-employee';
 import { EmployeeContext, Role } from '../types/role';
@@ -11,7 +12,7 @@ export class SupabaseAuthGuard implements CanActivate {
   async canActivate(context: ExecutionContext): Promise<boolean> {
     const request = context.switchToHttp().getRequest<RequestWithEmployee>();
     const token = this.extractToken(request);
-    if (!token) throw new UnauthorizedException('Missing bearer token.');
+    if (!token) throw sessionEnded('Missing bearer token.');
 
     // Verifying via Supabase Auth itself (rather than decoding locally) works
     // regardless of whether the project signs tokens with the legacy shared
@@ -20,7 +21,7 @@ export class SupabaseAuthGuard implements CanActivate {
       data: { user },
       error,
     } = await this.supabaseService.getClient().auth.getUser(token);
-    if (error || !user) throw new UnauthorizedException('Invalid or expired session.');
+    if (error || !user) throw sessionEnded('Invalid or expired session.');
 
     const { data, error: employeeError } = await this.supabaseService
       .getClient()
@@ -29,9 +30,9 @@ export class SupabaseAuthGuard implements CanActivate {
       .eq('auth_user_id', user.id)
       .single();
 
-    if (employeeError || !data) throw new UnauthorizedException('Account not found.');
+    if (employeeError || !data) throw sessionEnded('Account not found.');
     // A session that was already open when the person was made inactive stops working on its very next request.
-    if (!isActiveEmployee(data.employment_status)) throw new UnauthorizedException(INACTIVE_ACCOUNT_MESSAGE);
+    if (!isActiveEmployee(data.employment_status)) throw sessionEnded(INACTIVE_ACCOUNT_MESSAGE);
 
     request.employee = {
       id: data.id,
