@@ -11,6 +11,8 @@ import { sectionLabel, todayInManila } from '@/lib/format'
 import { formInputClass } from '@/lib/form-classes'
 import { uploadCategoryFrom, type UploadCategory } from '@/lib/dashboard-extras'
 import { afterNewSubmission, categoryOf, isOpenRejection } from '@/lib/document-history'
+import { shouldReloadDashboard } from '@/lib/dashboard-extras'
+import type { SignatureState } from '@/lib/signature-state'
 import DocumentRowActions, { QUIET_REJECTED } from '@/components/DocumentRowActions'
 import { ReviewQueueTable, VerificationModal, type ReviewQueueEntry, type ReviewAction } from './DocumentVerification'
 
@@ -277,7 +279,11 @@ export default function Upload() {
   const [queueError, setQueueError] = useState('')
   const [selectedQueueItem, setSelectedQueueItem] = useState<ReviewQueueEntry | null>(null)
   const [initialAction, setInitialAction] = useState<ReviewAction>('approve')
-  const [signatureId, setSignatureId] = useState<string | null>(null)
+  // The administrator's saved signature: loading, saved, none, or "could not be checked" (which must not read as "none").
+  const [signature, setSignature] = useState<SignatureState>({ kind: 'loading' })
+  const [queueAttempt, setQueueAttempt] = useState(0)
+  const [signatureAttempt, setSignatureAttempt] = useState(0)
+  const queueLoadedAt = useRef(0)
   const inputRef = useRef<HTMLInputElement>(null)
   const mobileInputRef = useRef<HTMLInputElement>(null)
   const cameraInputRef = useRef<HTMLInputElement>(null)
@@ -312,14 +318,40 @@ export default function Upload() {
     setQueueError('')
     api
       .get<ReviewQueueEntry[]>('/review-queue')
-      .then((data) => { if (!cancelled) setReviewQueue(data) })
+      .then((data) => { if (!cancelled) { queueLoadedAt.current = Date.now(); setReviewQueue(data) } })
       .catch((err) => { if (!cancelled) setQueueError(apiErrorMessage(err, 'Could not load the review queue.')) })
       .finally(() => { if (!cancelled) setQueueLoading(false) })
+    return () => { cancelled = true }
+  }, [role, queueAttempt])
+
+  useEffect(() => {
+    if (role !== 'admin') return
+    let cancelled = false
+    setSignature({ kind: 'loading' })
     api
       .get<{ id: string; imageUrl: string | null } | null>('/me/signature')
-      .then((data) => { if (!cancelled) setSignatureId(data?.id ?? null) })
-      .catch(() => {})
+      .then((data) => { if (!cancelled) setSignature(data?.id ? { kind: 'ready', id: data.id } : { kind: 'none' }) })
+      .catch(() => { if (!cancelled) setSignature({ kind: 'failed' }) })
     return () => { cancelled = true }
+  }, [role, signatureAttempt])
+
+  // An administrator who left the tab open sees the uploads that arrived meanwhile on coming back. A reload that fails keeps the
+  // list that is on screen.
+  useEffect(() => {
+    if (role !== 'admin') return
+    let cancelled = false
+    const comeBack = () => {
+      if (document.visibilityState !== 'visible' || !queueLoadedAt.current || !shouldReloadDashboard(queueLoadedAt.current, Date.now())) return
+      queueLoadedAt.current = Date.now()
+      api.get<ReviewQueueEntry[]>('/review-queue').then((data) => { if (!cancelled) setReviewQueue(data) }).catch(() => {})
+    }
+    document.addEventListener('visibilitychange', comeBack)
+    window.addEventListener('focus', comeBack)
+    return () => {
+      cancelled = true
+      document.removeEventListener('visibilitychange', comeBack)
+      window.removeEventListener('focus', comeBack)
+    }
   }, [role])
 
   useEffect(() => {
@@ -435,7 +467,14 @@ export default function Upload() {
             </motion.div>
 
             {queueLoading && <SkeletonRegion label="Loading the review queue">{[0, 1, 2, 3].map(i => <SkeletonIconRow key={i} second="pill-and-date" />)}</SkeletonRegion>}
-            {queueError && <div style={{ textAlign: 'center', padding: '20px 0', color: '#c53030', fontSize: 12, fontWeight: 700 }}>{queueError}</div>}
+            {queueError && (
+              <div role="alert" style={{ textAlign: 'center', padding: '20px 0', color: '#c53030', fontSize: 12, fontWeight: 700 }}>
+                {queueError}
+                <div style={{ marginTop: 10 }}>
+                  <button type="button" onClick={() => setQueueAttempt((n) => n + 1)} style={{ minHeight: 44, padding: '0 22px', border: '1px solid #feb2b2', borderRadius: 999, background: '#fff', color: '#9b1c1c', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 700, cursor: 'pointer' }}>Try again</button>
+                </div>
+              </div>
+            )}
             <AnimatePresence initial={false}>
               {!queueLoading && pendingQueue.map((item, i) => (
                 <motion.button
@@ -463,7 +502,7 @@ export default function Upload() {
                 </motion.button>
               ))}
             </AnimatePresence>
-            {!queueLoading && pendingQueue.length === 0 && (
+            {!queueLoading && !queueError && pendingQueue.length === 0 && (
               <div style={{ textAlign: 'center', padding: '40px 0', color: '#5f6b7d', fontSize: 13 }}>No pending items.</div>
             )}
           </>
@@ -607,7 +646,7 @@ export default function Upload() {
       {/* Tablet / desktop results */}
       <div className="hidden sm:block">
         {role === 'admin' ? (
-          <ReviewQueueTable queue={pendingQueue} loading={queueLoading} error={queueError} onOpen={openVerification} />
+          <ReviewQueueTable queue={pendingQueue} loading={queueLoading} error={queueError} onOpen={openVerification} onRetry={() => setQueueAttempt((n) => n + 1)} />
         ) : (
           <>
         <div className="sm:-mx-6 sm:-mt-6 lg:-mx-12 lg:-mt-12 px-6 lg:px-[4.4vw]" style={{ paddingTop: 'clamp(24px, 2.3vw, 44px)', fontFamily: 'Poppins,sans-serif' }}>
@@ -744,7 +783,8 @@ export default function Upload() {
             key={selectedQueueItem.id}
             item={selectedQueueItem}
             initialAction={initialAction}
-            signatureId={signatureId}
+            signature={signature}
+            onRetrySignature={() => setSignatureAttempt((n) => n + 1)}
             onClose={() => setSelectedQueueItem(null)}
             onSaved={(id) => { setReviewQueue(prev => prev.filter(q => q.id !== id)); setSelectedQueueItem(null) }}
           />

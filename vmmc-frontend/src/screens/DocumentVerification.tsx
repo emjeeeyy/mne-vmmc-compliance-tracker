@@ -11,6 +11,7 @@ import { useDialogFocus } from '@/lib/useDialogFocus'
 import { formInputClass } from '@/lib/form-classes'
 import { hasPrefill, initialResults, resultPayload, reviewResultError, type ReviewResults } from '@/lib/review-results'
 import { COMMON_VACCINES, QUARTERS, doseError, dosePayload, initialDose, type DoseForm } from '@/lib/review-dose'
+import { canApprove, signatureNote, type SignatureState } from '@/lib/signature-state'
 
 export interface ReviewQueueEntry {
   id: string
@@ -112,7 +113,7 @@ function ViewVerifyButton({ item, onOpen }: { item: ReviewQueueEntry; onOpen: (i
 }
 
 /** Admin "Document Verification": the pending-documents table (laptop and up) or cards (below), per the mockup. */
-export function ReviewQueueTable({ queue, loading, error, onOpen }: { queue: ReviewQueueEntry[]; loading: boolean; error: string; onOpen: (item: ReviewQueueEntry, action: ReviewAction) => void }) {
+export function ReviewQueueTable({ queue, loading, error, onOpen, onRetry }: { queue: ReviewQueueEntry[]; loading: boolean; error: string; onOpen: (item: ReviewQueueEntry, action: ReviewAction) => void; onRetry: () => void }) {
   const empty = !loading && !error && queue.length === 0
   return (
     <div className="sm:-mx-6 sm:-mt-6 lg:-mx-12 lg:-mt-12 sm:px-6 lg:px-[4vw]" style={{ paddingTop: 'clamp(0px, 2.3vw, 44px)', fontFamily: 'Poppins,sans-serif' }}>
@@ -123,10 +124,15 @@ export function ReviewQueueTable({ queue, loading, error, onOpen }: { queue: Rev
           <FileCheck size={15} strokeWidth={2.4} aria-hidden="true" /> Document Review Portal
         </span>
         <h1 style={{ fontSize: 22, fontWeight: 700, color: '#111827', lineHeight: 1.3, margin: '16px 0 0' }}>Diagnostic &amp; Medical Document Approvals Queue</h1>
-        <p style={{ fontSize: 13, color: '#55667e', lineHeight: 1.5, margin: '4px 0 0' }}>Review uploaded Chest Radiographs (CXR), GeneXpert, Sputum Smear, Hep B Titer, Immunization Certificate, and Physical Exam forms uploaded by staff.</p>
+        <p style={{ fontSize: 13, color: '#55667e', lineHeight: 1.5, margin: '4px 0 0' }}>Review the Annual Physical Exam results, Hepatitis B titers and immunization certificates that staff upload, and record the chest X-ray and GeneXpert readings when you approve.</p>
       </motion.div>
 
-      {error && <div role="alert" style={{ marginTop: 20, background: '#fff5f5', border: '1px solid #feb2b2', color: '#9b1c1c', borderRadius: 12, padding: '14px 18px', fontSize: 13, fontWeight: 600 }}>{error}</div>}
+      {error && (
+        <div role="alert" style={{ marginTop: 20, background: '#fff5f5', border: '1px solid #feb2b2', color: '#9b1c1c', borderRadius: 12, padding: '14px 18px', fontSize: 13, fontWeight: 600, display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 14, flexWrap: 'wrap' }}>
+          <span>{error}</span>
+          <button type="button" onClick={onRetry} style={{ minHeight: 44, padding: '0 18px', border: '1px solid #feb2b2', borderRadius: 8, background: '#fff', color: '#9b1c1c', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Try again</button>
+        </div>
+      )}
 
       <motion.div custom={1} variants={fadeRise} initial="hidden" animate="visible" className="hidden xl:block"
         style={{ marginTop: 24, background: '#fff', borderRadius: 16, border: '1px solid #e5e9f0', boxShadow: '0 4px 8px rgba(15,23,42,0.14)', overflow: 'hidden' }}
@@ -283,7 +289,10 @@ function DoseFields({ dose, onChange }: { dose: DoseForm; onChange: <K extends k
 /** The verification window: the uploaded file on the left; the staff member's own submitted details and the
  * reviewer's controls on the right. Approving records the reviewer's findings and signs with their signature;
  * requesting a re-upload sends the same text to the staff member as the reason. */
-export function VerificationModal({ item, initialAction, signatureId, onClose, onSaved }: { item: ReviewQueueEntry; initialAction: ReviewAction; signatureId: string | null; onClose: () => void; onSaved: (id: string) => void }) {
+export function VerificationModal({ item, initialAction, signature, onRetrySignature, onClose, onSaved }: { item: ReviewQueueEntry; initialAction: ReviewAction; signature: SignatureState; onRetrySignature: () => void; onClose: () => void; onSaved: (id: string) => void }) {
+  const signatureId = signature.kind === 'ready' ? signature.id : null
+  const approvable = canApprove(signature)
+  const note = signatureNote(signature)
   const [file, setFile] = useState<{ url: string; fileType: string } | null>(null)
   const [fileState, setFileState] = useState<'loading' | 'ready' | 'error'>('loading')
   const [action, setAction] = useState<ReviewAction>(initialAction)
@@ -313,7 +322,7 @@ export function VerificationModal({ item, initialAction, signatureId, onClose, o
   const save = async () => {
     setError('')
     if (reject && !notes.trim()) { setError('Tell the staff member why a re-upload is needed.'); return }
-    if (!reject && !signatureId) { setError('Set up your digital signature in Profile before approving.'); return }
+    if (!reject && !approvable) { setError(note ?? ''); return }
     if (!reject) {
       const resultError = reviewResultError(item.docType, results)
       if (resultError) { setError(resultError); return }
@@ -426,12 +435,19 @@ export function VerificationModal({ item, initialAction, signatureId, onClose, o
               <ChevronDown size={18} color="#333" aria-hidden="true" style={{ position: 'absolute', right: 16, top: '50%', transform: 'translateY(-50%)', pointerEvents: 'none' }} />
             </div>
 
-            {!reject && !signatureId && <p style={{ fontSize: 13, fontWeight: 600, color: '#92400e', margin: '14px 0 0' }}>*Set up your digital signature in Profile before approving.</p>}
+            {!reject && note && (
+              <p style={{ fontSize: 13, fontWeight: 600, color: '#92400e', margin: '14px 0 0' }}>
+                {note}
+                {signature.kind === 'failed' && (
+                  <button type="button" onClick={onRetrySignature} style={{ marginLeft: 10, minHeight: 44, padding: '0 16px', border: '1px solid #d5dce6', borderRadius: 8, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Try again</button>
+                )}
+              </p>
+            )}
             {error && <p role="alert" style={{ fontSize: 13, fontWeight: 600, color: '#b42318', margin: '14px 0 0' }}>{error}</p>}
 
             <div style={{ marginTop: 'auto', paddingTop: 22, display: 'flex', flexDirection: 'column', gap: 10 }}>
-              <button onClick={save} disabled={saving || (!reject && !signatureId)}
-                style={{ minHeight: 46, padding: '10px 16px', border: 'none', borderRadius: 8, background: reject ? '#9f1239' : GREEN, color: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: saving || (!reject && !signatureId) ? 'default' : 'pointer', opacity: saving || (!reject && !signatureId) ? 0.65 : 1, lineHeight: 1.3 }}
+              <button onClick={save} disabled={saving || (!reject && !approvable)}
+                style={{ minHeight: 46, padding: '10px 16px', border: 'none', borderRadius: 8, background: reject ? '#9f1239' : GREEN, color: '#fff', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: saving || (!reject && !approvable) ? 'default' : 'pointer', opacity: saving || (!reject && !approvable) ? 0.65 : 1, lineHeight: 1.3 }}
               >
                 {saving ? 'Saving…' : reject ? 'Send Re-upload Request' : 'Save Verification & Update Staff Registry'}
               </button>

@@ -21,6 +21,7 @@ import ToneTag from '@/components/ToneTag'
 import { clearedLine, EMPTY_NEEDS_ACTION, listNote, personDue, personTag, sectionTiles, seeAllLink, type SectionOverview } from '@/lib/section-panel'
 import { escalationsBody, ESCALATIONS_FAILED, openEscalations } from '@/lib/escalations'
 import { useEscalations } from '@/lib/useEscalations'
+import { clearanceTrend, NO_PREVIOUS_CYCLE } from '@/lib/clearance-trend'
 
 interface MonthlyPoint { label: string; value: number }
 
@@ -469,6 +470,19 @@ function monthlyStats(data: MonthlyPoint[]) {
   return { highest, lowest, average }
 }
 
+/** The phone's Clearance Rate comparison: this cycle against the previous one, in words, the same as the desktop card
+ * (lib/clearance-trend.ts). It used to be this month against last month, with no words. */
+function PhoneTrend({ rate, previous }: { rate: number; previous: number | null }) {
+  const trend = clearanceTrend(rate, previous)
+  if (!trend) return <span style={{ fontSize: 12, color: '#cbd5e0' }}>{NO_PREVIOUS_CYCLE}</span>
+  return (
+    <span style={{ display: 'flex', alignItems: 'center', gap: 4, fontSize: 12, fontWeight: 700, color: trend.up ? '#68d391' : '#fc8181' }}>
+      {trend.up ? <TrendingUp size={12} aria-hidden="true" /> : <TrendingDown size={12} aria-hidden="true" />} {trend.text}{' '}
+      <span style={{ fontWeight: 500, color: '#cbd5e0' }}>{trend.label}</span>
+    </span>
+  )
+}
+
 export default function Dashboard() {
   const router = useRouter()
   // Read before the first paint: this screen is only mounted on the client once the auth guard has passed, and the skeleton
@@ -495,9 +509,9 @@ export default function Dashboard() {
     return () => { cancelled = true }
   }, [loadAttempt])
 
-  // A staff member who left the tab open sees what changed on coming back (a document approved, a dose recorded).
+  // Anyone who left the tab open sees what changed on coming back: a staff member a document approved or a dose recorded, an
+  // administrator the new uploads and overdue people. (It used to be staff only, so an administrator's page went stale.)
   useEffect(() => {
-    if (role !== 'staff') return
     let cancelled = false
     const comeBack = () => {
       if (document.visibilityState !== 'visible' || !loadedAt.current || !shouldReloadDashboard(loadedAt.current, Date.now())) return
@@ -512,7 +526,11 @@ export default function Dashboard() {
       document.removeEventListener('visibilitychange', comeBack)
       window.removeEventListener('focus', comeBack)
     }
-  }, [role])
+  }, [])
+
+  // Opening or closing Detailed Analytics swaps the whole page, so it starts at the top. It used to open already scrolled down, with
+  // the heading and the Back button above the top of the screen.
+  useEffect(() => { document.getElementById('main-content')?.scrollTo(0, 0) }, [showAnalytics])
 
   if (!overview && loadError) {
     return (
@@ -576,8 +594,8 @@ export default function Dashboard() {
 
                 <div style={{ display: 'flex', alignItems: 'flex-end', gap: 8, height: 120 }}>
                   {adminMonthly.map((d, i) => (
-                    <div key={d.label} style={{ flex: 1, height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', alignItems: 'center' }}>
-                      <span style={{ fontSize: 12, fontWeight: 800, color: '#1f3151', marginBottom: 6 }}>{d.value}%</span>
+                    <div key={d.label} style={{ flex: 1, minWidth: 0, height: '100%', display: 'flex', flexDirection: 'column', justifyContent: 'flex-end', alignItems: 'center' }}>
+                      <span className="sr-only min-[380px]:not-sr-only" style={{ fontSize: 12, fontWeight: 800, color: '#1f3151', marginBottom: 6 }}>{d.value}%</span>
                       <motion.div
                         initial={{ height: 0 }}
                         animate={{ height: `${(d.value / Math.max(1, adminStats.highest.value)) * 100}%` }}
@@ -589,7 +607,11 @@ export default function Dashboard() {
                 </div>
                 <div style={{ display: 'flex', gap: 8, marginTop: 8 }}>
                   {adminMonthly.map(d => (
-                    <div key={d.label} style={{ flex: 1, textAlign: 'center', fontSize: 12, fontWeight: 700, color: '#5f6b7d' }}>{d.label}</div>
+                    <div key={d.label} style={{ flex: 1, minWidth: 0, textAlign: 'center', fontSize: 12, fontWeight: 700, color: '#5f6b7d' }}>
+                      <span className="sr-only">{d.label}</span>
+                      <span aria-hidden="true" className="min-[380px]:hidden">{d.label.charAt(0)}</span>
+                      <span aria-hidden="true" className="hidden min-[380px]:inline">{d.label}</span>
+                    </div>
                   ))}
                 </div>
               </motion.div>
@@ -647,9 +669,7 @@ export default function Dashboard() {
               </div>
               <div style={{ display: 'flex', alignItems: 'baseline', gap: 8, marginBottom: 14 }}>
                 <span style={{ fontFamily: 'Poppins,sans-serif', fontSize: 26, fontWeight: 800 }}>{adminData?.hospitalCompliance.rate ?? 0}%</span>
-                <span style={{ display: 'flex', alignItems: 'center', gap: 2, fontSize: 12, fontWeight: 700, color: (adminData?.hospitalCompliance.trendDelta ?? 0) < 0 ? '#fc8181' : '#68d391' }}>
-                  {(adminData?.hospitalCompliance.trendDelta ?? 0) < 0 ? <TrendingDown size={12} /> : <TrendingUp size={12} />} {Math.abs(adminData?.hospitalCompliance.trendDelta ?? 0)}%
-                </span>
+                <PhoneTrend rate={adminData?.hospitalCompliance.rate ?? 0} previous={adminData?.previousCycleRate ?? null} />
               </div>
               <div style={{ display: 'flex', alignItems: 'center', gap: 10, marginBottom: 14 }}>
                 <div style={{ flex: 1, height: 6, background: 'rgba(255,255,255,0.15)', borderRadius: 999, overflow: 'hidden' }}>

@@ -1,12 +1,14 @@
 'use client'
 
-import { useEffect, useId, useRef, useState } from 'react'
+import { useEffect, useId, useRef, useState, type CSSProperties } from 'react'
 import { useRouter } from 'next/navigation'
 import { motion, AnimatePresence } from 'framer-motion'
 import { Lock, Smartphone, Shield, Activity, Check, User, LogOut, Clock, ChevronRight, ChevronLeft, X, Info, FileEdit, ShieldCheck, IdCard, RefreshCw, KeyRound, Download, Database, FileText, AlertCircle, UserCheck, Contact } from 'lucide-react'
 import { fadeRise } from '@/lib/motion'
 import { logout, getRole, getPreciseRole, getInitials, getUser, jobTitleUpdate, updateUser, type PreciseRole } from '@/lib/auth'
 import { createLatestOnly } from '@/lib/latest-only'
+import { canShowLess, showLess, type FirstPage } from '@/lib/paged-list'
+import { departmentChoices, type DepartmentOption } from '@/lib/department-choices'
 import { useDialogFocus } from '@/lib/useDialogFocus'
 import { formInputClass } from '@/lib/form-classes'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
@@ -111,7 +113,6 @@ const adminMenuRows: MenuRow[] = [
   { icon: FileEdit, color: '#805ad5', bg: '#faf5ff', label: 'Change Requests', modalKey: null, view: 'changeRequests' },
   { icon: AlertCircle, color: '#b42318', bg: '#fef2f2', label: 'System Audit Trail', modalKey: 'activity' },
   { icon: User, color: '#92400e', bg: '#fffaf0', label: 'Edit Contact Details', modalKey: 'account' },
-  { icon: FileEdit, color: '#805ad5', bg: '#faf5ff', label: 'Request a Change', modalKey: 'changeRequests' },
   { icon: Download, color: '#59197a', bg: '#f5e4ff', label: 'Download Data Log', modalKey: null, action: 'download' },
 ]
 
@@ -121,7 +122,7 @@ const EDITABLE_FIELDS: { value: string; label: string }[] = [
   { value: 'job_title', label: 'Job Title' },
   { value: 'birth_date', label: 'Birth Date' },
   { value: 'employment_status', label: 'Employment Status' },
-  { value: 'department_code', label: 'Department (code, e.g. PUL)' },
+  { value: 'department_code', label: 'Department' },
 ]
 
 interface ChangeRequestEntry {
@@ -192,6 +193,36 @@ function TwoFactorRequiredNote({ email, large }: { email: string; large?: boolea
   )
 }
 
+/** A read that failed must not look like an empty answer: this says so and offers "Try again" (a 44px button). */
+function ReadFailedNotice({ message, onRetry, align = 'center' }: { message: string; onRetry: () => void; align?: 'center' | 'start' }) {
+  return (
+    <div style={{ textAlign: align === 'center' ? 'center' : 'left', padding: '12px 0' }}>
+      <p role="alert" style={{ fontSize: 13, fontWeight: 700, color: '#b42318', margin: '0 0 8px' }}>{message}</p>
+      <button type="button" onClick={onRetry} style={{ minHeight: 44, padding: '0 18px', border: '1px solid #d5dce6', borderRadius: 10, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Try again</button>
+    </div>
+  )
+}
+
+/** Where the saved signature goes when there is no picture: "No signature saved" only when the server said so; when the read
+ * failed it says that instead (with "Try again" where there is room for the button), so nobody draws a new one over a saved one. */
+function SignaturePlaceholder({ failed, onRetry }: { failed: boolean; onRetry?: () => void }) {
+  if (!failed) return <span style={{ fontSize: 13, color: '#5f6b7d', fontStyle: 'italic' }}>No signature saved</span>
+  return (
+    <span style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6, padding: '0 12px', textAlign: 'center' }}>
+      <span role="alert" style={{ fontSize: 13, fontWeight: 700, color: '#b42318' }}>Your saved signature could not be loaded.</span>
+      {onRetry && <button type="button" onClick={onRetry} style={{ minHeight: 44, padding: '0 18px', border: '1px solid #d5dce6', borderRadius: 10, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Try again</button>}
+    </span>
+  )
+}
+
+/** The dropdowns in the Request a Change form. */
+const CR_SELECT_STYLE: CSSProperties = { width: '100%', padding: '12px 14px', minHeight: 44, border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', boxSizing: 'border-box', background: '#f8fafc' }
+
+/** "Show less" sits beside "Load more" in the System Activity lists; the same look, one button each. */
+function showLessStyle(minHeight: number, busy: boolean): CSSProperties {
+  return { minHeight, padding: '0 18px', border: '1px solid #d5dce6', borderRadius: 10, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: busy ? 'wait' : 'pointer' }
+}
+
 export default function Profile() {
   const router = useRouter()
   const [displayName, setDisplayName] = useState('')
@@ -219,6 +250,8 @@ export default function Profile() {
   const [activityLogs, setActivityLogs] = useState<ActivityLogEntry[]>([])
   const [activityCursor, setActivityCursor] = useState<ActivityLogCursor | null>(null)
   const [activityLoadingMore, setActivityLoadingMore] = useState(false)
+  // The first page and the cursor after it, kept so "Show less" can go back to exactly there.
+  const [activityFirstPage, setActivityFirstPage] = useState<FirstPage<ActivityLogCursor> | null>(null)
   const [activityError, setActivityError] = useState('')
   // False until the first page of the person's own log has answered (or failed), so the table shows loading rows
   // instead of flashing "No activity recorded yet" first.
@@ -236,6 +269,8 @@ export default function Profile() {
   const [myChangeRequests, setMyChangeRequests] = useState<ChangeRequestEntry[]>([])
   const [myChangeRequestsLoaded, setMyChangeRequestsLoaded] = useState(false)
   const [pendingChangeRequests, setPendingChangeRequests] = useState<ChangeRequestEntry[]>([])
+  /** The pending-requests read failed: the window says so instead of "No pending requests." */
+  const [pendingChangeRequestsFailed, setPendingChangeRequestsFailed] = useState(false)
   const [crFieldName, setCrFieldName] = useState(EDITABLE_FIELDS[0].value)
   const [crRequestedValue, setCrRequestedValue] = useState('')
   const [crReason, setCrReason] = useState('')
@@ -244,7 +279,9 @@ export default function Profile() {
   const [crReviewingId, setCrReviewingId] = useState<string | null>(null)
 
   const refreshMyChangeRequests = () => api.get<ChangeRequestEntry[]>('/change-requests/mine').then(setMyChangeRequests).catch(() => {})
-  const refreshPendingChangeRequests = () => api.get<ChangeRequestEntry[]>('/change-requests').then(setPendingChangeRequests).catch(() => {})
+  const refreshPendingChangeRequests = () => api.get<ChangeRequestEntry[]>('/change-requests')
+    .then((list) => { setPendingChangeRequests(list); setPendingChangeRequestsFailed(false) })
+    .catch(() => setPendingChangeRequestsFailed(true))
 
   const handleSubmitChangeRequest = async () => {
     setCrError('')
@@ -325,7 +362,7 @@ export default function Profile() {
   useEffect(() => {
     loadProfile()
     api.get<ActivityLogPage>(`/me/activity-logs?limit=${ACTIVITY_PAGE_SIZE}`)
-      .then(page => { setActivityLogs(page.items); setActivityCursor(page.nextCursor) })
+      .then(page => { setActivityLogs(page.items); setActivityCursor(page.nextCursor); setActivityFirstPage({ count: page.items.length, cursor: page.nextCursor }) })
       .catch(err => setActivityError(apiErrorMessage(err, 'Could not load activity history.')))
       .finally(() => setActivityLoaded(true))
     api.get<LoginHistoryEntry[]>('/me/login-history').then(setLoginHistoryEntries).catch(() => {})
@@ -342,6 +379,19 @@ export default function Profile() {
     if (activeModal !== 'changeRequests') return
     refreshMyChangeRequests().finally(() => setMyChangeRequestsLoaded(true))
   }, [activeModal])
+
+  // The departments to choose from in Request a Change (an administrator does not file requests, so does not read them).
+  const [departments, setDepartments] = useState<DepartmentOption[] | null>(null)
+  const [departmentsFailed, setDepartmentsFailed] = useState(false)
+  const [departmentsAttempt, setDepartmentsAttempt] = useState(0)
+  useEffect(() => {
+    if (activeModal !== 'changeRequests' || role === 'admin') return
+    let cancelled = false
+    api.get<DepartmentOption[]>('/departments/options')
+      .then((list) => { if (!cancelled) { setDepartments(list); setDepartmentsFailed(false) } })
+      .catch(() => { if (!cancelled) setDepartmentsFailed(true) })
+    return () => { cancelled = true }
+  }, [activeModal, role, departmentsAttempt])
 
   useEffect(() => {
     if (role !== 'admin') return
@@ -362,15 +412,19 @@ export default function Profile() {
     api.get<PerformanceStats>('/me/performance-stats').then(setPerformanceStats).catch(() => {})
   }, [role])
 
+  /** The saved-signature read failed: the placeholder says so instead of "No signature saved". */
+  const [signatureReadFailed, setSignatureReadFailed] = useState(false)
+  const [signatureReadAttempt, setSignatureReadAttempt] = useState(0)
+
   useEffect(() => {
     if (role !== 'admin') return
     let cancelled = false
     api
       .get<{ id: string; imageUrl: string | null } | null>('/me/signature')
-      .then((data) => { if (!cancelled && data) setSignatureImage(data.imageUrl) })
-      .catch(() => {})
+      .then((data) => { if (cancelled) return; setSignatureReadFailed(false); if (data) setSignatureImage(data.imageUrl) })
+      .catch(() => { if (!cancelled) setSignatureReadFailed(true) })
     return () => { cancelled = true }
-  }, [role])
+  }, [role, signatureReadAttempt])
 
   const saveSignatureImage = async (dataUrl: string) => {
     setSignatureSaving(true)
@@ -418,6 +472,7 @@ export default function Profile() {
   const [auditTrail, setAuditTrail] = useState<AuditTrailEntry[] | null>(null)
   const [auditTrailCursor, setAuditTrailCursor] = useState<ActivityLogCursor | null>(null)
   const [auditTrailLoadingMore, setAuditTrailLoadingMore] = useState(false)
+  const [auditFirstPage, setAuditFirstPage] = useState<FirstPage<ActivityLogCursor> | null>(null)
   const [auditTrailError, setAuditTrailError] = useState('')
   const [syncing, setSyncing] = useState(false)
   const [syncedAt, setSyncedAt] = useState<number | null>(null)
@@ -426,7 +481,7 @@ export default function Profile() {
     if (role !== 'admin') return
     // Admins see the whole system's recorded actions here (staff only ever see their own).
     api.get<AuditTrailPage>(`/audit-trail?limit=${ADMIN_TRAIL_PAGE_SIZE}`)
-      .then(page => { setAuditTrail(page.items); setAuditTrailCursor(page.nextCursor) })
+      .then(page => { setAuditTrail(page.items); setAuditTrailCursor(page.nextCursor); setAuditFirstPage({ count: page.items.length, cursor: page.nextCursor }) })
       .catch(err => { setAuditTrail([]); setAuditTrailError(apiErrorMessage(err, 'Could not load the audit trail.')) })
   }, [role])
   const roleLabel = ROLE_LABEL[preciseRole]
@@ -462,6 +517,23 @@ export default function Profile() {
     }
   }
 
+  /** "Show less": back to the first page and the cursor that follows it, so "Load more" carries on from there. */
+  const showLessActivity = () => {
+    if (!activityFirstPage || activityLoadingMore) return
+    const back = showLess(activityLogs, activityFirstPage)
+    setActivityLogs(back.items)
+    setActivityCursor(back.cursor)
+    setActivityError('')
+  }
+
+  const showLessAuditTrail = () => {
+    if (!auditFirstPage || auditTrailLoadingMore || !auditTrail) return
+    const back = showLess(auditTrail, auditFirstPage)
+    setAuditTrail(back.items)
+    setAuditTrailCursor(back.cursor)
+    setAuditTrailError('')
+  }
+
   /** "Sync Profile": re-reads profile, activity, and sign-in history from the server. */
   const syncProfile = async () => {
     setSyncing(true)
@@ -481,6 +553,7 @@ export default function Profile() {
       setProfileLoaded(true)
       setActivityLogs(logs.items)
       setActivityCursor(logs.nextCursor)
+      setActivityFirstPage({ count: logs.items.length, cursor: logs.nextCursor })
       setActivityError('')
       setLoginHistoryEntries(logins)
       setSyncedAt(Date.now())
@@ -849,7 +922,7 @@ export default function Profile() {
                           // eslint-disable-next-line @next/next/no-img-element
                           <img src={signatureImage} alt="Saved signature" style={{ maxWidth: '85%', maxHeight: '85%', objectFit: 'contain' }} />
                         ) : (
-                          <span style={{ fontSize: 13, color: '#5f6b7d', fontStyle: 'italic' }}>No signature saved</span>
+                          <SignaturePlaceholder failed={signatureReadFailed} onRetry={() => setSignatureReadAttempt(n => n + 1)} />
                         )}
                       </div>
                       {signatureError && (
@@ -1008,7 +1081,8 @@ export default function Profile() {
                 <p style={{ fontSize: 12, color: '#5f6b7d', lineHeight: 1.6, marginBottom: 16 }}>
                   Staff-submitted requests to change a field that isn't self-service editable.
                 </p>
-                {pendingChangeRequests.length === 0 && (
+                {pendingChangeRequestsFailed && <ReadFailedNotice message="The pending requests could not be loaded." onRetry={() => { void refreshPendingChangeRequests() }} />}
+                {pendingChangeRequests.length === 0 && !pendingChangeRequestsFailed && (
                   <div style={{ textAlign: 'center', color: '#5f6b7d', fontSize: 12, padding: '20px 0' }}>No pending requests.</div>
                 )}
                 <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
@@ -1251,7 +1325,7 @@ export default function Profile() {
                             // eslint-disable-next-line @next/next/no-img-element
                             <img src={signatureImage} alt="Saved signature" style={{ maxWidth: '85%', maxHeight: '85%', objectFit: 'contain' }} />
                           ) : (
-                            <span style={{ fontSize: 13, color: '#5f6b7d', fontStyle: 'italic' }}>No signature saved</span>
+                            <SignaturePlaceholder failed={signatureReadFailed} onRetry={() => setSignatureReadAttempt(n => n + 1)} />
                           )}
                         </div>
                         {signatureError && (
@@ -1399,7 +1473,8 @@ export default function Profile() {
                   </motion.div>
 
                   <motion.div custom={2} variants={fadeRise} initial="hidden" animate="visible" style={{ background: '#fff', borderRadius: 24, padding: 32, boxShadow: '0 4px 12px rgba(0,0,0,0.05)' }}>
-                    {pendingChangeRequests.length === 0 && (
+                    {pendingChangeRequestsFailed && <ReadFailedNotice message="The pending requests could not be loaded." onRetry={() => { void refreshPendingChangeRequests() }} />}
+                    {pendingChangeRequests.length === 0 && !pendingChangeRequestsFailed && (
                       <div style={{ textAlign: 'center', color: '#5f6b7d', fontSize: 14, padding: '40px 0' }}>No pending requests.</div>
                     )}
                     <div style={{ display: 'flex', flexDirection: 'column', gap: 14 }}>
@@ -1646,10 +1721,11 @@ export default function Profile() {
             {role === 'admin' && auditTrailError && <div role="alert" style={{ padding: '16px 24px', fontSize: 13, fontWeight: 600, color: '#b42318' }}>{auditTrailError}</div>}
             {trailLoading && <p role="status" className="sr-only">Loading the audit trail</p>}
             {role === 'admin' && auditTrail !== null && auditTrail.length === 0 && !auditTrailError && <div style={{ padding: '28px 24px', textAlign: 'center', fontSize: 13, color: '#5f6b7d' }}>No activity recorded yet.</div>}
-            {role === 'admin' && Boolean(auditTrailCursor) && (
-              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', gap: 14, padding: '14px 24px', borderTop: '1px solid #eef1f5' }}>
+            {role === 'admin' && (Boolean(auditTrailCursor) || canShowLess(auditTrail?.length ?? 0, auditFirstPage)) && (
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'center', flexWrap: 'wrap', gap: 14, padding: '14px 24px', borderTop: '1px solid #eef1f5' }}>
                 <span style={{ fontSize: 13, color: '#55667e' }}>Showing {auditTrail?.length ?? 0} recorded entries</span>
-                <button onClick={loadMoreAuditTrail} disabled={auditTrailLoadingMore} style={{ minHeight: 40, padding: '0 18px', border: '1px solid #d5dce6', borderRadius: 10, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: auditTrailLoadingMore ? 'wait' : 'pointer' }}>{auditTrailLoadingMore ? 'Loading…' : 'Load more'}</button>
+                {Boolean(auditTrailCursor) && <button onClick={loadMoreAuditTrail} disabled={auditTrailLoadingMore} style={{ minHeight: 40, padding: '0 18px', border: '1px solid #d5dce6', borderRadius: 10, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: auditTrailLoadingMore ? 'wait' : 'pointer' }}>{auditTrailLoadingMore ? 'Loading…' : 'Load more'}</button>}
+                {canShowLess(auditTrail?.length ?? 0, auditFirstPage) && <button onClick={showLessAuditTrail} disabled={auditTrailLoadingMore} style={showLessStyle(40, auditTrailLoadingMore)}>Show less</button>}
               </div>
             )}
             {role === 'staff' && activityError && <div role="alert" style={{ padding: '12px 24px', fontSize: 13, color: '#b42318' }}>{activityError}</div>}
@@ -1670,7 +1746,7 @@ export default function Profile() {
                   {signatureImage
                     // eslint-disable-next-line @next/next/no-img-element
                     ? <img src={signatureImage} alt="Saved signature" style={{ maxWidth: '85%', maxHeight: '85%', objectFit: 'contain' }} />
-                    : <span style={{ fontSize: 13, color: '#5f6b7d', fontStyle: 'italic' }}>No signature saved</span>}
+                    : <SignaturePlaceholder failed={signatureReadFailed} />}
                 </div>
                 <p style={{ fontSize: 13, color: '#5f6b7d', lineHeight: 1.5, margin: '0 0 14px' }}>Applied automatically to the medical clearances you approve.</p>
                 <button onClick={() => setAdminView('signature')} style={{ marginTop: 'auto', minHeight: 40, background: '#008541', color: '#fff', border: 'none', borderRadius: 8, fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Manage Signature</button>
@@ -1714,7 +1790,8 @@ export default function Profile() {
                 { icon: <KeyRound size={16} aria-hidden="true" />, label: 'Change Password', onClick: () => setActiveModal('password') },
                 { icon: <Smartphone size={16} aria-hidden="true" />, label: 'Signed-in Devices', onClick: () => { setActiveModal('privacy'); setPrivacyView('devices') } },
                 { icon: <FileText size={16} aria-hidden="true" />, label: 'Privacy Notice', href: PRIVACY_NOTICE_PATH },
-                { icon: <FileEdit size={16} aria-hidden="true" />, label: 'Request a Change', onClick: () => setActiveModal('changeRequests') },
+                // Administrators review change requests, they do not file them (the server refuses it too).
+                ...(role === 'admin' ? [] : [{ icon: <FileEdit size={16} aria-hidden="true" />, label: 'Request a Change', onClick: () => setActiveModal('changeRequests') }]),
                 ...(role === 'admin' ? [{ icon: <Clock size={16} aria-hidden="true" />, label: 'Login History', onClick: () => { setAdminView('privacy'); setAdminPrivacyView('history') } }] : []),
                 { icon: <LogOut size={16} aria-hidden="true" />, label: 'Log Out', onClick: handleLogout, danger: true },
               ] as { icon: React.ReactNode; label: string; onClick?: () => void; href?: string; danger?: boolean }[]).map(item => {
@@ -1880,9 +1957,10 @@ export default function Profile() {
                     <div style={{ textAlign: 'center', color: '#5f6b7d', fontSize: 13, padding: '28px 24px' }}>No activity recorded yet.</div>
                   )}
                   {activityError && <div role="alert" style={{ padding: '12px 24px', color: '#b42318', fontSize: 13 }}>{activityError}</div>}
-                  {Boolean(activityCursor) && (
-                    <div style={{ display: 'flex', justifyContent: 'center', padding: 16, borderTop: '1px solid #eef1f5' }}>
-                      <button onClick={loadMoreActivityLogs} disabled={activityLoadingMore} style={{ minHeight: 44, padding: '0 18px', border: '1px solid #d5dce6', borderRadius: 10, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: activityLoadingMore ? 'wait' : 'pointer' }}>{activityLoadingMore ? 'Loading…' : 'Load more activity'}</button>
+                  {(Boolean(activityCursor) || canShowLess(activityLogs.length, activityFirstPage)) && (
+                    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', gap: 10, padding: 16, borderTop: '1px solid #eef1f5' }}>
+                      {Boolean(activityCursor) && <button onClick={loadMoreActivityLogs} disabled={activityLoadingMore} style={{ minHeight: 44, padding: '0 18px', border: '1px solid #d5dce6', borderRadius: 10, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: activityLoadingMore ? 'wait' : 'pointer' }}>{activityLoadingMore ? 'Loading…' : 'Load more activity'}</button>}
+                      {canShowLess(activityLogs.length, activityFirstPage) && <button onClick={showLessActivity} disabled={activityLoadingMore} style={showLessStyle(44, activityLoadingMore)}>Show less</button>}
                     </div>
                   )}
                 </div>
@@ -1925,9 +2003,10 @@ export default function Profile() {
                     })}
                   </ul>
                   {auditTrailError && <div role="alert" style={{ padding: '12px 22px', color: '#b42318', fontSize: 13 }}>{auditTrailError}</div>}
-                  {Boolean(auditTrailCursor) && (
-                    <div style={{ display: 'flex', justifyContent: 'center', padding: 16, borderTop: '1px solid #eef1f5' }}>
-                      <button onClick={loadMoreAuditTrail} disabled={auditTrailLoadingMore} style={{ minHeight: 44, padding: '0 18px', border: '1px solid #d5dce6', borderRadius: 10, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: auditTrailLoadingMore ? 'wait' : 'pointer' }}>{auditTrailLoadingMore ? 'Loading…' : 'Load more'}</button>
+                  {(Boolean(auditTrailCursor) || canShowLess(auditTrail?.length ?? 0, auditFirstPage)) && (
+                    <div style={{ display: 'flex', justifyContent: 'center', alignItems: 'center', flexWrap: 'wrap', gap: 10, padding: 16, borderTop: '1px solid #eef1f5' }}>
+                      {Boolean(auditTrailCursor) && <button onClick={loadMoreAuditTrail} disabled={auditTrailLoadingMore} style={{ minHeight: 44, padding: '0 18px', border: '1px solid #d5dce6', borderRadius: 10, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: auditTrailLoadingMore ? 'wait' : 'pointer' }}>{auditTrailLoadingMore ? 'Loading…' : 'Load more'}</button>}
+                      {canShowLess(auditTrail?.length ?? 0, auditFirstPage) && <button onClick={showLessAuditTrail} disabled={auditTrailLoadingMore} style={showLessStyle(44, auditTrailLoadingMore)}>Show less</button>}
                     </div>
                   )}
                 </div>
@@ -2133,7 +2212,24 @@ export default function Profile() {
 
                   <div style={{ marginBottom: 12 }}>
                     <label htmlFor="cr-value" style={{ display: 'block', fontSize: 12, fontWeight: 800, textTransform: 'uppercase', letterSpacing: '0.05em', color: '#5f6b7d', marginBottom: 6 }}>New Value</label>
-                    {crFieldName === 'employment_status' ? (
+                    {crFieldName === 'department_code' ? (
+                      // A list of the real departments, not a code to type: the server looks the department up by code.
+                      departmentsFailed ? (
+                        <ReadFailedNotice align="start" message="The list of departments could not be loaded." onRetry={() => setDepartmentsAttempt(n => n + 1)} />
+                      ) : (
+                        <select
+                          id="cr-value"
+                          value={crRequestedValue}
+                          onChange={e => setCrRequestedValue(e.target.value)}
+                          disabled={departments === null}
+                          className={formInputClass}
+                          style={CR_SELECT_STYLE}
+                        >
+                          <option value="">{departments === null ? 'Loading departments…' : 'Choose a department…'}</option>
+                          {departmentChoices(departments ?? []).map(c => <option key={c.value} value={c.value}>{c.label}</option>)}
+                        </select>
+                      )
+                    ) : crFieldName === 'employment_status' ? (
                       // A fixed list, not free text: every report and the sign-in check treat exactly "Active" as active.
                       <select
                         id="cr-value"
@@ -2151,7 +2247,6 @@ export default function Profile() {
                         type={crFieldName === 'birth_date' ? 'date' : 'text'}
                         value={crRequestedValue}
                         onChange={e => setCrRequestedValue(e.target.value)}
-                        placeholder={crFieldName === 'department_code' ? 'e.g. PUL' : ''}
                         className={formInputClass}
                         style={{ width: '100%', padding: '12px 14px', border: '1px solid #e2e8f0', borderRadius: 12, fontSize: 13, fontFamily: 'Public Sans,sans-serif', color: '#1f3151', boxSizing: 'border-box', background: '#f8fafc' }}
                       />

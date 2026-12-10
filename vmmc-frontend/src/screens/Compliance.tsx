@@ -505,14 +505,14 @@ function toAdminStaffEntry(entry: TrackerEntry): AdminStaffEntry {
 const adminStatusStyles: Record<AdminStatus, { bg: string; color: string }> = {
   Compliant: { bg: '#e6f9ee', color: '#006b36' },
   Critical: { bg: '#fff5f5', color: '#c53030' },
-  Pending: { bg: '#fffbea', color: '#b7791f' },
+  Pending: { bg: '#fffbea', color: '#92400e' },
   'Non-Compliant': { bg: '#f1f5f9', color: '#4a5568' },
 }
 
 const statusGuideRows: { label: string; bg: string; border: string; color: string; desc: string }[] = [
   { label: 'COMPLIANT', bg: '#e6f9ee', border: '#9ae6b4', color: '#006b36', desc: 'An approved, clean result (a clear chest X-ray or a GeneXpert that was not detected) is on file, reviewed and signed, or a positive result whose critical case was closed after the physician cleared the person. The clearance counts for the current annual cycle.' },
   { label: 'CRITICAL', bg: '#fff5f5', border: '#feb2b2', color: '#c53030', desc: 'An approved result was positive (an infiltrate on the chest X-ray or a detected GeneXpert), so it needs clinical review. The status stays until an administrator records the physician’s clearance and closes the case. No clearance certificate is issued for a positive result.' },
-  { label: 'PENDING', bg: '#fffbea', border: '#f6e05e', color: '#b7791f', desc: "This year's clearance window has not opened yet, so nothing is due. The status changes when the window opens." },
+  { label: 'PENDING', bg: '#fffbea', border: '#f6e05e', color: '#92400e', desc: "This year's clearance window has not opened yet, so nothing is due. The status changes when the window opens." },
   { label: 'NON-COMPLIANT', bg: '#f1f5f9', border: '#cbd5e0', color: '#4a5568', desc: 'The window is open (or the birthday or the end of the birth month has passed) and no result has been approved yet. A document that is still waiting for review, or was rejected, does not clear the person. Reminders continue until a result is approved.' },
 ]
 
@@ -555,11 +555,11 @@ function ErrorBanner({ message }: { message: string }) {
   )
 }
 
-/** The overlay of a unit head's Staff Record window, and the dialog itself: it is named after the person, moves focus in, keeps
- * Tab inside, closes on Escape and gives focus back to the card that opened it (lib/useDialogFocus.ts). `suspended` is for while
- * the printable record is open on top of it: that window then owns Escape and Tab. The phone and desktop cards are its children
- * (only one of them is shown), so the one dialog serves both. */
-function StaffRecordBackdrop({ label, onClose, suspended, children }: { label: string; onClose: () => void; suspended: boolean; children: ReactNode }) {
+/** The overlay of a window, and the dialog itself: it is named, moves focus in, keeps Tab inside, closes on Escape and gives focus
+ * back to the control that opened it (lib/useDialogFocus.ts). Used by the unit head's Staff Record window and by the Staff
+ * Directory's status guide. `suspended` is for while the printable record is open on top of the Staff Record window: that window
+ * then owns Escape and Tab. The phone and desktop cards are its children (only one of them is shown), so the one dialog serves both. */
+function DialogBackdrop({ label, onClose, suspended = false, children }: { label: string; onClose: () => void; suspended?: boolean; children: ReactNode }) {
   const dialogRef = useDialogFocus<HTMLDivElement>({ onClose, suspended })
   return (
     <motion.div
@@ -839,7 +839,7 @@ export default function Compliance() {
 
       <AnimatePresence>
         {selectedStaff && (
-          <StaffRecordBackdrop label={`Staff record for ${selectedStaff.name}`} onClose={() => setSelectedStaff(null)} suspended={printStaff !== null}>
+          <DialogBackdrop label={`Staff record for ${selectedStaff.name}`} onClose={() => setSelectedStaff(null)} suspended={printStaff !== null}>
             {/* Mobile-native staff record card (phones, < sm) */}
             <motion.div
               className="sm:hidden"
@@ -987,7 +987,7 @@ export default function Compliance() {
                 </div>
               </div>
             </motion.div>
-          </StaffRecordBackdrop>
+          </DialogBackdrop>
         )}
       </AnimatePresence>
 
@@ -1004,14 +1004,7 @@ export default function Compliance() {
 
       <AnimatePresence>
         {showStatusGuide && (
-          <motion.div
-            initial={{ opacity: 0 }}
-            animate={{ opacity: 1 }}
-            exit={{ opacity: 0 }}
-            transition={{ duration: 0.2 }}
-            style={{ position: 'fixed', inset: 0, background: 'rgba(0,0,0,0.5)', zIndex: 100, display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 24 }}
-            onClick={() => setShowStatusGuide(false)}
-          >
+          <DialogBackdrop label="Status difference guide" onClose={() => setShowStatusGuide(false)}>
             <motion.div
               initial={{ opacity: 0, scale: 0.95, y: 10 }}
               animate={{ opacity: 1, scale: 1, y: 0 }}
@@ -1022,7 +1015,7 @@ export default function Compliance() {
             >
               <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 20 }}>
                 <span style={{ fontFamily: 'Poppins,sans-serif', fontSize: 16, fontWeight: 800, color: '#1f3151', letterSpacing: '0.02em' }}>STATUS DIFFERENCE GUIDE</span>
-                <button onClick={() => setShowStatusGuide(false)} style={{ width: 44, height: 44, borderRadius: '50%', background: '#f1f5f9', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#5f6b7d', flexShrink: 0 }}>
+                <button type="button" onClick={() => setShowStatusGuide(false)} aria-label="Close status guide" style={{ width: 44, height: 44, borderRadius: '50%', background: '#f1f5f9', border: 'none', cursor: 'pointer', display: 'flex', alignItems: 'center', justifyContent: 'center', color: '#5f6b7d', flexShrink: 0 }}>
                   <X size={14} />
                 </button>
               </div>
@@ -1036,7 +1029,7 @@ export default function Compliance() {
                 ))}
               </div>
             </motion.div>
-          </motion.div>
+          </DialogBackdrop>
         )}
       </AnimatePresence>
     </div>

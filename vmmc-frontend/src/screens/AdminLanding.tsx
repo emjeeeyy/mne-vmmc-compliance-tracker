@@ -10,6 +10,7 @@ import { api, ApiError } from '@/lib/api'
 import { DEFAULT_TARGET_PERCENT, reminderCadenceLabel, targetStatus, type ReminderCadence } from '@/lib/compliance-target'
 import { acknowledgmentTile, type AcknowledgmentStats } from '@/lib/acknowledgment'
 import { waitingText } from '@/lib/signup-requests'
+import { clearanceTrend, NO_PREVIOUS_CYCLE } from '@/lib/clearance-trend'
 
 export interface DepartmentClearance { name: string; code: string; upToDate: number; dueSoon: number; overdue: number }
 export interface FollowUpEntry {
@@ -24,7 +25,8 @@ export interface FollowUpEntry {
 export interface AdminOverview {
   role: 'admin'
   // targetPercent and reminderCadence come from the APE SLA row; optional so an older backend still renders.
-  hospitalCompliance: { rate: number; trendDelta: number; targetPercent?: number }
+  // trendDelta (this month against last) is still sent but no screen reads it any more: the card compares this cycle with the previous one.
+  hospitalCompliance: { rate: number; trendDelta?: number; targetPercent?: number }
   reminderCadence?: ReminderCadence
   totalPersonnel: number
   criticalCases: number
@@ -522,7 +524,7 @@ export default function AdminLanding({ data: raw, onShowAnalytics, moreContent }
   const data = withAdminDefaults(raw)
   const { clearanceCounts: counts } = data
   const rate = data.hospitalCompliance.rate
-  const delta = data.previousCycleRate === null ? null : rate - data.previousCycleRate
+  const trend = clearanceTrend(rate, data.previousCycleRate)
 
   return (
     <div className="sm:-mx-6 sm:-mt-6 lg:-mx-12 lg:-mt-12" style={{ fontFamily: 'Poppins,sans-serif' }}>
@@ -542,12 +544,12 @@ export default function AdminLanding({ data: raw, onShowAnalytics, moreContent }
           </motion.div>
           <motion.div custom={1} variants={fadeRise} initial="hidden" animate="visible">
             <StatTile label="Clearance Rate" value={`${rate}%`} valueColor="#2e7d32" iconBg="#e6f4ea" icon={<PieChart size={24} color="#1f5d3a" fill="#1f5d3a" />}>
-              {delta === null ? (
-                <span style={{ color: '#5f6b7d' }}>No previous cycle on file</span>
+              {trend === null ? (
+                <span style={{ color: '#5f6b7d' }}>{NO_PREVIOUS_CYCLE}</span>
               ) : (
                 <>
-                  {delta >= 0 ? <TrendingUp size={13} color="#2e7d32" aria-hidden="true" /> : <TrendingDown size={13} color="#b42318" aria-hidden="true" />}
-                  <strong style={{ color: delta >= 0 ? '#2e7d32' : '#b42318' }}>{delta >= 0 ? '+' : '−'} {Math.abs(delta)}%</strong><span style={{ color: '#5f6b7d' }}>vs Previous Cycle</span>
+                  {trend.up ? <TrendingUp size={13} color="#2e7d32" aria-hidden="true" /> : <TrendingDown size={13} color="#b42318" aria-hidden="true" />}
+                  <strong style={{ color: trend.up ? '#2e7d32' : '#b42318' }}>{trend.text}</strong><span style={{ color: '#5f6b7d' }}>{trend.label}</span>
                 </>
               )}
             </StatTile>
