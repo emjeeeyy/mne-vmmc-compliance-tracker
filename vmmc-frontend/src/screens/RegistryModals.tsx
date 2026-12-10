@@ -10,6 +10,8 @@ import { clearanceFormError, clearanceRequest, MAX_CLEARANCE_NOTE_LENGTH } from 
 import { todayInManila } from '@/lib/format'
 import { useDialogFocus } from '@/lib/useDialogFocus'
 import { formInputClass } from '@/lib/form-classes'
+import { COMMON_VACCINES } from '@/lib/review-dose'
+import { ChoiceSelect } from '@/components/ChoiceSelect'
 import {
   cxrText,
   genexpertText,
@@ -298,6 +300,9 @@ export const RECORD_KIND_LABEL: Record<RecordKind, string> = {
 
 interface PepLogApi { id: string; exposure_date: string; exposure_type: string; prophylaxis_status: string; follow_up_date: string | null; notes: string | null }
 interface DoseApi { id: string; vaccine_type: string; dose: number; administered_date: string; next_due_date: string | null; quarter: string | null }
+/** The usual types of exposure in the exposure form's dropdown ("Other…" takes any other text). */
+const EXPOSURE_TYPES = ['Needlestick injury', 'Splash exposure', 'Airborne TB exposure'] as const
+
 interface PreEmploymentApi { screening_result: string | null; fit_for_duty: boolean; cleared_at: string | null }
 
 export const fieldLabel: CSSProperties = { display: 'block', fontSize: 13, fontWeight: 500, color: '#454545', marginBottom: 6 }
@@ -515,8 +520,7 @@ export function RecordModal({ initialKind, lockKind, person: initialPerson, peop
               <Field label="Follow-up date" htmlFor={`${uid}-follow`}><input id={`${uid}-follow`} type="date" value={followUp} min={exposureDate} onChange={(e) => setFollowUp(e.target.value)} className={focusRing} style={inputStyle} /></Field>
             </div>
             <Field label="Type of exposure *" htmlFor={`${uid}-exptype`}>
-              <input id={`${uid}-exptype`} value={exposureType} onChange={(e) => setExposureType(e.target.value)} list={`${uid}-exptypes`} placeholder="e.g. Needlestick injury" className={focusRing} style={inputStyle} />
-              <datalist id={`${uid}-exptypes`}><option value="Needlestick injury" /><option value="Splash exposure" /><option value="Airborne TB exposure" /></datalist>
+              <ChoiceSelect id={`${uid}-exptype`} value={exposureType} onChange={setExposureType} choices={EXPOSURE_TYPES} emptyLabel="Choose a type…" otherLabel="Other type of exposure" otherPlaceholder="Describe the exposure" className={focusRing} style={inputStyle} />
             </Field>
             <Field label="Prophylaxis status" htmlFor={`${uid}-prophylaxis`}>
               <SelectBox id={`${uid}-prophylaxis`} value={prophylaxis} onChange={setProphylaxis}>
@@ -532,8 +536,7 @@ export function RecordModal({ initialKind, lockKind, person: initialPerson, peop
         {person && kind === 'immunization' && (
           <>
             <Field label="Vaccine *" htmlFor={`${uid}-vaccine`}>
-              <input id={`${uid}-vaccine`} value={vaccine} onChange={(e) => setVaccine(e.target.value)} list={`${uid}-vaccines`} placeholder="e.g. Influenza" className={focusRing} style={inputStyle} />
-              <datalist id={`${uid}-vaccines`}><option value="Influenza" /><option value="Hepatitis B" /><option value="BCG" /><option value="COVID-19" /></datalist>
+              <ChoiceSelect id={`${uid}-vaccine`} value={vaccine} onChange={setVaccine} choices={COMMON_VACCINES} emptyLabel="Choose a vaccine…" otherLabel="Other vaccine" otherPlaceholder="Name of the vaccine" className={focusRing} style={inputStyle} />
             </Field>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-4">
               <Field label="Dose number *" htmlFor={`${uid}-dose`}><input id={`${uid}-dose`} type="number" min={1} step={1} value={dose} onChange={(e) => setDose(e.target.value)} className={focusRing} style={inputStyle} /></Field>

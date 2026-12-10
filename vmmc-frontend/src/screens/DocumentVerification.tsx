@@ -11,6 +11,7 @@ import { useDialogFocus } from '@/lib/useDialogFocus'
 import { formInputClass } from '@/lib/form-classes'
 import { hasPrefill, initialResults, resultPayload, reviewResultError, type ReviewResults } from '@/lib/review-results'
 import { COMMON_VACCINES, QUARTERS, doseError, dosePayload, initialDose, type DoseForm } from '@/lib/review-dose'
+import { ChoiceSelect } from '@/components/ChoiceSelect'
 import { canApprove, signatureNote, type SignatureState } from '@/lib/signature-state'
 
 export interface ReviewQueueEntry {
@@ -265,8 +266,7 @@ function DoseFields({ dose, onChange }: { dose: DoseForm; onChange: <K extends k
   return (
     <div style={{ marginTop: 10 }}>
       <label htmlFor="verify-vaccine" style={{ ...fieldLabel, marginBottom: 6 }}>Vaccine</label>
-      <input id="verify-vaccine" value={dose.vaccine} onChange={e => onChange('vaccine')(e.target.value)} list="verify-vaccines" maxLength={100} placeholder="e.g. Influenza" className={focusRing} style={small} />
-      <datalist id="verify-vaccines">{COMMON_VACCINES.map(v => <option key={v} value={v} />)}</datalist>
+      <ChoiceSelect id="verify-vaccine" value={dose.vaccine} onChange={onChange('vaccine')} choices={COMMON_VACCINES} emptyLabel="Choose a vaccine…" otherLabel="Other vaccine" otherPlaceholder="Name of the vaccine" className={focusRing} style={small} />
       <div className="grid grid-cols-2 gap-x-3 gap-y-3" style={{ marginTop: 12 }}>
         <div>
           <label htmlFor="verify-dose" style={{ ...fieldLabel, marginBottom: 6 }}>Dose number</label>

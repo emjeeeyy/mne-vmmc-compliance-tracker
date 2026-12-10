@@ -18,7 +18,7 @@ export interface DoseForm {
 
 export const MAX_DOSE_NUMBER = 20
 export const QUARTERS: readonly Exclude<Quarter, ''>[] = ['Q1', 'Q2', 'Q3', 'Q4']
-/** Suggestions only (the field accepts any vaccine): the same four the registry's own dose form suggests. */
+/** The usual answers in the vaccine dropdown (the field still accepts any vaccine, through "Other…"): the same four the registry's own dose form offers. */
 export const COMMON_VACCINES = ['Influenza', 'Hepatitis B', 'BCG', 'COVID-19'] as const
 
 /** Starting values for the window: no vaccine yet, dose 1, and the day the staff member said the dose was given (the date they

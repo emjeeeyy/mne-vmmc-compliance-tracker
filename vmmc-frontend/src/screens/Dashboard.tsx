@@ -93,8 +93,9 @@ function SectionPanel({ section, departmentName, onRetry }: { section: SectionOv
           <button type="button" onClick={onRetry} style={{ minHeight: 44, padding: '0 18px', borderRadius: 999, border: '1px solid #cbd5e0', background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 700, cursor: 'pointer' }}>Try again</button>
         </div>
       ) : (
-        // Stacked on a phone and a tablet; the counts beside the overdue list from lg up.
-        <div className="grid grid-cols-1 lg:grid-cols-[minmax(0,2fr)_minmax(0,3fr)] gap-5 lg:gap-8">
+        // The three counts in one row across the top, the overdue people below them (two to a row when there is room), so both parts
+        // use the whole width. Side by side, the short counts left a blank block beside a taller list.
+        <div style={{ display: 'flex', flexDirection: 'column', gap: 20 }}>
           <div>
             <div style={{ display: 'grid', gridTemplateColumns: 'repeat(3, minmax(0, 1fr))', gap: 10 }}>
               {sectionTiles(section).map(t => (
@@ -116,7 +117,7 @@ function SectionPanel({ section, departmentName, onRetry }: { section: SectionOv
               <CheckCircle2 size={16} aria-hidden="true" /> {EMPTY_NEEDS_ACTION}
             </div>
           ) : (
-            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'flex', flexDirection: 'column', gap: 8 }}>
+            <ul style={{ listStyle: 'none', margin: 0, padding: 0, display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(min(100%, max(320px, calc(50% - 5px))), 1fr))', gap: 10 }}>
               {section.needsAction.map(p => (
                 <li key={p.employeeId} style={{ display: 'flex', alignItems: 'center', gap: 12, padding: '12px 14px', background: '#f8fafc', borderRadius: 12, border: '1px solid #e2e8f0' }}>
                   <div aria-hidden="true" style={{ width: 38, height: 38, borderRadius: 10, background: '#fff', border: '1px solid #feb2b2', display: 'flex', alignItems: 'center', justifyContent: 'center', flexShrink: 0, fontFamily: 'Poppins,sans-serif', fontSize: 12, fontWeight: 800, color: '#c53030' }}>
