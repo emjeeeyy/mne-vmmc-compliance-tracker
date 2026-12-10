@@ -17,4 +17,10 @@ export class DepartmentsController {
   findAll() {
     return this.departmentsService.findAll();
   }
+
+  @Get('options')
+  @Roles('STAFF', 'UNIT_HEAD', 'ADMIN')
+  findOptions() {
+    return this.departmentsService.findOptions();
+  }
 }

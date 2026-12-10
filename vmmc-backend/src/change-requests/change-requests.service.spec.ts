@@ -85,12 +85,20 @@ describe('ChangeRequestsService.create - employment status is a fixed list', () 
   });
 });
 
-describe('ChangeRequestsService.create - an administrator belongs to no department', () => {
-  it('refuses a department request from an administrator, and writes nothing', async () => {
+describe('ChangeRequestsService.create - an administrator reviews requests and cannot make one for themselves', () => {
+  // An administrator approves every request, so one they made for their own record could be approved by them alone: they could
+  // change their own job title or employment status with nobody else looking. They have no way to ask; their own record is
+  // changed through the staff-management work, not through this queue.
+  it.each([
+    ['department_code', 'PUL'],
+    ['job_title', 'Chief of Staff'],
+    ['employment_status', 'INACTIVE'],
+    ['birth_date', '1990-01-01'],
+  ])('refuses a %s request from an administrator, and writes nothing', async (fieldName, requestedValue) => {
     const { service, calls } = build([]);
 
-    await expect(service.create(ADMIN, { fieldName: 'department_code', requestedValue: 'PUL', reason: 'x' })).rejects.toThrow(
-      new BadRequestException('Administrators do not belong to a department.'),
+    await expect(service.create(ADMIN, { fieldName, requestedValue, reason: 'x' } as never)).rejects.toThrow(
+      new BadRequestException('Administrators review change requests; they cannot ask for one on their own record.'),
     );
     expect(calls).toEqual([]);
   });

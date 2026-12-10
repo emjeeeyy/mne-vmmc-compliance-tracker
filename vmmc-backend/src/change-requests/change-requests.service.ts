@@ -63,8 +63,12 @@ export class ChangeRequestsService {
   async create(currentUser: EmployeeContext, dto: CreateChangeRequestDto) {
     const client = this.supabaseService.getClient();
 
+    // An administrator approves every request, so one made for their own record could be approved by them alone.
+    if (currentUser.role === 'ADMIN') {
+      throw new BadRequestException('Administrators review change requests; they cannot ask for one on their own record.');
+    }
+
     if (dto.fieldName === 'department_code') {
-      if (currentUser.role === 'ADMIN') throw new BadRequestException('Administrators do not belong to a department.');
       const dept = await this.findDepartmentByCode(dto.requestedValue);
       if (!dept) throw new BadRequestException(`No department with code "${dto.requestedValue}".`);
     }

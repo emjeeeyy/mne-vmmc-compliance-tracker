@@ -17,13 +17,13 @@ export class ChangeRequestsController {
   constructor(private readonly changeRequestsService: ChangeRequestsService) {}
 
   @Post()
-  @Roles('STAFF', 'UNIT_HEAD', 'ADMIN')
+  @Roles('STAFF', 'UNIT_HEAD')
   create(@CurrentUser() employee: EmployeeContext, @Body() dto: CreateChangeRequestDto) {
     return this.changeRequestsService.create(employee, dto);
   }
 
   @Get('mine')
-  @Roles('STAFF', 'UNIT_HEAD', 'ADMIN')
+  @Roles('STAFF', 'UNIT_HEAD')
   findMine(@CurrentUser() employee: EmployeeContext) {
     return this.changeRequestsService.findMine(employee);
   }
