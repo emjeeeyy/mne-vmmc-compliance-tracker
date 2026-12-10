@@ -44,7 +44,7 @@ building and again before calling it done. Where the client or project owner dec
 something to quietly "fix".
 
 **Wording rules already enforced by tests:** say "TB DOTS" (the program) and "an administrator", never "the TB DOTS
-Unit" or "TB Head". HR holds the ADMIN role; the tracked departments are the TB DOTS sections.
+Unit" or "TB Head". The ADMIN role is just "the administrator" (the owner, 10 December 2026; older text that says HR is the admin is superseded, HANDOFF row 90); the tracked departments are the TB DOTS sections.
 
 ## 4. What "done" means for a change
 
@@ -113,8 +113,7 @@ Each phase is one or more approvals, one item at a time.
    Findings first, approval, then one change at a time with tests first.
 4b. **Administrator role review** (asked for on 10 December 2026; row 89): the same deep check for the administrator.
    Built (nine fixes, administrators do not file change requests, the Department dropdown, "Show less"; HANDOFF §2) and
-   checked against a faked API; it waits for the combined real pass in step 5. After the pass: the staff-management
-   screen for HR, after asking the client what it needs.
+   checked against a faked API; it waits for the combined real pass in step 5.
 5. **One combined real-system pass, then deploy backend and frontend together** (rows 8, 9, 12, 18, 19, 20, 22, 24,
    25, 26, 42). Needs the project owner's codes; leaves test data; do it in one sitting. Before deploying: the
    lock-out query in the `20261205` migration header, and `RESET_TOKEN_SECRET`, `BREVO_API_KEY`, `EMAIL_FROM`,
