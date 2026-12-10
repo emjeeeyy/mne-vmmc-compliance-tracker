@@ -111,8 +111,10 @@ Each phase is one or more approvals, one item at a time.
    Documents, Clearance & Logs, Profile): what to add, change, fix, update or remove, and that every control is
    connected to its right function with nothing broken. The frontend may change wherever that is best for the system.
    Findings first, approval, then one change at a time with tests first.
-4b. **Administrator role review** (asked for on 10 December 2026; row 89): the same deep check for the administrator,
-   after step 4.
+4b. **Administrator role review** (asked for on 10 December 2026; row 89): the same deep check for the administrator.
+   Built (nine fixes, administrators do not file change requests, the Department dropdown, "Show less"; HANDOFF §2) and
+   checked against a faked API; it waits for the combined real pass in step 5. After the pass: the staff-management
+   screen for HR, after asking the client what it needs.
 5. **One combined real-system pass, then deploy backend and frontend together** (rows 8, 9, 12, 18, 19, 20, 22, 24,
    25, 26, 42). Needs the project owner's codes; leaves test data; do it in one sitting. Before deploying: the
    lock-out query in the `20261205` migration header, and `RESET_TOKEN_SECRET`, `BREVO_API_KEY`, `EMAIL_FROM`,
