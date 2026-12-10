@@ -23,6 +23,18 @@ describe('displayChangeValue', () => {
     expect(displayChangeValue('department_code', 'RAD')).toBe('RAD')
   })
 
+  it('shows a department by name and code when the departments are known, and by code alone when they are not', () => {
+    const departments = [{ id: 'd1', name: 'Pulmonary Medicine', code: 'PUL' }]
+    expect(displayChangeValue('department_code', 'PUL', departments)).toBe('Pulmonary Medicine (PUL)')
+    expect(displayChangeValue('department_code', 'PUL', null)).toBe('PUL')
+    expect(displayChangeValue('department_code', 'ONC', departments)).toBe('ONC')
+  })
+
+  it('does not turn another field into a department, even when its value is a department code', () => {
+    const departments = [{ id: 'd1', name: 'Pulmonary Medicine', code: 'PUL' }]
+    expect(displayChangeValue('job_title', 'PUL', departments)).toBe('PUL')
+  })
+
   it('shows a dash for nothing', () => {
     expect(displayChangeValue('job_title', null)).toBe('—')
     expect(displayChangeValue('job_title', '')).toBe('—')

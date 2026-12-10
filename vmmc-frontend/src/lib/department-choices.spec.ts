@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { departmentChoices } from './department-choices'
+import { departmentChoices, departmentLabel } from './department-choices'
 
 describe('departmentChoices: the department dropdown in "Request a Change"', () => {
   const list = [
@@ -28,5 +28,35 @@ describe('departmentChoices: the department dropdown in "Request a Change"', () 
     const before = list.map((d) => d.code)
     departmentChoices(list)
     expect(list.map((d) => d.code)).toEqual(before)
+  })
+})
+
+describe("departmentLabel: a department request in the administrator's list", () => {
+  const list = [
+    { id: 'd1', name: 'Pulmonary Medicine', code: 'PUL' },
+    { id: 'd2', name: 'Oncology', code: 'ONC' },
+  ]
+
+  it('shows the name with its code, the same way the dropdown does', () => {
+    expect(departmentLabel('PUL', list)).toBe('Pulmonary Medicine (PUL)')
+    expect(departmentLabel('ONC', list)).toBe('Oncology (ONC)')
+  })
+
+  it('finds the code however it was typed (an old request may be in lower case or have spaces)', () => {
+    expect(departmentLabel(' onc ', list)).toBe('Oncology (ONC)')
+  })
+
+  it('shows the code as it was sent when the department is not in the list', () => {
+    expect(departmentLabel('XYZ', list)).toBe('XYZ')
+  })
+
+  it('shows the code as it was sent when the list has not been read (or could not be)', () => {
+    expect(departmentLabel('PUL', null)).toBe('PUL')
+    expect(departmentLabel('PUL', undefined)).toBe('PUL')
+    expect(departmentLabel('PUL', [])).toBe('PUL')
+  })
+
+  it('does not match a department that has no code, even for an empty value', () => {
+    expect(departmentLabel('', [{ id: 'd3', name: 'Pharmacy', code: '' }])).toBe('')
   })
 })

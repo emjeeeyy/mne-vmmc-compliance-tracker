@@ -13,6 +13,7 @@ import { useDialogFocus } from '@/lib/useDialogFocus'
 import { formInputClass } from '@/lib/form-classes'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
 import { displayChangeValue, EMPLOYMENT_STATUS_OPTIONS } from '@/lib/employment-status'
+import { reviewFailedMessage } from '@/lib/change-request-review'
 import { formatBirthDate, calculateAge, toCsv } from '@/lib/format'
 import {
   DATA_LOG_PREPARING,
@@ -203,6 +204,12 @@ function ReadFailedNotice({ message, onRetry, align = 'center' }: { message: str
   )
 }
 
+/** A decision (Approve or Reject) that failed says so above the list, with the server's reason when it gave one. The row stays where it
+ * is, so the administrator can try again; before, the click did nothing and gave no sign that it had not been saved. */
+function ReviewFailedNotice({ message }: { message: string }) {
+  return <p role="alert" style={{ fontSize: 13, fontWeight: 700, color: '#b42318', lineHeight: 1.5, margin: '0 0 14px' }}>{message}</p>
+}
+
 /** Where the saved signature goes when there is no picture: "No signature saved" only when the server said so; when the read
  * failed it says that instead (with "Try again" where there is room for the button), so nobody draws a new one over a saved one. */
 function SignaturePlaceholder({ failed, onRetry }: { failed: boolean; onRetry?: () => void }) {
@@ -277,6 +284,8 @@ export default function Profile() {
   const [crSubmitting, setCrSubmitting] = useState(false)
   const [crError, setCrError] = useState('')
   const [crReviewingId, setCrReviewingId] = useState<string | null>(null)
+  /** The last Approve or Reject that failed (cleared by the next try). */
+  const [crReviewError, setCrReviewError] = useState('')
 
   const refreshMyChangeRequests = () => api.get<ChangeRequestEntry[]>('/change-requests/mine').then(setMyChangeRequests).catch(() => {})
   const refreshPendingChangeRequests = () => api.get<ChangeRequestEntry[]>('/change-requests')
@@ -305,11 +314,12 @@ export default function Profile() {
 
   const handleApproveChangeRequest = async (id: string) => {
     setCrReviewingId(id)
+    setCrReviewError('')
     try {
       await api.patch(`/change-requests/${id}/approve`)
       await refreshPendingChangeRequests()
-    } catch {
-      // best-effort — the row simply stays in the pending list so the admin can retry
+    } catch (err) {
+      setCrReviewError(reviewFailedMessage(err, 'Could not approve that request. Please try again.'))
     } finally {
       setCrReviewingId(null)
     }
@@ -317,11 +327,12 @@ export default function Profile() {
 
   const handleRejectChangeRequest = async (id: string) => {
     setCrReviewingId(id)
+    setCrReviewError('')
     try {
       await api.patch(`/change-requests/${id}/reject`, {})
       await refreshPendingChangeRequests()
-    } catch {
-      // best-effort — the row simply stays in the pending list so the admin can retry
+    } catch (err) {
+      setCrReviewError(reviewFailedMessage(err, 'Could not reject that request. Please try again.'))
     } finally {
       setCrReviewingId(null)
     }
@@ -380,18 +391,23 @@ export default function Profile() {
     refreshMyChangeRequests().finally(() => setMyChangeRequestsLoaded(true))
   }, [activeModal])
 
-  // The departments to choose from in Request a Change (an administrator does not file requests, so does not read them).
+  // The departments: to choose from in Request a Change, and (for the administrator, who files no requests) to show names beside the
+  // codes in the list of requests to decide. If that read fails the administrator's list still works, with the codes as they were sent.
   const [departments, setDepartments] = useState<DepartmentOption[] | null>(null)
   const [departmentsFailed, setDepartmentsFailed] = useState(false)
   const [departmentsAttempt, setDepartmentsAttempt] = useState(0)
+  const needsDepartments = role === 'admin' ? adminView === 'changeRequests' : activeModal === 'changeRequests'
   useEffect(() => {
-    if (activeModal !== 'changeRequests' || role === 'admin') return
+    if (!needsDepartments) return
     let cancelled = false
     api.get<DepartmentOption[]>('/departments/options')
       .then((list) => { if (!cancelled) { setDepartments(list); setDepartmentsFailed(false) } })
       .catch(() => { if (!cancelled) setDepartmentsFailed(true) })
     return () => { cancelled = true }
-  }, [activeModal, role, departmentsAttempt])
+  }, [needsDepartments, departmentsAttempt])
+
+  // A failed decision's message belongs to the list it was shown on: leaving and coming back starts clean.
+  useEffect(() => { setCrReviewError('') }, [adminView])
 
   useEffect(() => {
     if (role !== 'admin') return
@@ -1082,6 +1098,7 @@ export default function Profile() {
                   Staff-submitted requests to change a field that isn't self-service editable.
                 </p>
                 {pendingChangeRequestsFailed && <ReadFailedNotice message="The pending requests could not be loaded." onRetry={() => { void refreshPendingChangeRequests() }} />}
+                {crReviewError && <ReviewFailedNotice message={crReviewError} />}
                 {pendingChangeRequests.length === 0 && !pendingChangeRequestsFailed && (
                   <div style={{ textAlign: 'center', color: '#5f6b7d', fontSize: 12, padding: '20px 0' }}>No pending requests.</div>
                 )}
@@ -1093,7 +1110,7 @@ export default function Profile() {
                       <div key={cr.id} style={{ background: '#fff', borderRadius: 16, padding: 14, boxShadow: '0 2px 8px rgba(0,0,0,0.04)' }}>
                         <div style={{ fontSize: 13, fontWeight: 800, color: '#1f3151', textTransform: 'uppercase', marginBottom: 2 }}>{cr.employee?.fullName}</div>
                         <div style={{ fontSize: 12, color: '#5f6b7d', marginBottom: 8 }}>{cr.employee?.employeeId} • {fieldLabel}</div>
-                        <div style={{ fontSize: 12, color: '#1f3151', marginBottom: 4 }}>{displayChangeValue(cr.fieldName, cr.currentValue)} → <strong>{displayChangeValue(cr.fieldName, cr.requestedValue)}</strong></div>
+                        <div style={{ fontSize: 12, color: '#1f3151', marginBottom: 4 }}>{displayChangeValue(cr.fieldName, cr.currentValue, departments)} → <strong>{displayChangeValue(cr.fieldName, cr.requestedValue, departments)}</strong></div>
                         <div style={{ fontSize: 12, color: '#5f6b7d', marginBottom: 12 }}>&ldquo;{cr.reason}&rdquo;</div>
                         <div style={{ display: 'flex', gap: 8 }}>
                           <button
@@ -1474,6 +1491,7 @@ export default function Profile() {
 
                   <motion.div custom={2} variants={fadeRise} initial="hidden" animate="visible" style={{ background: '#fff', borderRadius: 24, padding: 32, boxShadow: '0 4px 12px rgba(0,0,0,0.05)' }}>
                     {pendingChangeRequestsFailed && <ReadFailedNotice message="The pending requests could not be loaded." onRetry={() => { void refreshPendingChangeRequests() }} />}
+                    {crReviewError && <ReviewFailedNotice message={crReviewError} />}
                     {pendingChangeRequests.length === 0 && !pendingChangeRequestsFailed && (
                       <div style={{ textAlign: 'center', color: '#5f6b7d', fontSize: 14, padding: '40px 0' }}>No pending requests.</div>
                     )}
@@ -1486,7 +1504,7 @@ export default function Profile() {
                             <div style={{ flex: 1, minWidth: 0 }}>
                               <div style={{ fontFamily: 'Poppins,sans-serif', fontSize: 15, fontWeight: 800, color: '#1f3151', textTransform: 'uppercase', marginBottom: 4 }}>{cr.employee?.fullName}</div>
                               <div style={{ fontSize: 12, color: '#5f6b7d', marginBottom: 8 }}>{cr.employee?.employeeId} • {fieldLabel}</div>
-                              <div style={{ fontSize: 13, color: '#1f3151', marginBottom: 4 }}>{displayChangeValue(cr.fieldName, cr.currentValue)} → <strong>{displayChangeValue(cr.fieldName, cr.requestedValue)}</strong></div>
+                              <div style={{ fontSize: 13, color: '#1f3151', marginBottom: 4 }}>{displayChangeValue(cr.fieldName, cr.currentValue, departments)} → <strong>{displayChangeValue(cr.fieldName, cr.requestedValue, departments)}</strong></div>
                               <div style={{ fontSize: 12, color: '#5f6b7d' }}>&ldquo;{cr.reason}&rdquo;</div>
                             </div>
                             <div style={{ display: 'flex', gap: 8, flexShrink: 0 }}>
@@ -2292,7 +2310,7 @@ export default function Profile() {
                           <span style={{ fontSize: 13, fontWeight: 700, color: '#1f3151' }}>{fieldLabel}</span>
                           <span style={{ fontSize: 12, fontWeight: 800, color: statusStyle.color, background: statusStyle.bg, borderRadius: 999, padding: '2px 10px', textTransform: 'uppercase' }}>{cr.status}</span>
                         </div>
-                        <div style={{ fontSize: 12, color: '#5f6b7d' }}>{displayChangeValue(cr.fieldName, cr.currentValue)} → {displayChangeValue(cr.fieldName, cr.requestedValue)}</div>
+                        <div style={{ fontSize: 12, color: '#5f6b7d' }}>{displayChangeValue(cr.fieldName, cr.currentValue, departments)} → {displayChangeValue(cr.fieldName, cr.requestedValue, departments)}</div>
                         {cr.status === 'REJECTED' && cr.reviewNotes && (
                           <div style={{ fontSize: 12, color: '#b42318', marginTop: 4 }}>Reason: {cr.reviewNotes}</div>
                         )}

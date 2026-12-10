@@ -21,3 +21,13 @@ export function departmentChoices(list: DepartmentOption[]): DepartmentChoice[] 
     .map((d) => ({ value: d.code, label: `${d.name} (${d.code})` }))
     .sort((a, b) => a.label.localeCompare(b.label))
 }
+
+/** What a department request in the administrator's list (and a person's own list) shows for a code: "Pulmonary Medicine (PUL)", the
+ * same way the dropdown showed it. When the department is not in the list (an old request, a department since removed, or the list
+ * was not read) the code is shown as it was sent, so a request can always be read and decided. */
+export function departmentLabel(code: string, list: DepartmentOption[] | null | undefined): string {
+  const wanted = code.trim().toUpperCase()
+  if (wanted === '') return code
+  const found = list?.find((d) => d.code.trim().toUpperCase() === wanted)
+  return found ? `${found.name} (${found.code})` : code
+}
