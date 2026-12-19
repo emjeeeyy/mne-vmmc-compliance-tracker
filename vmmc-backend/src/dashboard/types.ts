@@ -120,6 +120,20 @@ export interface AcknowledgmentStats {
   waiting: number;
 }
 
+/** How early or late this cycle's clearances were against the birth-month deadline (paper p.12: "the lead time between the
+ * birth-month due date and the actual clearance submission"). Worked out from the day each cleared exam file was uploaded
+ * (Manila), not from the approval day. A positive number is days before the deadline; negative is days after it. */
+export interface LeadTimeStats {
+  /** Average whole days (rounded) across the clearances measured; null when none could be measured yet. */
+  averageDays: number | null;
+  /** Cleared exams this cycle whose upload day could be read, i.e. the ones the average is made of. */
+  measured: number;
+  /** Of those, how many were uploaded on or before the deadline day. */
+  onTime: number;
+  /** Of those, how many were uploaded after the deadline day. */
+  late: number;
+}
+
 export interface AdminOverview {
   role: 'admin';
   /** targetPercent is the clearance-rate goal stored on the APE SLA row (a whole percent, default 95). */
@@ -140,6 +154,8 @@ export interface AdminOverview {
   followUpTotal: number;
   /** Time-to-acknowledge for escalations; null when it could not be read (the rest of the page still loads). */
   acknowledgment: AcknowledgmentStats | null;
+  /** Lead time of this cycle's clearances; null when it could not be read (the rest of the page still loads). */
+  leadTime: LeadTimeStats | null;
   /** People who asked to be added and are waiting for an answer. */
   signupRequestsWaiting: number;
 }

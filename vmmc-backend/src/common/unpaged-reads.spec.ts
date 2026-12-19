@@ -32,6 +32,7 @@ const ALLOWED: Record<string, { count: number; why: string }> = {
   'common/open-cases.ts|compliance_records': { count: 1, why: 'only records with an open Critical case: a handful' },
   'compliance/compliance-record.service.ts|compliance_records': { count: 1, why: 'the records of a short list of people given by the caller' },
   'compliance/compliance-record.service.ts|documents': { count: 1, why: 'the approved exams of the records on the page: at most one per person' },
+  'dashboard/dashboard.service.ts|documents': { count: 1, why: 'the upload day of this year\'s cleared exams, asked for by id in chunks of 100: a chunk can never return more than 100 rows' },
   'dashboard/dashboard.service.ts|events': { count: 1, why: 'the reminders of the few people on the follow-up list' },
   'documents/documents.service.ts|documents': { count: 1, why: 'the review queue holds only uploads still waiting for a decision' },
   'monitoring/clinical-case.service.ts|documents': { count: 1, why: 'the exams of one person\'s records' },

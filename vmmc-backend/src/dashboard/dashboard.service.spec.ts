@@ -3,7 +3,7 @@ import { EmployeeContext } from '../auth/types/role';
 import { SlaSettingsService } from '../compliance/sla-settings.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { InMemoryDatabase } from '../test-utils/in-memory-supabase';
-import { AdminEmployeeRow, buildAdminBreakdown, buildScreeningProgress, clearanceBucket, DashboardService, EscalationAckRow, FOLLOW_UP_LIMIT, pickImmunization, pickImmunizationUpload, pickTiter, summariseAcknowledgments } from './dashboard.service';
+import { AdminEmployeeRow, buildAdminBreakdown, buildScreeningProgress, clearanceBucket, DashboardService, EscalationAckRow, FOLLOW_UP_LIMIT, LeadTimeRow, pickImmunization, pickImmunizationUpload, pickTiter, summariseAcknowledgments, summariseLeadTimes } from './dashboard.service';
 import { AdminOverview, StaffOverview } from './types';
 
 const TODAY = '2026-06-15';
@@ -491,6 +491,113 @@ describe('DashboardService.getOverview (admin) — the acknowledgment figure', (
     warn.mockRestore();
     expect(overview.role).toBe('admin');
     expect(overview.totalPersonnel).toBe(1);
+  });
+
+  describe('the lead-time figure (paper p.12): how early this year\'s clearances were uploaded', () => {
+    /** One cleared exam of an active person: the record, the person and the file the clearance rests on. */
+    function cleared(db: InMemoryDatabase, n: number, due: string, uploadedAt: string | null, over: { employment_status?: string; cycle_year?: number; status?: string; linked?: boolean; cleared_at?: string } = {}) {
+      db.seed('employees', { id: `lt-emp-${n}`, employee_id: `VMMC-LT-${n}`, full_name: `Person ${n}`, department_id: 'dept-1', employment_status: over.employment_status ?? 'ACTIVE', role: 'STAFF' });
+      if (uploadedAt) db.seed('documents', { id: `lt-doc-${n}`, employee_id: `lt-emp-${n}`, doc_type: 'APE', uploaded_at: uploadedAt });
+      db.seed('compliance_records', {
+        id: `lt-rec-${n}`, employee_id: `lt-emp-${n}`, cycle_year: over.cycle_year ?? 2026, status: over.status ?? 'COMPLIANT', clinical_status: 'COMPLIANT',
+        due_date: due, birthday_date: due.slice(0, 8) + '10', window_open_date: due.slice(0, 8) + '01', approved_document_id: over.linked === false ? null : `lt-doc-${n}`, cleared_at: over.cleared_at ?? null,
+      });
+    }
+    const lead = async (service: DashboardService) => ((await service.getOverview(admin)) as AdminOverview).leadTime;
+
+    it('with no clearances at all there is no average (null, not 0)', async () => {
+      const { service } = build();
+      expect(await lead(service)).toEqual({ averageDays: null, measured: 0, onTime: 0, late: 0 });
+    });
+
+    it('averages the days between the upload and the deadline: early is positive, the deadline day is 0, after it is negative', async () => {
+      const { service, db } = build();
+      cleared(db, 1, '2026-08-31', '2026-08-11T02:00:00.000Z'); // 20 days early
+      cleared(db, 2, '2026-08-15', '2026-08-17T02:00:00.000Z'); // 2 days late
+      cleared(db, 3, '2026-08-31', '2026-08-31T10:00:00.000Z'); // on the deadline day (18:00 in Manila)
+      expect(await lead(service)).toEqual({ averageDays: 6, measured: 3, onTime: 2, late: 1 });
+    });
+
+    it('counts the upload by its day in Manila, not in UTC: 17:30 UTC on the deadline is already the next day there, so one day late', async () => {
+      const { service, db } = build();
+      cleared(db, 1, '2026-08-31', '2026-08-31T17:30:00.000Z');
+      expect(await lead(service)).toEqual({ averageDays: -1, measured: 1, onTime: 0, late: 1 });
+    });
+
+    it('measures from the upload, not from when it was approved or cleared', async () => {
+      const { service, db } = build();
+      cleared(db, 1, '2026-08-31', '2026-08-10T01:00:00.000Z', { cleared_at: '2026-09-20T01:00:00.000Z' });
+      expect((await lead(service))?.averageDays).toBe(21);
+    });
+
+    it('leaves out what is not a cleared exam of this year by an active person, or has no file to measure from', async () => {
+      const { service, db } = build();
+      cleared(db, 1, '2026-08-31', '2026-08-21T02:00:00.000Z'); // counted: 10 days early
+      cleared(db, 2, '2026-08-31', '2026-08-01T02:00:00.000Z', { status: 'NON_COMPLIANT' }); // not cleared
+      cleared(db, 3, '2025-08-31', '2025-08-01T02:00:00.000Z', { cycle_year: 2025 }); // last year
+      cleared(db, 4, '2026-08-31', '2026-08-01T02:00:00.000Z', { employment_status: 'INACTIVE' }); // left
+      cleared(db, 5, '2026-08-31', '2026-08-01T02:00:00.000Z', { linked: false }); // cleared with no exam file linked
+      cleared(db, 6, '2026-08-31', null); // its file is not there to read
+      expect(await lead(service)).toEqual({ averageDays: 10, measured: 1, onTime: 1, late: 0 });
+    });
+
+    it('measures everyone cleared, however many there are (the file lookups go in batches)', async () => {
+      const { service, db } = build();
+      for (let n = 1; n <= 250; n++) cleared(db, n, '2026-08-31', '2026-08-21T02:00:00.000Z'); // 10 days early each
+      expect(await lead(service)).toEqual({ averageDays: 10, measured: 250, onTime: 250, late: 0 });
+    });
+
+    it.each(['error', 'throw'] as const)('when the exam files cannot be read (%s) the figure is null and the rest of the page still loads', async (how) => {
+      const warn = jest.spyOn(Logger.prototype, 'warn').mockImplementation();
+      const { service, db, client } = build();
+      cleared(db, 1, '2026-08-31', '2026-08-11T02:00:00.000Z');
+      const from = client.from;
+      const broken: Record<string, unknown> = {};
+      for (const method of ['select', 'in', 'returns']) broken[method] = () => broken;
+      broken.then = (resolve: (value: unknown) => unknown) => resolve({ data: null, error: { message: 'relation does not exist' } });
+      client.from = (table: string) => {
+        if (table !== 'documents') return from(table);
+        if (how === 'throw') throw new Error('network down');
+        return broken as ReturnType<typeof from>;
+      };
+
+      const overview = (await service.getOverview(admin)) as AdminOverview;
+
+      expect(overview.leadTime).toBeNull();
+      expect(warn).toHaveBeenCalledWith(expect.stringContaining('Could not read the upload days for the lead-time figure'));
+      warn.mockRestore();
+      expect(overview.role).toBe('admin');
+      expect(overview.acknowledgment).not.toBeNull();
+    });
+  });
+});
+
+describe('summariseLeadTimes — whole days from the upload day (Manila) to the deadline', () => {
+  const row = (due_date: string, uploaded_at: string | null): LeadTimeRow => ({ due_date, uploaded_at });
+
+  it('no rows: no average', () => {
+    expect(summariseLeadTimes([])).toEqual({ averageDays: null, measured: 0, onTime: 0, late: 0 });
+  });
+
+  it('the deadline day itself is on time, with a lead time of 0', () => {
+    expect(summariseLeadTimes([row('2026-08-31', '2026-08-31T03:00:00.000Z')])).toEqual({ averageDays: 0, measured: 1, onTime: 1, late: 0 });
+  });
+
+  it('rounds the average to whole days, halves upward', () => {
+    expect(summariseLeadTimes([row('2026-08-31', '2026-08-30T02:00:00.000Z'), row('2026-08-31', '2026-08-28T02:00:00.000Z')]).averageDays).toBe(2); // (1 + 3) / 2
+    expect(summariseLeadTimes([row('2026-08-31', '2026-08-30T02:00:00.000Z'), row('2026-08-31', '2026-08-29T02:00:00.000Z')]).averageDays).toBe(2); // 1.5
+    expect(summariseLeadTimes([row('2026-08-31', '2026-09-01T02:00:00.000Z'), row('2026-08-31', '2026-08-31T02:00:00.000Z')]).averageDays).toBe(0); // -0.5 rounds up to 0, never "-0"
+  });
+
+  it('an average just under a day late reads as 0, not as negative zero', () => {
+    const stats = summariseLeadTimes([row('2026-08-31', '2026-08-31T02:00:00.000Z'), row('2026-08-31', '2026-08-31T03:00:00.000Z'), row('2026-08-31', '2026-09-01T03:00:00.000Z')]);
+    expect(Object.is(stats.averageDays, 0)).toBe(true);
+    expect(stats.late).toBe(1);
+  });
+
+  it('skips a row whose upload time or deadline cannot be read, so one bad row cannot turn the average into NaN', () => {
+    const stats = summariseLeadTimes([row('2026-08-31', '2026-08-21T02:00:00.000Z'), row('2026-08-31', null), row('2026-08-31', 'not a date'), row('soon', '2026-08-21T02:00:00.000Z')]);
+    expect(stats).toEqual({ averageDays: 10, measured: 1, onTime: 1, late: 0 });
   });
 });
 

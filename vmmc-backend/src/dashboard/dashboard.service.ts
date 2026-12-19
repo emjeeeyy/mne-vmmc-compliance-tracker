@@ -6,12 +6,12 @@ import { ComplianceRecordService } from '../compliance/compliance-record.service
 import { SlaSettingsService } from '../compliance/sla-settings.service';
 import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { SupabaseService } from '../supabase/supabase.service';
-import { AcknowledgmentStats, AdminOverview, ClearanceBucket, ClearanceStatus, DepartmentClearance, FollowUpEntry, MonthlyPoint, ScreeningChecklistItem, ScreeningProgress, SectionOverview, StaffOverview } from './types';
+import { AcknowledgmentStats, AdminOverview, ClearanceBucket, ClearanceStatus, DepartmentClearance, FollowUpEntry, LeadTimeStats, MonthlyPoint, ScreeningChecklistItem, ScreeningProgress, SectionOverview, StaffOverview } from './types';
 import { buildSectionOverview } from './section-overview';
 import { ApeUploadRow, buildClearanceStatus } from './clearance-status';
 import { exposureFollowUp, FollowUpRow, latestPerVaccine, nextDose } from './upcoming';
 import { ACTIVE_STATUS } from '../common/employment-status';
-import { manilaYear, todayInManila } from '../common/manila-date';
+import { daysFromTo, manilaYear, todayInManila } from '../common/manila-date';
 import { openCases } from '../common/open-cases';
 import { readPages } from '../common/read-pages';
 import { clearanceBucket, DUE_SOON_DAYS } from '../common/clearance-bucket';
@@ -29,9 +29,13 @@ interface RecordRow {
   window_open_date: string;
   employee_id: string;
   cycle_year: number;
+  approved_document_id: string | null;
 }
 
-const RECORD_COLUMNS = 'id, cycle_year, status, clinical_status, cleared_at, due_date, birthday_date, window_open_date, employee_id';
+const RECORD_COLUMNS = 'id, cycle_year, status, clinical_status, cleared_at, due_date, birthday_date, window_open_date, employee_id, approved_document_id';
+
+/** How many document ids go into one lookup, so the request address stays short however many people are cleared. */
+const LEAD_TIME_LOOKUP_SIZE = 100;
 
 /** The last date of a month (YYYY-MM-DD). */
 function lastDayOfMonth(year: number, monthIndex: number): string {
@@ -112,6 +116,35 @@ export function summariseAcknowledgments(thisCycle: EscalationAckRow[], olderOpe
     averageMinutes: minutes.length > 0 ? Math.round(minutes.reduce((sum, m) => sum + m, 0) / minutes.length) : null,
     acknowledged: minutes.length,
     waiting: thisCycle.filter((row) => row.status === 'OPEN').length + olderOpen,
+  };
+}
+
+export interface LeadTimeRow {
+  /** The exam's deadline: the last day of the birth month (YYYY-MM-DD). */
+  due_date: string;
+  /** When the exam file the clearance rests on was uploaded; null when that file could not be found. */
+  uploaded_at: string | null;
+}
+
+/** The lead-time figure, from already-fetched rows. Pure (no DB access). Each row's lead time is the whole calendar days
+ * from the day the exam was uploaded, in Manila, to the deadline: positive is early, 0 is the deadline day itself, negative
+ * is late. A row with no readable upload time or deadline is skipped (it cannot be measured, and a guess would move the
+ * average); the average is rounded to whole days. */
+export function summariseLeadTimes(rows: LeadTimeRow[]): LeadTimeStats {
+  const days: number[] = [];
+  for (const row of rows) {
+    if (!row.uploaded_at) continue;
+    const uploaded = Date.parse(row.uploaded_at);
+    if (Number.isNaN(uploaded)) continue;
+    const lead = daysFromTo(todayInManila(new Date(uploaded)), row.due_date);
+    if (Number.isFinite(lead)) days.push(lead);
+  }
+  return {
+    // `+ 0` turns a rounded -0 into 0, so an average just under a day late does not read as "negative zero".
+    averageDays: days.length > 0 ? Math.round(days.reduce((sum, d) => sum + d, 0) / days.length) + 0 : null,
+    measured: days.length,
+    onTime: days.filter((d) => d >= 0).length,
+    late: days.filter((d) => d < 0).length,
   };
 }
 
@@ -423,7 +456,6 @@ export class DashboardService {
       openCases(client),
       this.countSignupRequests(),
     ]);
-    const sla = await this.slaSettingsService.getApe();
     const employees = employeeRows ?? [];
     const activeIds = new Set(employees.map((e) => e.id));
     // Same scope as before: only active employees' records count toward any figure on this page.
@@ -431,6 +463,11 @@ export class DashboardService {
     // Yearly figures count that calendar year's exams; the buckets and the follow-up list are where people stand today.
     const records = active.filter((r) => r.cycle_year === cycleYear);
     const previous = active.filter((r) => r.cycle_year === cycleYear - 1);
+    // The APE settings and the upload days of this year's cleared exams are two independent reads: do them together.
+    const [sla, leadTime] = await Promise.all([
+      this.slaSettingsService.getApe(),
+      this.getLeadTimeStats(records.filter((r) => r.status === 'COMPLIANT')),
+    ]);
     const totalPersonnel = employees.length;
     const compliant = records.filter((r) => r.status === 'COMPLIANT').length;
     const rate = records.length > 0 ? Math.round((compliant / records.length) * 100) : 0;
@@ -483,8 +520,37 @@ export class DashboardService {
       followUps: breakdown.followUps.map((f) => ({ ...f, lastReminderAt: lastReminder.get(f.recordId) ?? null })),
       followUpTotal: breakdown.followUpTotal,
       acknowledgment,
+      leadTime,
       signupRequestsWaiting,
     };
+  }
+
+  /** The lead-time figure for the admin page (paper p.12). A secondary figure, so a failure to read it is logged and reported
+   * as null (the card then says it is unavailable) instead of taking the whole page down. `cleared` are this cycle's cleared
+   * exams of active people; each rests on the exam file linked to it (`approved_document_id`), whose upload day is the
+   * "clearance submission" the paper measures from. A cleared exam with no linked file is left out, not counted as zero. */
+  private async getLeadTimeStats(cleared: Pick<RecordRow, 'due_date' | 'approved_document_id'>[]): Promise<LeadTimeStats | null> {
+    const ids = [...new Set(cleared.map((r) => r.approved_document_id).filter((id): id is string => !!id))];
+    if (ids.length === 0) return summariseLeadTimes([]);
+    try {
+      const client = this.supabaseService.getClient();
+      const lookups: Promise<{ id: string; uploaded_at: string }[]>[] = [];
+      for (let i = 0; i < ids.length; i += LEAD_TIME_LOOKUP_SIZE) {
+        const chunk = ids.slice(i, i + LEAD_TIME_LOOKUP_SIZE);
+        lookups.push(
+          (async () => {
+            const { data, error } = await client.from('documents').select('id, uploaded_at').in('id', chunk).returns<{ id: string; uploaded_at: string }[]>();
+            if (error) throw error;
+            return data ?? [];
+          })(),
+        );
+      }
+      const uploadedAt = new Map((await Promise.all(lookups)).flat().map((d) => [d.id, d.uploaded_at]));
+      return summariseLeadTimes(cleared.map((r) => ({ due_date: r.due_date, uploaded_at: (r.approved_document_id && uploadedAt.get(r.approved_document_id)) || null })));
+    } catch (err) {
+      this.logger.warn(`Could not read the upload days for the lead-time figure: ${err instanceof Error ? err.message : JSON.stringify(err)}`);
+      return null;
+    }
   }
 
   /** The escalation time-to-acknowledge figure for the admin page. It is a secondary figure, so a failure to read it is
