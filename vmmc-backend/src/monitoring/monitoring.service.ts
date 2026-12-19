@@ -7,7 +7,7 @@ import { examsToCheck, examYears } from '../compliance/current-exam';
 import { readPages } from '../common/read-pages';
 import { ACTIVE_STATUS } from '../common/employment-status';
 import { manilaHour, todayInManila } from '../common/manila-date';
-import { isScanPaused } from '../common/scan-pause';
+import { isCatchUpOn, isScanPaused } from '../common/scan-pause';
 import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { SupabaseService } from '../supabase/supabase.service';
 import { ImmunizationsService } from '../tracking/immunizations.service';
@@ -73,7 +73,7 @@ export class MonitoringService implements OnApplicationBootstrap {
     if (!this.runsByItself()) {
       this.logger.log('The daily compliance scan does not run by itself on this copy (neither NODE_ENV=production nor SCAN_CATCH_UP=true).');
     }
-    if (this.configService.get<string>('SCAN_CATCH_UP') === 'true') void this.catchUpIfMissed();
+    if (isCatchUpOn(this.configService.get<string>('SCAN_CATCH_UP'))) void this.catchUpIfMissed();
   }
 
   /** Switched off for the launch (common/scan-pause.ts). The screens that promise reminders say so while it is. */
@@ -85,7 +85,7 @@ export class MonitoringService implements OnApplicationBootstrap {
    * left running used to. Either of the two settings the hosted server is given is enough. */
   private runsByItself(): boolean {
     if (this.isPaused()) return false;
-    return this.configService.get<string>('NODE_ENV') === 'production' || this.configService.get<string>('SCAN_CATCH_UP') === 'true';
+    return this.configService.get<string>('NODE_ENV') === 'production' || isCatchUpOn(this.configService.get<string>('SCAN_CATCH_UP'));
   }
 
   /** Runs a scan if none has finished today (Manila), in the daytime only. */

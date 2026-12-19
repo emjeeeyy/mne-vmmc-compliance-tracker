@@ -302,6 +302,22 @@ describe('MonitoringService - catching up after a restart', () => {
     }
   });
 
+  // Row 69: a form on the host can add a space or a line break when a value is pasted, and the switch then stayed off with no word.
+  // It is read as loosely as SCAN_PAUSED: surrounding white space and capital letters do not matter, anything but "true" is off.
+  it.each([[' true'], ['true\n'], [' True \r\n'], ['TRUE']])('is switched on by %j too', (value) => {
+    jest.useFakeTimers({ now: NOW });
+    const { service, calls } = build([finishedAt(NOW.toISOString())], {}, { SCAN_CATCH_UP: value });
+    service.onApplicationBootstrap();
+    expect(calls).toEqual(['audit_logs']);
+    jest.useRealTimers();
+  });
+
+  it.each([[''], [' '], ['false'], ['0'], ['1'], ['yes'], ['truee'], ['tr ue']])('is not switched on by %j', (value) => {
+    const { service, calls } = build([], {}, { SCAN_CATCH_UP: value });
+    service.onApplicationBootstrap();
+    expect(calls).toEqual([]);
+  });
+
   it('when switched on, looks for a finished scan at start-up', () => {
     jest.useFakeTimers({ now: NOW });
     const { service, calls } = build([finishedAt(NOW.toISOString())], {}, { SCAN_CATCH_UP: 'true' });
@@ -362,13 +378,13 @@ describe('MonitoringService - the daily check runs by itself on the hosted serve
     expect(Reflect.getMetadata('SCHEDULE_CRON_OPTIONS', MonitoringService.prototype.scheduledScan)).toEqual({ cronTime: '0 08 * * *', timeZone: 'Asia/Manila' });
   });
 
-  it.each([[HOSTED], [{ SCAN_CATCH_UP: 'true' }]])('runs with %j', async (env) => {
+  it.each([[HOSTED], [{ SCAN_CATCH_UP: 'true' }], [{ SCAN_CATCH_UP: 'true\n' }], [{ SCAN_CATCH_UP: ' True ' }]])('runs with %j', async (env) => {
     const { service, log } = build(scanReads(), {}, env as Record<string, string>);
     await service.scheduledScan();
     expect(stored(log)).toMatchObject({ trigger: 'nightly', completed: true });
   });
 
-  it.each([[{}], [{ NODE_ENV: 'development' }], [{ NODE_ENV: 'development', SCAN_CATCH_UP: 'false' }]])('does nothing on a developer copy (%j)', async (env) => {
+  it.each([[{}], [{ NODE_ENV: 'development' }], [{ NODE_ENV: 'development', SCAN_CATCH_UP: 'false' }], [{ SCAN_CATCH_UP: 'yes' }]])('does nothing on a developer copy (%j)', async (env) => {
     const { service, calls, log } = build([], {}, env as Record<string, string>);
     await service.scheduledScan();
     expect(calls).toEqual([]);
