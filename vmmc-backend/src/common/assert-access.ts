@@ -15,7 +15,6 @@ export function getNextEmployeeId(
   existingEmployeeIds: string[],
   year = manilaYear(),
 ): string {
-  const yearSuffix = String(year).slice(-2);
   const regex =
     employmentType === 'COS' ? /^VMMC-COS-(\d{2})-(\d{4})$/i : /^VMMC-(\d{2})-(\d{4})$/i;
 

@@ -6,7 +6,7 @@ import { ComplianceRecordService } from '../compliance/compliance-record.service
 import { SlaSettingsService } from '../compliance/sla-settings.service';
 import { SCREENING_EXEMPT_ROLE } from '../common/screened';
 import { SupabaseService } from '../supabase/supabase.service';
-import { AcknowledgmentStats, AdminOverview, ClearanceBucket, ClearanceStatus, DepartmentClearance, FollowUpEntry, LeadTimeStats, MonthlyPoint, ScreeningChecklistItem, ScreeningProgress, SectionOverview, StaffOverview } from './types';
+import { AcknowledgmentStats, AdminOverview, ClearanceStatus, DepartmentClearance, FollowUpEntry, LeadTimeStats, MonthlyPoint, ScreeningChecklistItem, ScreeningProgress, SectionOverview, StaffOverview } from './types';
 import { buildSectionOverview } from './section-overview';
 import { ApeUploadRow, buildClearanceStatus } from './clearance-status';
 import { exposureFollowUp, FollowUpRow, latestPerVaccine, nextDose } from './upcoming';
@@ -307,12 +307,6 @@ export class DashboardService {
     return currentUser.role === 'ADMIN' ? this.getAdminOverview() : this.getStaffOverview(currentUser);
   }
 
-  async getTrend(currentUser: EmployeeContext, scope: 'dept' | 'hospital'): Promise<MonthlyPoint[]> {
-    const cycleYear = manilaYear();
-    const departmentId = scope === 'dept' ? (currentUser.departmentId ?? NO_DEPARTMENT) : undefined;
-    return this.computeMonthlyTrend(cycleYear, departmentId);
-  }
-
   private async getStaffOverview(currentUser: EmployeeContext): Promise<StaffOverview> {
     const client = this.supabaseService.getClient();
     const today = todayInManila();
@@ -586,15 +580,6 @@ export class DashboardService {
       this.logger.warn(`Could not count the sign-up requests: ${err instanceof Error ? err.message : JSON.stringify(err)}`);
       return 0;
     }
-  }
-
-  /** Used only by the standalone GET /dashboard/trend endpoint, which has no already-fetched
-   * records to reuse. getStaffOverview/getAdminOverview call buildMonthlyTrend directly instead,
-   * since they've already fetched the same records for their own stats — fetching twice per
-   * request was the main cause of /dashboard/overview's slow response time. */
-  private async computeMonthlyTrend(cycleYear: number, departmentId?: string): Promise<MonthlyPoint[]> {
-    const records = await this.fetchRecords([cycleYear], departmentId);
-    return this.buildMonthlyTrend(cycleYear, records);
   }
 
   /** Cumulative "% of this cycle's records that are COMPLIANT as of month-end", Jan → current month. */

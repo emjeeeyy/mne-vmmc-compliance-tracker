@@ -111,9 +111,11 @@ describe('GET /dashboard/overview: who is sent the department figures', () => {
     expect(o.screeningProgress.total).toBeGreaterThan(0);
   });
 
-  it('the department trend is not readable by plain staff either', () => {
-    expect(Reflect.getMetadata(ROLES_KEY, DashboardController.prototype.getTrend)).toEqual(['UNIT_HEAD', 'ADMIN']);
+  // The overview is the dashboard's only route (the separate department-trend route was removed, row 37): it answers every role,
+  // and what each role is sent is decided inside the service, which the tests above check.
+  it('the overview is open to every role, and is the only dashboard route', () => {
     expect(Reflect.getMetadata(ROLES_KEY, DashboardController.prototype.getOverview)).toBeUndefined();
+    expect(Object.getOwnPropertyNames(DashboardController.prototype).filter((name) => name !== 'constructor')).toEqual(['getOverview']);
   });
 });
 

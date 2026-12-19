@@ -411,25 +411,6 @@
         ]
       }
     },
-    "/api/me/compliance-summary": {
-      "get": {
-        "operationId": "MeController_getComplianceSummary",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "tags": [
-          "me"
-        ]
-      }
-    },
     "/api/me/documents": {
       "get": {
         "operationId": "MeController_getMyDocuments",
@@ -825,43 +806,6 @@
         "tags": [
           "me"
         ]
-      },
-      "post": {
-        "operationId": "MeController_registerDevice",
-        "parameters": [
-          {
-            "name": "Idempotency-Key",
-            "in": "header",
-            "description": "Client-generated key so a retried request never creates a duplicate record.",
-            "required": false,
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/CreateDeviceDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "201": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "tags": [
-          "me"
-        ]
       }
     },
     "/api/me/devices/{id}": {
@@ -910,34 +854,6 @@
             "required": false,
             "in": "query",
             "description": "Department code (e.g. OPD, RAD, DIET, ADM).",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "tags": [
-          "compliance"
-        ]
-      }
-    },
-    "/api/compliance/employees/{id}/dossier": {
-      "get": {
-        "operationId": "ComplianceController_getDossier",
-        "parameters": [
-          {
-            "name": "id",
-            "required": true,
-            "in": "path",
             "schema": {
               "type": "string"
             }
@@ -1665,34 +1581,6 @@
         ]
       }
     },
-    "/api/dashboard/trend": {
-      "get": {
-        "operationId": "DashboardController_getTrend",
-        "parameters": [
-          {
-            "name": "scope",
-            "required": true,
-            "in": "query",
-            "schema": {
-              "type": "string"
-            }
-          }
-        ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "tags": [
-          "dashboard"
-        ]
-      }
-    },
     "/api/reports/delinquency": {
       "get": {
         "operationId": "ReportsController_getDelinquency",
@@ -1762,25 +1650,6 @@
             }
           }
         ],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "tags": [
-          "reports"
-        ]
-      }
-    },
-    "/api/reports/pii-index": {
-      "get": {
-        "operationId": "ReportsController_getPiiIndex",
-        "parameters": [],
         "responses": {
           "200": {
             "description": ""
@@ -2644,22 +2513,6 @@
             "type": "boolean"
           }
         }
-      },
-      "CreateDeviceDto": {
-        "type": "object",
-        "properties": {
-          "name": {
-            "type": "string",
-            "example": "iPhone 14 Pro"
-          },
-          "deviceType": {
-            "type": "string",
-            "example": "Mobile"
-          }
-        },
-        "required": [
-          "name"
-        ]
       },
       "ReviewDocumentDto": {
         "type": "object",

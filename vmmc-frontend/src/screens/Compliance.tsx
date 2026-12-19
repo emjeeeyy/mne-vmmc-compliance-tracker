@@ -29,7 +29,7 @@ interface StaffMember {
   entry: TrackerEntry
 }
 
-/** Backend shape from GET /compliance/tracker, /compliance/employees/:id/dossier, /me/compliance-summary. */
+/** Backend shape from GET /compliance/tracker (the per-person dossier and compliance-summary routes were removed, row 37). */
 interface TrackerEntry {
   employeeId: string
   fullName: string

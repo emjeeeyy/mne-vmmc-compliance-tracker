@@ -6,7 +6,6 @@ import { Roles } from '../auth/decorators/roles.decorator';
 import { RolesGuard } from '../auth/guards/roles.guard';
 import { SupabaseAuthGuard } from '../auth/guards/supabase-auth.guard';
 import type { EmployeeContext } from '../auth/types/role';
-import { ComplianceRecordService } from '../compliance/compliance-record.service';
 import { Idempotent } from '../common/decorators/idempotent.decorator';
 import { DocumentsService } from '../documents/documents.service';
 import { NotificationDispatcherService } from '../notifications/notification-dispatcher.service';
@@ -14,7 +13,6 @@ import { UploadSignatureDto } from '../signatures/dto/upload-signature.dto';
 import { SignaturesService } from '../signatures/signatures.service';
 import { ActivityService } from './activity.service';
 import { ActivityQueryDto } from './dto/activity-query.dto';
-import { CreateDeviceDto } from './dto/create-device.dto';
 import { ConfirmEmailChangeDto, RequestEmailChangeDto } from './dto/email-change.dto';
 import { UpdatePasswordDto } from './dto/update-password.dto';
 import { UpdatePinDto } from './dto/update-pin.dto';
@@ -31,7 +29,6 @@ import { SecurityService } from './security.service';
 @UseGuards(SupabaseAuthGuard, RolesGuard)
 export class MeController {
   constructor(
-    private readonly complianceRecordService: ComplianceRecordService,
     private readonly documentsService: DocumentsService,
     private readonly signaturesService: SignaturesService,
     private readonly notificationDispatcherService: NotificationDispatcherService,
@@ -64,11 +61,6 @@ export class MeController {
   @Throttle({ default: { limit: 10, ttl: 60_000 } })
   confirmEmailChange(@CurrentUser() employee: EmployeeContext, @Body() dto: ConfirmEmailChangeDto) {
     return this.profileService.confirmEmailChange(employee, dto);
-  }
-
-  @Get('compliance-summary')
-  getComplianceSummary(@CurrentUser() employee: EmployeeContext) {
-    return this.complianceRecordService.getDossier(employee, employee.id);
   }
 
   @Get('documents')
@@ -160,12 +152,6 @@ export class MeController {
   @Get('devices')
   listDevices(@CurrentUser() employee: EmployeeContext) {
     return this.devicesService.list(employee);
-  }
-
-  @Post('devices')
-  @Idempotent()
-  registerDevice(@CurrentUser() employee: EmployeeContext, @Body() dto: CreateDeviceDto) {
-    return this.devicesService.register(employee, dto);
   }
 
   @Delete('devices/:id')

@@ -18,7 +18,6 @@ describe('MeController two-factor route', () => {
       nothing,
       nothing,
       nothing,
-      nothing,
       securityService,
       nothing,
       nothing,
@@ -49,7 +48,7 @@ describe('MeController activity log download', () => {
   it('is its own route, GET /me/activity-logs/export, and asks for the caller\'s log only', async () => {
     const exportActivityLogs = jest.fn().mockResolvedValue({ items: [], truncated: false });
     const nothing = {} as never;
-    const controller = new MeController(nothing, nothing, nothing, nothing, nothing, nothing, nothing, { exportActivityLogs } as never);
+    const controller = new MeController(nothing, nothing, nothing, nothing, nothing, nothing, { exportActivityLogs } as never);
 
     expect(Reflect.getMetadata('path', MeController.prototype.exportActivityLogs)).toBe('activity-logs/export');
     expect(Reflect.getMetadata('method', MeController.prototype.exportActivityLogs)).toBe(0); // RequestMethod.GET
@@ -67,7 +66,7 @@ describe('MeController unread count', () => {
   it('counts the caller’s own notices', async () => {
     const countMineUnread = jest.fn().mockResolvedValue({ unread: 4 });
     const nothing = {} as never;
-    const controller = new MeController(nothing, nothing, nothing, { countMineUnread } as never, nothing, nothing, nothing, nothing);
+    const controller = new MeController(nothing, nothing, { countMineUnread } as never, nothing, nothing, nothing, nothing);
 
     await expect(controller.getMyUnreadCount({ id: 'emp-1' } as never)).resolves.toEqual({ unread: 4 });
     expect(countMineUnread).toHaveBeenCalledWith('emp-1');

@@ -1,4 +1,4 @@
-import { Controller, Get, Param, Query, UseGuards } from '@nestjs/common';
+import { Controller, Get, Query, UseGuards } from '@nestjs/common';
 import { ApiBearerAuth, ApiTags } from '@nestjs/swagger';
 import { CurrentUser } from '../auth/decorators/current-user.decorator';
 import { Roles } from '../auth/decorators/roles.decorator';
@@ -19,10 +19,5 @@ export class ComplianceController {
   @Roles('UNIT_HEAD', 'ADMIN')
   getTracker(@CurrentUser() employee: EmployeeContext, @Query() query: TrackerQueryDto) {
     return this.complianceRecordService.getTracker(employee, query.search, query.department);
-  }
-
-  @Get('employees/:id/dossier')
-  getDossier(@CurrentUser() employee: EmployeeContext, @Param('id') id: string) {
-    return this.complianceRecordService.getDossier(employee, id);
   }
 }

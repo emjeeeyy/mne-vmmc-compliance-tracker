@@ -1,7 +1,6 @@
 import { ForbiddenException, Injectable, NotFoundException } from '@nestjs/common';
 import { EmployeeContext } from '../auth/types/role';
 import { SupabaseService } from '../supabase/supabase.service';
-import { CreateDeviceDto } from './dto/create-device.dto';
 
 interface DeviceRow {
   id: string;
@@ -40,27 +39,6 @@ export class DevicesService {
       .returns<DeviceRow[]>();
     if (error) throw error;
     return (data ?? []).map(toPublicDevice);
-  }
-
-  async register(currentUser: EmployeeContext, dto: CreateDeviceDto) {
-    const client = this.supabaseService.getClient();
-    // The device registering itself is, by definition, the current one.
-    await client.from('devices').update({ is_current: false }).eq('employee_id', currentUser.id);
-
-    const { data, error } = await client
-      .from('devices')
-      .insert({
-        employee_id: currentUser.id,
-        name: dto.name,
-        device_type: dto.deviceType ?? null,
-        last_active: new Date().toISOString(),
-        is_current: true,
-        trusted: true,
-      })
-      .select()
-      .single<DeviceRow>();
-    if (error) throw error;
-    return toPublicDevice(data);
   }
 
   async remove(currentUser: EmployeeContext, id: string) {
