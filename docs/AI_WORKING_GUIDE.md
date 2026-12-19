@@ -114,7 +114,7 @@ Each phase is one or more approvals, one item at a time.
 4b. **Administrator role review** (asked for on 10 December 2026; row 89): the same deep check for the administrator.
    Built (nine fixes, administrators do not file change requests, the Department dropdown, "Show less"; HANDOFF §2) and
    checked against a faked API and tried for real on 10 December 2026 (HANDOFF §2, "The real pass").
-5. **One combined real-system pass, then deploy backend and frontend together** (rows 8, 9, 12, 18, 19, 20, 22, 24,
+5. **One combined real-system pass, then deploy backend and frontend together** (rows 8, 9, 12, 18, 19, 22, 24,
    25, 42). Needs the project owner's codes; leaves test data; do it in one sitting. Before deploying: the
    lock-out query in the `20261205` migration header, and `RESET_TOKEN_SECRET`, `BREVO_API_KEY`, `EMAIL_FROM`,
    `NODE_ENV=production` on the host. (Update, 10 December 2026: the backend and frontend were pushed and deployed before
