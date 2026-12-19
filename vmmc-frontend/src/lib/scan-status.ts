@@ -35,6 +35,9 @@ export function readLastScan(raw: unknown): LastScan | null | undefined {
 /** True only when the server says the daily check is switched off (its SCAN_PAUSED setting); an older server says nothing. */
 export const readScanPaused = (raw: unknown): boolean => (raw as { paused?: unknown } | null | undefined)?.paused === true
 
+/** Shown instead of nothing when the server could not be asked: silence would read as "the reminders are on". */
+export const SCAN_CHECK_FAILED_TEXT = 'Could not check whether the daily check is switched on, so this page cannot say whether automatic reminders are going out.'
+
 export const SCAN_PAUSED_TEXT = 'The daily check is switched off on this server: no automatic reminders or alerts are going out.'
 
 const manilaTime = (iso: string) =>

@@ -12,6 +12,9 @@ export const DEVICE_LATEST_BADGE = 'Latest sign-in'
 
 export const DEVICE_REMOVE_LABEL = 'Remove from list'
 
+/** Shown when the server did not take a Remove: the row comes back, and without this the person would not know why. */
+export const DEVICE_REMOVE_FAILED = 'That device could not be removed. Please try again.'
+
 /** The spoken name of a Remove button: it keeps the visible words and adds which device. */
 export function removeDeviceAriaLabel(deviceName: string): string {
   return `${DEVICE_REMOVE_LABEL}: ${deviceName}`

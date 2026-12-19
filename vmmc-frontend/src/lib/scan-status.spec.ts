@@ -1,7 +1,7 @@
 import { readdirSync, readFileSync, statSync } from 'node:fs'
 import { join, relative } from 'node:path'
 import { describe, expect, it } from 'vitest'
-import { describeLastScan, describeScanResult, readLastScan, readScanPaused, SCAN_PAUSED_TEXT, type LastScan } from './scan-status'
+import { describeLastScan, describeScanResult, readLastScan, readScanPaused, SCAN_CHECK_FAILED_TEXT, SCAN_PAUSED_TEXT, type LastScan } from './scan-status'
 
 const scan = (over: Partial<LastScan> = {}): LastScan => ({ finishedAt: '2026-12-08T00:00:09Z', trigger: 'nightly', completed: true, recordsProcessed: 23, failed: 0, skipped: [], ...over })
 const SAME_DAY = new Date('2026-12-08T10:00:00+08:00')
@@ -98,5 +98,13 @@ describe('the daily check switched off', () => {
     expect(describeLastScan(null, SAME_DAY, true)).toEqual({ text: SCAN_PAUSED_TEXT, tone: 'warning' })
     expect(describeLastScan(scan(), SAME_DAY, true)).toEqual({ text: `${SCAN_PAUSED_TEXT} Last scan: Dec 8, 2026, 8:00 AM.`, tone: 'warning' })
     expect(SCAN_PAUSED_TEXT).toContain('switched off')
+  })
+})
+
+describe('SCAN_CHECK_FAILED_TEXT', () => {
+  it('says the check could not be made and that the page cannot say whether the reminders are going out', () => {
+    expect(SCAN_CHECK_FAILED_TEXT).toMatch(/could not check/i)
+    expect(SCAN_CHECK_FAILED_TEXT).toMatch(/cannot say whether/i)
+    expect(SCAN_CHECK_FAILED_TEXT).not.toBe(SCAN_PAUSED_TEXT)
   })
 })

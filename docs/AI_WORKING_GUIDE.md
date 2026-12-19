@@ -125,7 +125,7 @@ Each phase is one or more approvals, one item at a time.
    cap, a try limit on the forgotten-password code and per-route abuse limits, the stored sign-in token sealed and
    cleared, doses made unique, and a try counted before the sign-in and sign-up codes are checked (sign-up without the
    shared password was done on 9 December). What is left of it is rows 86 and 87.
-8. **Quality and cleanup** (rows 35 to 41): CI and lint, the 18 silent failures, unused routes, design leftovers,
+8. **Quality and cleanup** (rows 35 and 37 to 41): CI and lint, unused routes, design leftovers,
    stale seed data, splitting `Profile.tsx`, the live row-level-security check.
 9. **Any time:** the client meeting (rows 2, 3, 6, 11, 27) and the paper and manuals (rows 4, 5, 7) before the defence.
    Phase 2 ideas (row 16) only if the project owner or the client asks.

@@ -6,7 +6,7 @@ import { AlertTriangle, Bell, Check, List, MessageCircle, RefreshCw, Send, Siren
 import { fadeRise } from '@/lib/motion'
 import { SkeletonBlock, SkeletonRegion } from '@/components/Skeleton'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
-import { readScanPaused, SCAN_PAUSED_TEXT } from '@/lib/scan-status'
+import { readScanPaused, SCAN_CHECK_FAILED_TEXT, SCAN_PAUSED_TEXT } from '@/lib/scan-status'
 import { getPreciseRole, type PreciseRole } from '@/lib/auth'
 import Link from 'next/link'
 import { deliverySummary, eventTitle, formatStamp, NOTIFICATION_KIND, NOTIFICATIONS_READ_EVENT, notificationAction, timeAgo, type DeliveryTone, type NotificationItem, type NotificationLogEntry } from '@/lib/notifications'
@@ -261,9 +261,11 @@ export default function Notifications() {
 
   // This page describes the automatic reminders, so it has to say when they are switched off.
   const [scanPaused, setScanPaused] = useState(false)
+  // If the server cannot be asked, say so: saying nothing reads as "the reminders are on".
+  const [scanCheckFailed, setScanCheckFailed] = useState(false)
   useEffect(() => {
     if (!isAdmin) return
-    api.get<unknown>('/monitoring/last-scan').then((raw) => setScanPaused(readScanPaused(raw))).catch(() => {})
+    api.get<unknown>('/monitoring/last-scan').then((raw) => setScanPaused(readScanPaused(raw))).catch(() => setScanCheckFailed(true))
   }, [isAdmin])
 
   useEffect(() => {
@@ -332,6 +334,7 @@ export default function Notifications() {
             : 'Reminders and updates sent to you about your health clearance.'}
         </p>
         {scanPaused && <p style={{ fontSize: 13, color: '#764000', fontWeight: 600, lineHeight: 1.5, margin: '8px 0 0' }}>{SCAN_PAUSED_TEXT}</p>}
+        {scanCheckFailed && !scanPaused && <p role="alert" style={{ fontSize: 13, color: '#b42318', fontWeight: 600, lineHeight: 1.5, margin: '8px 0 0' }}>{SCAN_CHECK_FAILED_TEXT}</p>}
       </motion.div>
 
       {isAdmin && (

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { DEVICES_EXPLANATION, DEVICE_LATEST_BADGE, DEVICE_REMOVE_LABEL, removeDeviceAriaLabel } from './devices'
+import { DEVICES_EXPLANATION, DEVICE_LATEST_BADGE, DEVICE_REMOVE_FAILED, DEVICE_REMOVE_LABEL, removeDeviceAriaLabel } from './devices'
 
 describe('DEVICES_EXPLANATION', () => {
   it('says plainly that removing a device does not sign it out', () => {
@@ -32,5 +32,12 @@ describe('device labels', () => {
     const spoken = removeDeviceAriaLabel('Chrome on Windows')
     expect(spoken).toContain(DEVICE_REMOVE_LABEL)
     expect(spoken).toContain('Chrome on Windows')
+  })
+})
+
+describe('DEVICE_REMOVE_FAILED', () => {
+  it('says the device was not removed and what to do, in plain words', () => {
+    expect(DEVICE_REMOVE_FAILED).toMatch(/could not be removed/i)
+    expect(DEVICE_REMOVE_FAILED).toMatch(/try again/i)
   })
 })

@@ -14,6 +14,7 @@ import { afterNewSubmission, categoryOf, isOpenRejection } from '@/lib/document-
 import { shouldReloadDashboard } from '@/lib/dashboard-extras'
 import type { SignatureState } from '@/lib/signature-state'
 import DocumentRowActions, { QUIET_REJECTED } from '@/components/DocumentRowActions'
+import { ReadFailedNotice } from '@/components/ReadFailedNotice'
 import { ReviewQueueTable, VerificationModal, type ReviewQueueEntry, type ReviewAction } from './DocumentVerification'
 
 /** Backend shape from POST /documents and GET /me/documents. */
@@ -271,6 +272,9 @@ export default function Upload() {
   const [dragging, setDragging] = useState(false)
   const [documents, setDocuments] = useState<DocumentEntry[]>([])
   const [docsLoading, setDocsLoading] = useState(true)
+  // A failed read must not read as "No submissions yet": a document sent back to the person would also go missing from the top of the page.
+  const [docsFailed, setDocsFailed] = useState(false)
+  const [docsAttempt, setDocsAttempt] = useState(0)
   const [showUploadSheet, setShowUploadSheet] = useState(false)
   // Unknown until the session is read: starting as 'staff' showed an administrator the upload form for a moment.
   const [role, setRole] = useState<'staff' | 'admin' | null>(null)
@@ -358,10 +362,11 @@ export default function Upload() {
     if (role !== 'staff') return
     let cancelled = false
     setDocsLoading(true)
+    setDocsFailed(false)
     api
       .get<DocumentEntry[]>('/me/documents')
       .then((data) => { if (!cancelled) setDocuments(data) })
-      .catch(() => {})
+      .catch(() => { if (!cancelled) setDocsFailed(true) })
       .finally(() => { if (!cancelled) setDocsLoading(false) })
     // The person's own section, for the read-only Department field.
     api
@@ -369,7 +374,7 @@ export default function Upload() {
       .then((data) => { if (!cancelled) setDepartment({ name: data.departmentName ?? null, code: data.departmentCode ?? null }) })
       .catch(() => {})
     return () => { cancelled = true }
-  }, [role])
+  }, [role, docsAttempt])
 
   // File selection just attaches the file to the already-visible form — there's no longer a
   // separate modal step. Category/results/etc. are left alone (the user may have already
@@ -611,6 +616,7 @@ export default function Upload() {
 
         <div style={{ fontSize: 12, color: '#5f6b7d', fontWeight: 700, letterSpacing: '0.05em', textTransform: 'uppercase', marginBottom: 12 }}>Recent Submissions</div>
         {docsLoading && <SkeletonRegion label="Loading your submissions">{[0, 1, 2].map(i => <SkeletonIconRow key={i} />)}</SkeletonRegion>}
+        {!docsLoading && docsFailed && <ReadFailedNotice message="Your submissions could not be loaded, so a document sent back to you may not be shown." onRetry={() => setDocsAttempt((n) => n + 1)} />}
         <AnimatePresence initial={false}>
           {!docsLoading && documents.map((doc, i) => {
             const badge = badgeFor(doc)
@@ -726,6 +732,7 @@ export default function Upload() {
             <h2 style={{ fontSize: 17, fontWeight: 700, color: '#111827', margin: '0 0 18px' }}>Recent Submissions</h2>
             <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
               {docsLoading && <SkeletonRegion label="Loading your submissions" style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>{[0, 1, 2].map(i => <SkeletonIconRow key={i} variant="bordered" end="badge" />)}</SkeletonRegion>}
+              {!docsLoading && docsFailed && <ReadFailedNotice message="Your submissions could not be loaded, so a document sent back to you may not be shown." onRetry={() => setDocsAttempt((n) => n + 1)} />}
               <AnimatePresence initial={false}>
                 {!docsLoading && documents.map((doc, i) => {
                   const badge = badgeFor(doc)
@@ -764,7 +771,7 @@ export default function Upload() {
                   )
                 })}
               </AnimatePresence>
-              {!docsLoading && documents.length === 0 && (
+              {!docsLoading && !docsFailed && documents.length === 0 && (
                 <div style={{ textAlign: 'center', padding: '32px 0', color: '#5f6b7d', fontSize: 13 }}>No submissions yet.</div>
               )}
             </div>

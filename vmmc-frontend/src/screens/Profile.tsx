@@ -31,8 +31,10 @@ import { displayNameError } from '@/lib/name'
 import { NO_NUMBER_PROMPT, PH_COUNTRY_CODE, isValidPhMobile, needsMobilePrompt, phoneChange, toE164, toNationalDigits } from '@/lib/phone'
 import { emailChanged, isPlausibleEmail, otherChanges } from '@/lib/contact-edit'
 import EmailCodeStep from '@/components/EmailCodeStep'
+import { ReadFailedNotice } from '@/components/ReadFailedNotice'
+import { performanceTiles, type PerformanceStats } from '@/lib/performance-tiles'
 import { TWO_FACTOR_STATUS, twoFactorExplanation } from '@/lib/two-factor'
-import { DEVICES_EXPLANATION, DEVICE_LATEST_BADGE, DEVICE_REMOVE_LABEL, removeDeviceAriaLabel } from '@/lib/devices'
+import { DEVICES_EXPLANATION, DEVICE_LATEST_BADGE, DEVICE_REMOVE_FAILED, DEVICE_REMOVE_LABEL, removeDeviceAriaLabel } from '@/lib/devices'
 import { SkeletonLine, SkeletonRegion, SkeletonTableRows, type SkeletonColumn } from '@/components/Skeleton'
 
 function apiErrorMessage(err: unknown, fallback: string) {
@@ -144,8 +146,6 @@ const changeRequestStatusStyle: Record<ChangeRequestEntry['status'], { bg: strin
   REJECTED: { bg: '#fff5f5', color: '#b42318' },
 }
 
-interface PerformanceStats { reviews: number; approvals: number; approvalRate: number }
-
 type AdminPrivacyView = 'list' | 'password' | '2fa' | 'history'
 
 type PrivacyView = 'list' | 'devices' | 'password' | '2fa'
@@ -190,16 +190,6 @@ function TwoFactorRequiredNote({ email, large }: { email: string; large?: boolea
         <Check size={large ? 18 : 16} color="#008d46" strokeWidth={2.5} aria-hidden="true" style={{ flexShrink: 0, marginTop: 1 }} />
         <span style={{ fontSize: large ? 13 : 12, fontWeight: 700, color: '#047857', lineHeight: large ? 1.6 : 1.5 }}>Always on for your account</span>
       </div>
-    </div>
-  )
-}
-
-/** A read that failed must not look like an empty answer: this says so and offers "Try again" (a 44px button). */
-function ReadFailedNotice({ message, onRetry, align = 'center' }: { message: string; onRetry: () => void; align?: 'center' | 'start' }) {
-  return (
-    <div style={{ textAlign: align === 'center' ? 'center' : 'left', padding: '12px 0' }}>
-      <p role="alert" style={{ fontSize: 13, fontWeight: 700, color: '#b42318', margin: '0 0 8px' }}>{message}</p>
-      <button type="button" onClick={onRetry} style={{ minHeight: 44, padding: '0 18px', border: '1px solid #d5dce6', borderRadius: 10, background: '#fff', color: '#1f3151', fontFamily: 'Poppins,sans-serif', fontSize: 13, fontWeight: 600, cursor: 'pointer' }}>Try again</button>
     </div>
   )
 }
@@ -268,13 +258,23 @@ export default function Profile() {
   const [dataLogStatus, setDataLogStatus] = useState<{ kind: 'preparing' | 'ready' | 'error'; text: string } | null>(null)
   const dataLogBusy = dataLogStatus?.kind === 'preparing'
   const [loginHistoryEntries, setLoginHistoryEntries] = useState<LoginHistoryEntry[]>([])
+  // A failed read must not read as "No sign-ins recorded yet".
+  const [loginHistoryFailed, setLoginHistoryFailed] = useState(false)
   const [devices, setDevices] = useState<DeviceEntry[]>([])
   /** False until the devices window has read the list once, so it says "Loading…" instead of "No devices on the list." for a moment. */
   const [devicesLoaded, setDevicesLoaded] = useState(false)
-  const [performanceStats, setPerformanceStats] = useState<PerformanceStats>({ reviews: 0, approvals: 0, approvalRate: 0 })
+  const [devicesFailed, setDevicesFailed] = useState(false)
+  const [devicesAttempt, setDevicesAttempt] = useState(0)
+  /** A Remove the server did not take: the row comes back, so say why. */
+  const [deviceRemoveError, setDeviceRemoveError] = useState('')
+  // null until the totals arrive or if they could not be read: shown as dashes, never as zeros (lib/performance-tiles.ts).
+  const [performanceStats, setPerformanceStats] = useState<PerformanceStats | null>(null)
+  const [performanceFailed, setPerformanceFailed] = useState(false)
+  const [performanceAttempt, setPerformanceAttempt] = useState(0)
 
   const [myChangeRequests, setMyChangeRequests] = useState<ChangeRequestEntry[]>([])
   const [myChangeRequestsLoaded, setMyChangeRequestsLoaded] = useState(false)
+  const [myChangeRequestsFailed, setMyChangeRequestsFailed] = useState(false)
   const [pendingChangeRequests, setPendingChangeRequests] = useState<ChangeRequestEntry[]>([])
   /** The pending-requests read failed: the window says so instead of "No pending requests." */
   const [pendingChangeRequestsFailed, setPendingChangeRequestsFailed] = useState(false)
@@ -287,7 +287,9 @@ export default function Profile() {
   /** The last Approve or Reject that failed (cleared by the next try). */
   const [crReviewError, setCrReviewError] = useState('')
 
-  const refreshMyChangeRequests = () => api.get<ChangeRequestEntry[]>('/change-requests/mine').then(setMyChangeRequests).catch(() => {})
+  const refreshMyChangeRequests = () => api.get<ChangeRequestEntry[]>('/change-requests/mine')
+    .then((list) => { setMyChangeRequests(list); setMyChangeRequestsFailed(false) })
+    .catch(() => setMyChangeRequestsFailed(true))
   const refreshPendingChangeRequests = () => api.get<ChangeRequestEntry[]>('/change-requests')
     .then((list) => { setPendingChangeRequests(list); setPendingChangeRequestsFailed(false) })
     .catch(() => setPendingChangeRequestsFailed(true))
@@ -370,21 +372,32 @@ export default function Profile() {
       .catch(() => { if (profileReads.current.isLatest(id)) setProfileLoadFailed(true) })
   }
 
+  const loadLoginHistory = () => {
+    setLoginHistoryFailed(false)
+    api.get<LoginHistoryEntry[]>('/me/login-history').then(setLoginHistoryEntries).catch(() => setLoginHistoryFailed(true))
+  }
+
   useEffect(() => {
     loadProfile()
     api.get<ActivityLogPage>(`/me/activity-logs?limit=${ACTIVITY_PAGE_SIZE}`)
       .then(page => { setActivityLogs(page.items); setActivityCursor(page.nextCursor); setActivityFirstPage({ count: page.items.length, cursor: page.nextCursor }) })
       .catch(err => setActivityError(apiErrorMessage(err, 'Could not load activity history.')))
       .finally(() => setActivityLoaded(true))
-    api.get<LoginHistoryEntry[]>('/me/login-history').then(setLoginHistoryEntries).catch(() => {})
+    loadLoginHistory()
   }, [])
 
   // The devices list and the person's change requests are only ever shown inside their own windows, so they are read when that window
   // opens (fresh each time) and not with the page: opening Profile used to make two more requests nobody was looking at yet.
   useEffect(() => {
     if (activeModal !== 'privacy' || privacyView !== 'devices') return
-    api.get<DeviceEntry[]>('/me/devices').then(setDevices).catch(() => {}).finally(() => setDevicesLoaded(true))
-  }, [activeModal, privacyView])
+    let cancelled = false
+    setDevicesFailed(false)
+    api.get<DeviceEntry[]>('/me/devices')
+      .then((list) => { if (!cancelled) setDevices(list) })
+      .catch(() => { if (!cancelled) setDevicesFailed(true) })
+      .finally(() => { if (!cancelled) setDevicesLoaded(true) })
+    return () => { cancelled = true }
+  }, [activeModal, privacyView, devicesAttempt])
 
   useEffect(() => {
     if (activeModal !== 'changeRequests') return
@@ -425,8 +438,13 @@ export default function Profile() {
 
   useEffect(() => {
     if (role !== 'admin') return
-    api.get<PerformanceStats>('/me/performance-stats').then(setPerformanceStats).catch(() => {})
-  }, [role])
+    let cancelled = false
+    setPerformanceFailed(false)
+    api.get<PerformanceStats>('/me/performance-stats')
+      .then((stats) => { if (!cancelled) setPerformanceStats(stats) })
+      .catch(() => { if (!cancelled) setPerformanceFailed(true) })
+    return () => { cancelled = true }
+  }, [role, performanceAttempt])
 
   /** The saved-signature read failed: the placeholder says so instead of "No signature saved". */
   const [signatureReadFailed, setSignatureReadFailed] = useState(false)
@@ -463,11 +481,7 @@ export default function Profile() {
   const [pwAttempted, setPwAttempted] = useState(false)
   const [pwSaved, setPwSaved] = useState(false)
   const [passwordChangedLabel, setPasswordChangedLabel] = useState('Manage your account password')
-  const adminStats = [
-    { label: 'Reviews', value: String(performanceStats.reviews), color: '#1f3151' },
-    { label: 'Approvals', value: String(performanceStats.approvals), color: '#047857' },
-    { label: 'Approval Rate', value: `${performanceStats.approvalRate}%`, color: '#047857' },
-  ]
+  const adminStats = performanceTiles(performanceStats)
 
   const adminPrivacyRows: { icon: typeof Clock; color: string; bg: string; label: string; subtitle: string; view: AdminPrivacyView }[] = [
     { icon: Lock, color: '#4299e1', bg: '#ebf8ff', label: 'Change Password', subtitle: passwordChangedLabel, view: 'password' },
@@ -744,11 +758,14 @@ export default function Profile() {
   const dialogRef = useDialogFocus<HTMLDivElement>({ open: activeModal !== null, onClose: closeModal, contentKey: activeModal === 'privacy' ? `privacy:${privacyView}` : (activeModal ?? '') })
 
   const removeDevice = async (id: string) => {
+    setDeviceRemoveError('')
     setDevices(prev => prev.filter(d => d.id !== id))
     try {
       await api.delete(`/me/devices/${id}`)
     } catch {
-      api.get<DeviceEntry[]>('/me/devices').then(setDevices).catch(() => {}) // out of sync — resync from the server
+      setDeviceRemoveError(DEVICE_REMOVE_FAILED)
+      // Out of sync: put the list back as the server has it. If that read fails too, the list says so.
+      api.get<DeviceEntry[]>('/me/devices').then(setDevices).catch(() => setDevicesFailed(true))
     }
   }
 
@@ -1085,7 +1102,8 @@ export default function Profile() {
                       )}
                     </div>
                   ))}
-                  {loginHistoryEntries.length === 0 && (
+                  {loginHistoryFailed && <ReadFailedNotice message="Your sign-in history could not be loaded." onRetry={loadLoginHistory} />}
+                  {loginHistoryEntries.length === 0 && !loginHistoryFailed && (
                     <div style={{ textAlign: 'center', color: '#5f6b7d', fontSize: 12, padding: '20px 0' }}>No sign-ins recorded yet.</div>
                   )}
                 </div>
@@ -1154,6 +1172,7 @@ export default function Profile() {
                   </div>
                 ))}
               </div>
+              {performanceFailed && <ReadFailedNotice message="Your review totals could not be loaded." onRetry={() => setPerformanceAttempt((n) => n + 1)} />}
             </>
           ) : (
             <>
@@ -1300,6 +1319,7 @@ export default function Profile() {
                         </div>
                       ))}
                     </div>
+                    {performanceFailed && <ReadFailedNotice message="Your review totals could not be loaded." onRetry={() => setPerformanceAttempt((n) => n + 1)} />}
                   </motion.div>
                 </div>
 
@@ -1473,7 +1493,8 @@ export default function Profile() {
                             )}
                           </div>
                         ))}
-                        {loginHistoryEntries.length === 0 && (
+                        {loginHistoryFailed && <ReadFailedNotice message="Your sign-in history could not be loaded." onRetry={loadLoginHistory} />}
+                        {loginHistoryEntries.length === 0 && !loginHistoryFailed && (
                           <div style={{ textAlign: 'center', color: '#5f6b7d', fontSize: 12, padding: '20px 0' }}>No sign-ins recorded yet.</div>
                         )}
                       </div>
@@ -1792,6 +1813,7 @@ export default function Profile() {
                     </div>
                   ))}
                 </div>
+                {performanceFailed && <ReadFailedNotice message="Your review totals could not be loaded." onRetry={() => setPerformanceAttempt((n) => n + 1)} />}
                 <p style={{ fontSize: 13, color: '#5f6b7d', lineHeight: 1.5, margin: '14px 0 0' }}>Documents you have reviewed, and how many you approved.</p>
               </section>
             </motion.div>
@@ -2055,6 +2077,7 @@ export default function Profile() {
                   <p style={{ fontSize: 12, color: '#5f6b7d', lineHeight: 1.6, marginBottom: 16 }}>
                     {DEVICES_EXPLANATION}
                   </p>
+                  {deviceRemoveError && <p role="alert" style={{ fontSize: 13, fontWeight: 700, color: '#b42318', lineHeight: 1.5, margin: '0 0 12px' }}>{deviceRemoveError}</p>}
                   <div style={{ display: 'flex', flexDirection: 'column', gap: 10 }}>
                     {devices.map(d => (
                       <div key={d.id} style={{ display: 'flex', alignItems: 'center', gap: 12, background: '#f8fafc', borderRadius: 14, padding: '12px 14px' }}>
@@ -2075,7 +2098,8 @@ export default function Profile() {
                     {!devicesLoaded && devices.length === 0 && (
                       <div role="status" style={{ textAlign: 'center', color: '#5f6b7d', fontSize: 12, padding: '20px 0' }}>Loading…</div>
                     )}
-                    {devicesLoaded && devices.length === 0 && (
+                    {devicesFailed && <ReadFailedNotice message="Your devices could not be loaded." onRetry={() => { setDevicesLoaded(false); setDevicesAttempt((n) => n + 1) }} />}
+                    {devicesLoaded && !devicesFailed && devices.length === 0 && (
                       <div style={{ textAlign: 'center', color: '#5f6b7d', fontSize: 12, padding: '20px 0' }}>No devices on the list.</div>
                     )}
                   </div>
@@ -2298,7 +2322,8 @@ export default function Profile() {
                   {!myChangeRequestsLoaded && myChangeRequests.length === 0 && (
                     <div role="status" style={{ fontSize: 12, color: '#5f6b7d', textAlign: 'center', padding: '16px 0' }}>Loading…</div>
                   )}
-                  {myChangeRequestsLoaded && myChangeRequests.length === 0 && (
+                  {myChangeRequestsFailed && <ReadFailedNotice message="Your requests could not be loaded." onRetry={() => { void refreshMyChangeRequests() }} />}
+                  {myChangeRequestsLoaded && !myChangeRequestsFailed && myChangeRequests.length === 0 && (
                     <div style={{ fontSize: 12, color: '#5f6b7d', textAlign: 'center', padding: '16px 0' }}>No requests yet.</div>
                   )}
                   {myChangeRequests.map(cr => {
