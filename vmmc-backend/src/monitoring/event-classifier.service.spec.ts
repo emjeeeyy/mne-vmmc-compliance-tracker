@@ -3,7 +3,7 @@ import { ApeSlaSettings, DEFAULT_APE_SLA_SETTINGS, SlaSettingsService } from '..
 import { NotificationDispatcherService } from '../notifications/notification-dispatcher.service';
 import { SupabaseService } from '../supabase/supabase.service';
 import { createSupabaseClientMock } from '../test-utils/supabase-chain-mock';
-import { EventClassifierService, HEPB_TITER_APPROVED_MESSAGE, immunizationApprovedMessage, HEPB_TITER_FOLLOW_UP_MESSAGE } from './event-classifier.service';
+import { EventClassifierService, HEPB_TITER_APPROVED_MESSAGE, immunizationApprovedMessage, HEPB_TITER_FOLLOW_UP_MESSAGE, THREE_MONTH_NOTICE_MESSAGE } from './event-classifier.service';
 import { ComplianceRecordRow } from './types';
 
 function makeRecord(overrides: Partial<ComplianceRecordRow> = {}): ComplianceRecordRow {
@@ -323,6 +323,13 @@ describe('EventClassifierService.classify', () => {
       );
       expect(await classifier.classify(makeRecord(), new Date('2026-06-15'))).toEqual(['BIRTHDAY_DUE']);
     });
+  });
+
+  // The event keeps its old identifier (THREE_MONTH_HR_NOTICE, stored in the database), but the words a person reads name no office:
+  // the admin role is just "the administrator", and the paper never mentions an HR office (HANDOFF row 93).
+  it('the three-month notice asks for administrator follow-up and names no HR office', () => {
+    expect(THREE_MONTH_NOTICE_MESSAGE).toContain('administrator follow-up required');
+    expect(THREE_MONTH_NOTICE_MESSAGE).not.toMatch(/\bHR\b|human resources/i);
   });
 
   it('emits THREE_MONTH_HR_NOTICE once the employee is still non-compliant three months after birthday', async () => {

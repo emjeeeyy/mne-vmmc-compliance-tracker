@@ -94,7 +94,7 @@ const EVENT_TITLE: Record<string, string> = {
   WEEKLY_REMINDER: 'Weekly Reminder: Screening Pending',
   OVERDUE_REMINDER: 'Weekly Reminder: Clearance Overdue',
   SLA_BREACH: 'Overdue Notice: Birth-Month APE',
-  THREE_MONTH_HR_NOTICE: '3-Month Notice (HR)',
+  THREE_MONTH_HR_NOTICE: '3-Month Notice',
   CLINICAL_ALERT: 'Clinical Alert: Result Needs Review',
   PEP_FOLLOWUP_MISSED: 'Missed PEP Follow-up',
   IMMUNIZATION_OVERDUE: 'Immunization Dose Overdue',

@@ -25,6 +25,10 @@ export const HEPB_TITER_APPROVED_MESSAGE = 'Your Hep B titer was approved and is
 export const HEPB_TITER_FOLLOW_UP_MESSAGE =
   'Your Hep B titer was reviewed and needs a follow-up. Please speak with an administrator or your physician about the next step.';
 
+/** The note stored with the three-month notice (event THREE_MONTH_HR_NOTICE: the identifier is kept, it is stored in the database).
+ * It names no office: the admin role is just "the administrator" (HANDOFF row 93). */
+export const THREE_MONTH_NOTICE_MESSAGE = 'Three months after birthday with no approved clearance — administrator follow-up required.';
+
 /** What the person is told when an uploaded immunization certificate is approved. It names the vaccine and dose (so someone who
  * uploaded several knows which one) and nothing else: it goes to the person's own list in the app only. */
 export const immunizationApprovedMessage = (vaccine: string, dose: number) =>
@@ -224,7 +228,7 @@ export class EventClassifierService {
           'EXCEPTION',
           'THREE_MONTH_HR_NOTICE',
           2,
-          'Three months after birthday with no approved clearance — HR follow-up required.',
+          THREE_MONTH_NOTICE_MESSAGE,
         );
       }
     } else if (day >= record.birthday_date) {
