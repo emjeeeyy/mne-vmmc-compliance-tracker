@@ -173,14 +173,22 @@ export default function Layout({ children }: { children: React.ReactNode }) {
         {/* Three columns from xl: equal 1fr sides keep the nav at the true center regardless of logo/profile widths.
             Below xl it is a flex row with space-between, which centers the links between the brand and the right side. */}
         <div className="flex justify-between xl:grid xl:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] gap-4 min-[1440px]:gap-6 h-[72px] xl:h-[80px] px-4 sm:px-6 lg:px-[2.7vw]" style={{ alignItems: 'center' }}>
-          <div style={{ display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0 }}>
+          {/* The logo and the name lead home (the dashboard, for both roles), as on most sites. The phone header has no logo:
+              phones have the Health / Home tab in the bottom bar instead. The label starts with the visible words, so a
+              voice-control user who says "VMMC Surveillance" reaches it. */}
+          <Link
+            href="/dashboard"
+            aria-label="VMMC Surveillance, go to the dashboard"
+            aria-current={isActivePath(pathname, '/dashboard') ? 'page' : undefined}
+            style={{ display: 'flex', alignItems: 'center', gap: 12, flexShrink: 0, minHeight: 44, textDecoration: 'none' }}
+          >
             <VmmcSeal size={40} />
             <div style={{ fontFamily: 'Poppins,sans-serif' }}>
               <div style={{ fontSize: 14, fontWeight: 800, lineHeight: '16px', color: '#55c93f' }}>VMMC</div>
               <div style={{ fontSize: 14, fontWeight: 800, lineHeight: '16px', color: '#fff' }}>SURVEILLANCE</div>
               <div className={role === 'admin' ? 'hidden lg:block' : 'hidden xl:block'} style={{ fontSize: 11, fontWeight: 600, lineHeight: '14px', color: '#e7edf5', marginTop: 2 }}>Veterans Memorial Medical Center</div>
             </div>
-          </div>
+          </Link>
 
           {/* Centering makes both side columns equal, so the right side (bell + full-name pill, ~280px) sets the
               budget. At 1280–1439 the nav drops to 13px with tighter gaps so that budget fits; see PROGRESS_REPORT_3. */}
