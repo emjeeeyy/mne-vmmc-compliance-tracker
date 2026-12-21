@@ -57,8 +57,12 @@ Unit" or "TB Head". The ADMIN role is just "the administrator" (the owner, 10 De
    cookie notice (`vmmc_cookie_notice_dismissed`), and route `http://localhost:8443/api/**`.
 5. **A real pass ("test it for real always", the project owner, 6 December 2026).** Sign in through the real login page
    against the real running backend and click through the real pages. Before running, tell the project owner which
-   accounts it uses, which real emails it triggers (every sign-in emails a 6-digit code to the account's inbox) and
-   what permanent data it leaves; then ask them for the codes. The dedicated test accounts are `VMMC-25-0024` (staff),
+   accounts it uses, which real emails it triggers (every sign-in still emails a 6-digit code to the account's inbox,
+   which the run simply ignores) and what permanent data it leaves. **Do not ask the project owner for the codes**
+   (their instruction, 21 December 2026: reading out every code is a hassle): keep 2FA on and, right after the password
+   step, swap the pending code for a known one the way `e2e/support/login-code.ts` does (`primeLoginCode`), then type
+   it on the real screen; the real endpoint still checks it. Test accounts only; never turn `two_factor_enabled` off
+   and never add a bypass to the backend. The dedicated test accounts are `VMMC-25-0024` (staff),
    `VMMC-25-0025` (unit head) and `VMMC-25-0026` (admin), see HANDOFF §5. Before a real pass of something stateful,
    check first that the account actually holds the data the step needs.
 6. **Sync the docs before calling it done** (the hard rule in `AGENTS.md`): update **only** `docs/HANDOFF.md` and the
