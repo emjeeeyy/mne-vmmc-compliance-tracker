@@ -9,12 +9,9 @@ import OtpInput from '@/components/OtpInput'
 import { fadeRise } from '@/lib/motion'
 import { formInputClass } from '@/lib/form-classes'
 import { api, ApiError, ApiConnectionError } from '@/lib/api'
+import { isPhoneAttempt, resetCodeNotice } from '@/lib/reset-code-notice'
 
 const PH_MOBILE_LENGTH = 11
-
-function isPhoneAttempt(value: string) {
-  return /^\d/.test(value.trim())
-}
 
 /** Deliberately avoids a single greedy local@domain.tld regex (backtracking risk) —
  * checks the "@" and "." shape with plain string ops instead. */
@@ -25,18 +22,6 @@ function isValidEmail(value: string) {
   const domain = value.slice(at + 1)
   const dot = domain.lastIndexOf('.')
   return dot > 0 && dot < domain.length - 1
-}
-
-function maskContact(value: string) {
-  const trimmed = value.trim()
-  if (!isPhoneAttempt(trimmed)) {
-    const [user, domain] = trimmed.split('@')
-    const visible = user.slice(0, 2)
-    return `${visible}${'•'.repeat(Math.max(user.length - 2, 3))}@${domain}`
-  }
-  const digits = trimmed.replace(/\s+/g, '')
-  if (digits.length <= 7) return digits
-  return `${digits.slice(0, 5)}${'•'.repeat(5)}${digits.slice(-3)}`
 }
 
 /** Contact field only accepts free text until the first character typed is a
@@ -78,8 +63,8 @@ export default function ForgotPassword() {
   const [resetToken, setResetToken] = useState('')
   const [resetApiError, setResetApiError] = useState('')
 
-  const maskedContact = maskContact(contact)
-  const verifyTitle = isPhoneAttempt(contact) ? 'Check your SMS' : 'Check your Email'
+  // The code only ever goes by email, whatever the person typed to identify the account (HANDOFF row 54).
+  const codeNotice = resetCodeNotice(contact)
   const contactError = contactValidationError(contact)
 
   const resetErrorMessage = !newPassword || !confirmPassword
@@ -267,7 +252,7 @@ export default function ForgotPassword() {
             <ChevronLeft size={20} />
           </button>
           <h1 style={{ fontFamily: 'Poppins,sans-serif', fontSize: 17, fontWeight: 700, color: '#1f3151', textAlign: 'center', margin: 0 }}>
-            {step === 'verify' ? verifyTitle : 'Forgot Password'}
+            {step === 'verify' ? codeNotice.title : 'Forgot Password'}
           </h1>
           <div />
         </div>
@@ -297,7 +282,7 @@ export default function ForgotPassword() {
         {step === 'verify' && (
           <>
             <p style={{ fontSize: 12, color: '#5a6678', textAlign: 'center', marginTop: 6, marginBottom: 40, lineHeight: 1.6 }}>
-              We sent a reset link to {maskedContact}. Enter the 6 digit code mentioned in the text.
+              {codeNotice.body}
             </p>
             <div>
               <OtpInput value={otp} onChange={v => { setOtp(v); if (otpError) setOtpError('') }} onEnter={handleVerify} invalid={!!otpError} disabled={submitting} label="Reset code" labelHidden autoFocus />
@@ -468,9 +453,9 @@ export default function ForgotPassword() {
                     <ChevronLeft size={14} strokeWidth={2.5} /> Back
                   </button>
 
-                  <h2 style={{ fontFamily: 'Poppins,sans-serif', fontSize: 24, fontWeight: 800, color: '#1f3151', marginBottom: 6, textAlign: 'center' }}>{verifyTitle}</h2>
+                  <h2 style={{ fontFamily: 'Poppins,sans-serif', fontSize: 24, fontWeight: 800, color: '#1f3151', marginBottom: 6, textAlign: 'center' }}>{codeNotice.title}</h2>
                   <p style={{ fontSize: 12, color: '#5a6678', marginBottom: 32, lineHeight: 1.6, textAlign: 'center' }}>
-                    We sent a reset link to {maskedContact}. Enter the 6 digit code mentioned in the text.
+                    {codeNotice.body}
                   </p>
 
                   <OtpInput value={otp} onChange={v => { setOtp(v); if (otpError) setOtpError('') }} onEnter={handleVerify} invalid={!!otpError} disabled={submitting} label="Reset code" labelHidden autoFocus />
