@@ -60,7 +60,7 @@ describe('deriveEntityType', () => {
     expect(deriveEntityType('/api/me/devices')).toBe('me-devices');
     expect(deriveEntityType('/api/me/devices/9f2c1e3a-...')).toBe('me-devices');
     expect(deriveEntityType('/api/me/login-history')).toBe('me-login-history');
-    expect(deriveEntityType('/api/me/security/pin')).toBe('me-security');
+    expect(deriveEntityType('/api/me/security/password')).toBe('me-security');
   });
 
   it('tells a check of an import file from the import itself, because one saves nothing and the other saves a lot', () => {

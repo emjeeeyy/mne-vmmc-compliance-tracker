@@ -72,3 +72,28 @@ describe('MeController unread count', () => {
     expect(countMineUnread).toHaveBeenCalledWith('emp-1');
   });
 });
+
+describe('MeController routes', () => {
+  // Every route the controller answers, as "METHOD path". Read from the same decorators Nest reads, so a route that is
+  // still wired up shows here whether or not any screen calls it.
+  const METHODS = ['GET', 'POST', 'PUT', 'DELETE', 'PATCH']; // RequestMethod's numbering
+  const routes = Object.getOwnPropertyNames(MeController.prototype)
+    .filter((name) => name !== 'constructor')
+    .map((name) => (MeController.prototype as unknown as Record<string, unknown>)[name])
+    .filter((handler): handler is () => unknown => typeof handler === 'function' && Reflect.getMetadata('path', handler) !== undefined)
+    .map((handler) => `${METHODS[Reflect.getMetadata('method', handler) as number]} ${Reflect.getMetadata('path', handler) as string}`);
+
+  // No screen has called these since 9 December 2026 (there is no PIN, and the Data Privacy switches were saved and never read),
+  // and both repos are deployed, so an older frontend can no longer meet a missing route.
+  it('no longer has the PIN route or the two privacy-settings routes', () => {
+    expect(routes).not.toContain('PATCH security/pin');
+    expect(routes).not.toContain('GET privacy-settings');
+    expect(routes).not.toContain('PATCH privacy-settings');
+  });
+
+  it('keeps the routes next to them that screens do call', () => {
+    expect(routes).toEqual(
+      expect.arrayContaining(['PATCH security/password', 'PATCH security/two-factor', 'GET performance-stats', 'GET activity-logs']),
+    );
+  });
+});

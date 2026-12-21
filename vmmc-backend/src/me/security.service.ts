@@ -1,5 +1,4 @@
 import { BadRequestException, Injectable, UnauthorizedException } from '@nestjs/common';
-import * as bcrypt from 'bcryptjs';
 import { EmployeeContext } from '../auth/types/role';
 import { SupabaseService } from '../supabase/supabase.service';
 
@@ -8,25 +7,6 @@ export const TWO_FACTOR_REQUIRED_MESSAGE = 'Two-factor authentication is require
 @Injectable()
 export class SecurityService {
   constructor(private readonly supabaseService: SupabaseService) {}
-
-  /** No screen calls this any more: the app has no PIN (nothing ever asked for one; the password and the emailed code protect an
-   * account), and the Profile page's "Change PIN" became "Change Password". The route stays only so an older frontend does not
-   * get a 404; remove it, and the `pin_hash` column, once both sides are deployed and the adviser has agreed (PAPER_REQUIREMENTS §8). */
-  async updatePin(currentUser: EmployeeContext, currentPin: string | undefined, newPin: string) {
-    const client = this.supabaseService.getClient();
-    const { data: employee } = await client.from('employees').select('pin_hash').eq('id', currentUser.id).single();
-
-    if (employee?.pin_hash) {
-      if (!currentPin) throw new BadRequestException('Current PIN is required.');
-      const matches = await bcrypt.compare(currentPin, employee.pin_hash);
-      if (!matches) throw new UnauthorizedException('Current PIN is incorrect.');
-    }
-
-    const newHash = await bcrypt.hash(newPin, 10);
-    const { error } = await client.from('employees').update({ pin_hash: newHash }).eq('id', currentUser.id);
-    if (error) throw new BadRequestException(error.message);
-    return { message: 'PIN updated.' };
-  }
 
   async updatePassword(currentUser: EmployeeContext, currentPassword: string, newPassword: string) {
     const client = this.supabaseService.getClient();

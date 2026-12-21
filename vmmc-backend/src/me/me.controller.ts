@@ -15,8 +15,6 @@ import { ActivityService } from './activity.service';
 import { ActivityQueryDto } from './dto/activity-query.dto';
 import { ConfirmEmailChangeDto, RequestEmailChangeDto } from './dto/email-change.dto';
 import { UpdatePasswordDto } from './dto/update-password.dto';
-import { UpdatePinDto } from './dto/update-pin.dto';
-import { UpdatePrivacySettingsDto } from './dto/update-privacy-settings.dto';
 import { UpdateTwoFactorDto } from './dto/update-two-factor.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { DevicesService } from './devices.service';
@@ -102,11 +100,6 @@ export class MeController {
     return this.signaturesService.deactivate(employee);
   }
 
-  @Patch('security/pin')
-  updatePin(@CurrentUser() employee: EmployeeContext, @Body() dto: UpdatePinDto) {
-    return this.securityService.updatePin(employee, dto.currentPin, dto.newPin);
-  }
-
   @Patch('security/password')
   updatePassword(@CurrentUser() employee: EmployeeContext, @Body() dto: UpdatePasswordDto) {
     return this.securityService.updatePassword(employee, dto.currentPassword, dto.newPassword);
@@ -117,20 +110,10 @@ export class MeController {
     return this.securityService.updateTwoFactor(dto.enabled);
   }
 
-  @Get('privacy-settings')
-  getPrivacySettings(@CurrentUser() employee: EmployeeContext) {
-    return this.profileService.getPrivacySettings(employee);
-  }
-
   @Get('performance-stats')
   @Roles('ADMIN')
   getPerformanceStats(@CurrentUser() employee: EmployeeContext) {
     return this.profileService.getPerformanceStats(employee);
-  }
-
-  @Patch('privacy-settings')
-  updatePrivacySettings(@CurrentUser() employee: EmployeeContext, @Body() dto: UpdatePrivacySettingsDto) {
-    return this.profileService.updatePrivacySettings(employee, dto);
   }
 
   @Get('activity-logs')

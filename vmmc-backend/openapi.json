@@ -550,35 +550,6 @@
         ]
       }
     },
-    "/api/me/security/pin": {
-      "patch": {
-        "operationId": "MeController_updatePin",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdatePinDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "tags": [
-          "me"
-        ]
-      }
-    },
     "/api/me/security/password": {
       "patch": {
         "operationId": "MeController_updatePassword",
@@ -618,52 +589,6 @@
             "application/json": {
               "schema": {
                 "$ref": "#/components/schemas/UpdateTwoFactorDto"
-              }
-            }
-          }
-        },
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "tags": [
-          "me"
-        ]
-      }
-    },
-    "/api/me/privacy-settings": {
-      "get": {
-        "operationId": "MeController_getPrivacySettings",
-        "parameters": [],
-        "responses": {
-          "200": {
-            "description": ""
-          }
-        },
-        "security": [
-          {
-            "access-token": []
-          }
-        ],
-        "tags": [
-          "me"
-        ]
-      },
-      "patch": {
-        "operationId": "MeController_updatePrivacySettings",
-        "parameters": [],
-        "requestBody": {
-          "required": true,
-          "content": {
-            "application/json": {
-              "schema": {
-                "$ref": "#/components/schemas/UpdatePrivacySettingsDto"
               }
             }
           }
@@ -2459,21 +2384,6 @@
           "imageDataUrl"
         ]
       },
-      "UpdatePinDto": {
-        "type": "object",
-        "properties": {
-          "currentPin": {
-            "type": "string",
-            "description": "Required unless no PIN has ever been set on this account."
-          },
-          "newPin": {
-            "type": "string"
-          }
-        },
-        "required": [
-          "newPin"
-        ]
-      },
       "UpdatePasswordDto": {
         "type": "object",
         "properties": {
@@ -2499,20 +2409,6 @@
         "required": [
           "enabled"
         ]
-      },
-      "UpdatePrivacySettingsDto": {
-        "type": "object",
-        "properties": {
-          "encryptRecords": {
-            "type": "boolean"
-          },
-          "shareAnalytics": {
-            "type": "boolean"
-          },
-          "telemetryLogging": {
-            "type": "boolean"
-          }
-        }
       },
       "ReviewDocumentDto": {
         "type": "object",

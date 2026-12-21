@@ -6,7 +6,6 @@ import { EmailChannel } from '../notifications/channels/email.channel';
 import { buildEmailChangedNoticeEmail, buildEmailChangeCodeEmail } from '../notifications/email-templates/email-change.template';
 import { SupabaseService } from '../supabase/supabase.service';
 import { ConfirmEmailChangeDto } from './dto/email-change.dto';
-import { UpdatePrivacySettingsDto } from './dto/update-privacy-settings.dto';
 import { UpdateProfileDto } from './dto/update-profile.dto';
 import { codeMatches, EMAIL_CHANGE_TTL_MINUTES, issueEmailChange, maskEmail, openEmailChange } from './email-change';
 
@@ -210,36 +209,6 @@ export class ProfileService {
   private async restoreAuthEmail(authUserId: string, email: string) {
     const { error } = await this.supabaseService.getClient().auth.admin.updateUserById(authUserId, { email, email_confirm: true });
     if (error) this.logger.error(`Could not restore the sign-in email of account ${authUserId} after a failed profile save: ${error.message}`);
-  }
-
-  /** Depends on the `employees.privacy_settings` column added in the Phase 10 migration. No screen reads or writes these any more:
-   * the switches were saved and never read by anything, and one promised encryption the system does not do, so the Profile page's
-   * Data Privacy window was removed. The routes stay only so an older frontend does not get a 404; remove them and the column once
-   * both sides are deployed and the adviser has agreed (PAPER_REQUIREMENTS §8). */
-  async getPrivacySettings(currentUser: EmployeeContext) {
-    const { data, error } = await this.supabaseService
-      .getClient()
-      .from('employees')
-      .select('privacy_settings')
-      .eq('id', currentUser.id)
-      .single();
-    if (error) throw new BadRequestException(error.message);
-    return data.privacy_settings ?? {};
-  }
-
-  async updatePrivacySettings(currentUser: EmployeeContext, dto: UpdatePrivacySettingsDto) {
-    const current = await this.getPrivacySettings(currentUser);
-    const merged = { ...current, ...dto };
-
-    const { data, error } = await this.supabaseService
-      .getClient()
-      .from('employees')
-      .update({ privacy_settings: merged })
-      .eq('id', currentUser.id)
-      .select('privacy_settings')
-      .single();
-    if (error) throw new BadRequestException(error.message);
-    return data.privacy_settings;
   }
 
   /** Admin "Performance Overview" card — all-time counts of this admin's own review activity.
