@@ -198,7 +198,7 @@ A table of everything you have submitted, with its status and who verified it:
 
 #### Notifications
 
-The bell shows unread messages. Opening it (or the Notifications page) marks them as read. You can filter by **Alerts**, **Reminders** and **Updates**.
+The bell shows unread messages, and the new ones carry a **New** mark. Opening the bell does not mark them as read: press **Mark all as read** in the bell, or open the Notifications page. You can filter by **Alerts**, **Reminders** and **Updates**.
 
 ### 3.3 Unit Head
 

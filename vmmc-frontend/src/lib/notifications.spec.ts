@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { NOTIFICATION_MIN_GAP_MS, NOTIFICATION_REFRESH_MS, bellBody, deliverySummary, eventTitle, formatStamp, notificationAction, shouldRefreshNotifications, timeAgo, unreadCount, type NotificationItem, type NotificationLogEntry } from './notifications'
+import { NOTIFICATION_MIN_GAP_MS, NOTIFICATION_REFRESH_MS, bellBody, deliverySummary, eventTitle, formatStamp, hasUnread, isUnread, notificationAction, shouldRefreshNotifications, timeAgo, unreadCount, type NotificationItem, type NotificationLogEntry } from './notifications'
 
 describe('notificationAction — only a sent-back document and an escalation have somewhere to go', () => {
   it('a rejected document leads to the Submit page, whoever reads it', () => {
@@ -79,6 +79,32 @@ describe('unreadCount', () => {
   it('is zero for an empty list or when everything is read', () => {
     expect(unreadCount([])).toBe(0)
     expect(unreadCount([item('a', '2026-12-02T00:00:00Z')])).toBe(0)
+  })
+})
+
+describe('isUnread and hasUnread: what the bell marks as new and when it offers "Mark all as read"', () => {
+  const item = (id: string, readAt: string | null): NotificationItem => ({
+    id, status: 'SENT', sentAt: null, createdAt: '2026-12-01T00:00:00Z', readAt, eventType: 'INFORMATIONAL', eventSubtype: 'X', severity: 1, message: 'm',
+  })
+  it('a notice is new until it has a read time', () => {
+    expect(isUnread(item('a', null))).toBe(true)
+    expect(isUnread(item('a', '2026-12-02T00:00:00Z'))).toBe(false)
+  })
+  it('offers the button when the server counts unread notices, even before the list has loaded', () => {
+    expect(hasUnread(3, null)).toBe(true)
+    expect(hasUnread(1, [])).toBe(true)
+  })
+  it('offers the button when the list shows a new notice even if the count has not caught up', () => {
+    expect(hasUnread(0, [item('a', '2026-12-02T00:00:00Z'), item('b', null)])).toBe(true)
+  })
+  it('hides the button when nothing is unread: no count, and a list that is empty, not loaded or all read', () => {
+    expect(hasUnread(0, null)).toBe(false)
+    expect(hasUnread(0, [])).toBe(false)
+    expect(hasUnread(0, [item('a', '2026-12-02T00:00:00Z')])).toBe(false)
+  })
+  it('a count that is not a positive number never offers the button', () => {
+    expect(hasUnread(-1, null)).toBe(false)
+    expect(hasUnread(Number.NaN, null)).toBe(false)
   })
 })
 

@@ -28,6 +28,21 @@ export function unreadCount(items: NotificationItem[]): number {
   return items.filter((item) => !item.readAt).length
 }
 
+/** A notice is new until it has a read time. The bell panel marks these so a glance at it does not hide what is still unread. */
+export function isUnread(item: NotificationItem): boolean {
+  return !item.readAt
+}
+
+/**
+ * Should the bell panel offer "Mark all as read"? Yes when the server's count says something is unread (the list holds only the
+ * latest few, and may not be loaded yet) or when the list on screen shows a new notice. A count that is not a positive number
+ * counts as none.
+ */
+export function hasUnread(count: number, items: NotificationItem[] | null): boolean {
+  if (count > 0) return true
+  return items ? unreadCount(items) > 0 : false
+}
+
 /** What the bell panel shows. `items` is null until the messages have been fetched, which happens when it is opened. */
 export function bellBody(items: NotificationItem[] | null, loadError: boolean): 'loading' | 'failed' | 'empty' | 'list' {
   if (items && items.length > 0) return 'list'

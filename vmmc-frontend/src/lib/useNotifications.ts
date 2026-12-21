@@ -6,7 +6,6 @@ import {
   NOTIFICATIONS_READ_EVENT,
   NOTIFICATION_REFRESH_MS,
   shouldRefreshNotifications,
-  unreadCount,
   type NotificationItem,
 } from '@/lib/notifications'
 
@@ -16,6 +15,9 @@ import {
  *   person comes back to the tab. It carries no message and is not written to the activity log.
  * - the MESSAGES, fetched only while the panel is open, because that is the person reading them (and it is logged).
  *
+ * Opening the panel does NOT mark anything as read (it used to, which hid the unread mark from a person who only glanced at it).
+ * The notices are marked read when the person presses "Mark all as read" (`markAllRead`) or opens the Notifications page.
+ *
  * `loadError` is true when the last fetch of the messages failed. The panel then says so instead of "No notifications yet",
  * which would be false. A count that fails keeps the last number.
  */
@@ -24,6 +26,7 @@ export function useNotifications(pathname: string | null, bellOpen: boolean) {
   const [notifications, setNotifications] = useState<NotificationItem[] | null>(null)
   const [loadError, setLoadError] = useState(false)
   const [markError, setMarkError] = useState('')
+  const [marking, setMarking] = useState(false)
   const latestCount = useRef(0)
   const latestList = useRef(0)
   const counted = useRef(0)
@@ -38,7 +41,10 @@ export function useNotifications(pathname: string | null, bellOpen: boolean) {
     }
   }, [])
 
-  const markAllRead = useCallback(async () => {
+  /** Marks every notice read on the server. Answers whether it worked (a failure shows `markError` in the panel). */
+  const markAllRead = useCallback(async (): Promise<boolean> => {
+    setMarking(true)
+    setMarkError('')
     try {
       const result = await api.patch<{ readAt: string }>('/me/notifications/read')
       latestCount.current++ // a count asked before this one is out of date
@@ -47,8 +53,12 @@ export function useNotifications(pathname: string | null, bellOpen: boolean) {
       setNotifications((current) => current?.map((n) => ({ ...n, readAt: n.readAt ?? result.readAt })) ?? null)
       setMarkError('')
       window.dispatchEvent(new Event(NOTIFICATIONS_READ_EVENT))
+      return true
     } catch {
-      setMarkError('Could not mark notifications as read. Try again on the Notifications page.')
+      if (mounted.current) setMarkError('Could not mark notifications as read. Please try again.')
+      return false
+    } finally {
+      if (mounted.current) setMarking(false)
     }
   }, [])
 
@@ -62,13 +72,11 @@ export function useNotifications(pathname: string | null, bellOpen: boolean) {
         const items = data ?? []
         setNotifications(items)
         setLoadError(false)
-        // Marked as read only once they are on screen. The count covers unread ones too old to be in the list.
-        if (panelOpen.current && (counted.current > 0 || unreadCount(items) > 0)) void markAllRead()
       })
       .catch(() => {
         if (mounted.current && request === latestList.current) setLoadError(true)
       })
-  }, [markAllRead])
+  }, [])
 
   /** `force` skips the "not twice within 5 seconds" rule (a page change, "marked as read" elsewhere). */
   const refreshCount = useCallback((force: boolean) => {
@@ -120,7 +128,7 @@ export function useNotifications(pathname: string | null, bellOpen: boolean) {
     }
   }, [refreshCount])
 
-  return { notifications, unread, loadError, markError, retry: loadMessages }
+  return { notifications, unread, loadError, markError, marking, markAllRead, retry: loadMessages }
 }
 
 export type NotificationsState = ReturnType<typeof useNotifications>

@@ -1,9 +1,9 @@
 'use client'
 
-import { useId, useRef } from 'react'
+import { useId, useRef, useState } from 'react'
 import { AnimatePresence, motion } from 'framer-motion'
 import { Bell } from 'lucide-react'
-import { bellBody, notificationAction, notificationStyle, timeAgo } from '@/lib/notifications'
+import { bellBody, hasUnread, isUnread, notificationAction, notificationStyle, timeAgo } from '@/lib/notifications'
 import type { NotificationsState } from '@/lib/useNotifications'
 import { useDismiss } from '@/lib/useDismiss'
 import type { PreciseRole } from '@/lib/auth'
@@ -22,22 +22,47 @@ function NotificationPanel({
   onViewAll: () => void
   onNavigate: (href: string) => void
 }) {
-  const { notifications, loadError, markError, retry } = state
+  const { notifications, unread, loadError, markError, marking, markAllRead, retry } = state
   const body = bellBody(notifications, loadError)
+  const panelRef = useRef<HTMLDivElement>(null)
+  const [announcement, setAnnouncement] = useState('')
+  const canMark = hasUnread(unread, notifications)
+
+  // The button disappears once nothing is unread, so keyboard focus moves to the panel instead of falling back to the page.
+  const markAll = async () => {
+    setAnnouncement('')
+    const worked = await markAllRead()
+    if (worked) setAnnouncement('All notifications are marked as read.')
+    panelRef.current?.focus()
+  }
+
   return (
     <motion.div
+      ref={panelRef}
       id={id}
+      tabIndex={-1}
       role="region"
       aria-label="Notifications"
       initial={{ opacity: 0, y: -10, scale: 0.96 }}
       animate={{ opacity: 1, y: 0, scale: 1 }}
       exit={{ opacity: 0, y: -10, scale: 0.96 }}
       transition={{ duration: 0.15, ease: 'easeOut' }}
-      style={{ position: 'absolute', top: 'calc(100% + 8px)', right: 0, width: 320, maxWidth: '85vw', maxHeight: 400, overflowY: 'auto', background: '#fff', borderRadius: 16, boxShadow: '0 12px 32px rgba(0,0,0,0.15)', border: '1px solid #e2e8f0', padding: 8, zIndex: 60 }}
+      style={{ position: 'absolute', top: 'calc(100% + 8px)', right: 0, width: 320, maxWidth: '85vw', maxHeight: 400, overflowY: 'auto', background: '#fff', borderRadius: 16, boxShadow: '0 12px 32px rgba(0,0,0,0.15)', border: '1px solid #e2e8f0', padding: 8, zIndex: 60, outline: 'none' }}
     >
-      <div style={{ fontSize: 12, fontWeight: 800, color: '#5f6b7d', letterSpacing: '0.08em', textTransform: 'uppercase', padding: '10px 12px 6px' }}>
-        Notifications
+      <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8, padding: '0 4px 0 12px', minHeight: 44 }}>
+        <div style={{ fontSize: 12, fontWeight: 800, color: '#5f6b7d', letterSpacing: '0.08em', textTransform: 'uppercase' }}>Notifications</div>
+        {canMark && (
+          <button
+            type="button"
+            onClick={markAll}
+            disabled={marking}
+            style={{ minHeight: 44, padding: '0 8px', background: 'none', border: 'none', cursor: marking ? 'default' : 'pointer', color: '#047857', fontFamily: 'Poppins, sans-serif', fontSize: 13, fontWeight: 700, textDecoration: 'underline', opacity: marking ? 0.6 : 1 }}
+          >
+            {marking ? 'Marking…' : 'Mark all as read'}
+          </button>
+        )}
       </div>
+      <div role="status" className="sr-only">{announcement}</div>
       {markError && <div role="alert" style={{ padding: '8px 12px', fontSize: 12, color: '#b42318' }}>{markError}</div>}
       {loadError && body === 'list' && (
         <div role="status" style={{ padding: '8px 12px', fontSize: 12, color: '#b42318' }}>
@@ -65,12 +90,16 @@ function NotificationPanel({
           {(notifications ?? []).map((n) => {
             const style = notificationStyle(n.eventType)
             const action = notificationAction(n.eventSubtype, role)
+            const isNew = isUnread(n)
             return (
-              <div key={n.id} style={{ display: 'flex', gap: 10, padding: '10px 12px', borderRadius: 10 }}>
+              <div key={n.id} style={{ display: 'flex', gap: 10, padding: '10px 12px', borderRadius: 10, background: isNew ? '#f0fff4' : 'transparent' }}>
                 <div style={{ width: 8, height: 8, borderRadius: '50%', background: style.color, marginTop: 5, flexShrink: 0 }} />
                 <div style={{ flex: 1, minWidth: 0 }}>
-                  <div style={{ fontSize: 13, color: '#1f3151', fontWeight: 600, lineHeight: 1.4 }}>{n.message}</div>
-                  <div style={{ fontSize: 12, color: '#5f6b7d', marginTop: 4 }}>{timeAgo(n.createdAt)}</div>
+                  <div style={{ fontSize: 13, color: '#1f3151', fontWeight: isNew ? 700 : 600, lineHeight: 1.4 }}>{n.message}</div>
+                  <div style={{ fontSize: 12, color: '#5f6b7d', marginTop: 4, display: 'flex', alignItems: 'center', gap: 8 }}>
+                    {timeAgo(n.createdAt)}
+                    {isNew && <span style={{ background: '#dff3e6', color: '#00643a', borderRadius: 999, padding: '1px 8px', fontSize: 11, fontWeight: 800, letterSpacing: '0.05em', textTransform: 'uppercase' }}>New</span>}
+                  </div>
                   {action && (
                     <button type="button" onClick={() => onNavigate(action.href)} style={{ minHeight: 44, marginTop: 2, padding: 0, background: 'none', border: 'none', cursor: 'pointer', color: '#047857', fontFamily: 'Poppins, sans-serif', fontSize: 13, fontWeight: 700, textDecoration: 'underline' }}>
                       {action.label}
@@ -97,7 +126,8 @@ function NotificationPanel({
  * The header bell: the unread badge, and the panel under it. One component for the phone header and the desktop header
  * (they used to be two copies, and the phone's copy lacked aria-expanded).
  *
- * Opening the panel counts as reading it, as before; `useNotifications` fetches the messages then and marks them.
+ * Opening the panel does NOT mark anything as read: the unread badge stays, the new notices carry a "New" mark, and the notices are
+ * marked read when the person presses "Mark all as read" in the panel or opens the Notifications page (open-items row 43(b)).
  */
 export default function NotificationBell({
   variant,
