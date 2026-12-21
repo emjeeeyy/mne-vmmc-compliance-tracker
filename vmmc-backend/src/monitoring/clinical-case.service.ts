@@ -35,8 +35,8 @@ export interface ClosedCriticalCase {
 /**
  * Closing a Critical case (team decision, 5 December 2026; the paper does not say who closes one).
  *
- * A positive approved result makes a record CRITICAL and raises a clinical alert. Nothing HR does can judge that result;
- * what HR can do is record that the physician has cleared the person. The administrator enters the physician's name, the
+ * A positive approved result makes a record CRITICAL and raises a clinical alert. Nothing an administrator does can judge that result;
+ * what an administrator can do is record that the physician has cleared the person. The administrator enters the physician's name, the
  * day, and an optional note, and the case closes: the person counts as cleared, the open clinical-alert escalation is
  * resolved, the person is told in the app, and the audit trail records who closed it and on whose clearance.
  *

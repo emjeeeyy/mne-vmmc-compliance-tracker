@@ -106,7 +106,7 @@ describe('document access rules', () => {
   });
 
   // The old rule that let anyone in a department coded HR or TBDOTS read every department's files is gone: TB DOTS is the whole
-  // program, and the administrators (HR) have access through their role. assertDocumentAccess no longer takes a department
+  // program, and the administrators have access through their role. assertDocumentAccess no longer takes a department
   // code at all, so a department name can never grant access again.
   it('has no department-name shortcut: a staff member is never let in by where they work', () => {
     expect(assertDocumentAccess.length).toBe(3);

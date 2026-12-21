@@ -188,7 +188,7 @@ export class RegistryService {
       throw new ConflictException('The approved exam has no reviewer on record, so a certificate cannot be issued.');
     }
     // A person cleared after a positive result is cleared by the physician, not by this exam. The certificate prints the exam's
-    // findings beside "fit for duty", so for a positive exam it would contradict itself, and HR cannot declare fitness.
+    // findings beside "fit for duty", so for a positive exam it would contradict itself, and an administrator cannot declare fitness.
     if (isPositiveResult({ cxr_result: document.cxr_result, genexpert_result: document.genexpert_result })) {
       throw new ConflictException("A clearance certificate is not issued for a positive result, even after the physician's clearance has been recorded.");
     }

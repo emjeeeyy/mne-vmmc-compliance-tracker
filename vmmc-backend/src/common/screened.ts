@@ -1,7 +1,7 @@
 /**
  * Who is monitored.
  *
- * Administrators are HR: they review and sign everyone else's records, so nobody could independently review theirs. The
+ * Administrators review and sign everyone else's records, so nobody could independently review theirs. The
  * client has said they need no annual exam (5 December 2026), and the project owner then took them out of the rest too
  * (9 December 2026): no exam, no pre-employment baseline, no exposure log, no vaccine record and no uploading of their own
  * documents. Everything that counts, lists, reminds, escalates or accepts a record leaves ADMIN accounts out, and uses this

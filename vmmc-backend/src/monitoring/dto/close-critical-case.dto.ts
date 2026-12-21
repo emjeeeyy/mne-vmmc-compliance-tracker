@@ -33,7 +33,7 @@ export const NOTE_CHARACTERS_MESSAGE =
 
 /**
  * What the administrator records to close a Critical case: who the physician is, the day the physician cleared the
- * person, and an optional note. The administrator decides nothing clinical (HR cannot declare medical fitness); this is
+ * person, and an optional note. The administrator decides nothing clinical (an administrator cannot declare medical fitness); this is
  * the evidence that the physician did.
  */
 export class CloseCriticalCaseDto {

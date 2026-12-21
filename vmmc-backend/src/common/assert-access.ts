@@ -93,7 +93,7 @@ export function assertRecordAccess(currentUser: EmployeeContext, targetDepartmen
 /**
  * Document access is restricted to those with an actual clinical/administrative
  * need to see it, not "anyone in the same department":
- * - ADMIN sees all uploaded files (HR: the people who review and sign everyone's exam)
+ * - ADMIN sees all uploaded files (the administrators review and sign everyone's exam)
  * - Every employee may always see their own documents
  * - UNIT_HEAD (department head) may access their own department's documents
  *
@@ -102,7 +102,7 @@ export function assertRecordAccess(currentUser: EmployeeContext, targetDepartmen
  * allow until the Aug 31 feedback flagged it as too broad.
  *
  * An earlier version also let anyone in a department coded `HR` or `TBDOTS` read every department's documents. That rule
- * is gone (5 December 2026): TB DOTS is the whole program, not a department, and the administrators (HR) already have
+ * is gone (5 December 2026): TB DOTS is the whole program, not a department, and the administrators already have
  * access through their role. Leaving a rule keyed on a department name would have opened every file in the hospital to
  * whoever was ever placed in a department with that name.
  */

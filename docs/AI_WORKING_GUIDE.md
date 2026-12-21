@@ -44,7 +44,7 @@ building and again before calling it done. Where the client or project owner dec
 something to quietly "fix".
 
 **Wording rules already enforced by tests:** say "TB DOTS" (the program) and "an administrator", never "the TB DOTS
-Unit" or "TB Head". The ADMIN role is just "the administrator" (the owner, 10 December 2026; older text that says HR is the admin is superseded, HANDOFF row 90); the tracked departments are the TB DOTS sections.
+Unit" or "TB Head". The ADMIN role is just "the administrator" (the owner, 10 December 2026; older text that says HR is the admin is superseded); the tracked departments are the TB DOTS sections.
 
 ## 4. What "done" means for a change
 
@@ -131,7 +131,7 @@ Each phase is one or more approvals, one item at a time.
    Phase 2 ideas (row 16) only if the project owner or the client asks.
 10. **Last, the project owner’s order (9 December 2026): the speed work and the stress test** (row 75): fewer trips to
    Supabase per request, the Railway region, then a new test on a separate Supabase project, never the one the live
-   site uses. Until then Chapter 4 says the stress test failed.
+   site uses (declined by the owner on 21 December 2026, so it will not run). Chapter 4 keeps saying the stress test failed.
 
 ## 7. First message to send
 

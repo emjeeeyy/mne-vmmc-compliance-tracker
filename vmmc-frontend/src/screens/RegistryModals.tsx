@@ -616,7 +616,7 @@ function PepHistoryItem({ log, onUpdate }: { log: PepLogApi; onUpdate: (id: stri
 // ---------------------------------------------------------------------------------------------------------------
 
 /** Closes a Critical case: the administrator records that a physician has cleared the person. The administrator decides nothing
- * clinical (HR cannot declare medical fitness); this is the evidence that the physician did. The person then counts as cleared,
+ * clinical (an administrator cannot declare medical fitness); this is the evidence that the physician did. The person then counts as cleared,
  * is told in the app, and the open clinical alert is resolved. No certificate is issued for a positive result. The form is
  * checked here first (lib/clearance.ts), and the server checks it again and adds what only it knows, such as a date before the
  * exam; its message is shown as it is. */

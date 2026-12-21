@@ -7,7 +7,7 @@ import { InMemoryDatabase } from '../test-utils/in-memory-supabase';
 import { ImportsService } from './imports.service';
 import { MAX_IMPORT_BYTES } from './types';
 
-const ADMIN = { id: 'emp-hr', employeeId: 'VMMC-26-0004', role: 'ADMIN' } as EmployeeContext;
+const ADMIN = { id: 'emp-admin', employeeId: 'VMMC-26-0004', role: 'ADMIN' } as EmployeeContext;
 
 const file = (text: string | Buffer): Express.Multer.File => {
   const buffer = Buffer.isBuffer(text) ? text : Buffer.from(text, 'utf8');
@@ -31,7 +31,7 @@ function build(wrap?: (db: InMemoryDatabase) => unknown) {
   person('emp-ana', 'VMMC-26-0001', 'Ana Reyes');
   person('emp-ben', 'VMMC-26-0002', 'Ben Cruz');
   person('emp-gone', 'VMMC-26-0003', 'Gina Lopez', 'STAFF', 'INACTIVE');
-  person('emp-hr', 'VMMC-26-0004', 'Hana Santos', 'ADMIN');
+  person('emp-admin', 'VMMC-26-0004', 'Hana Santos', 'ADMIN');
   db.seed('departments', { id: 'dep-pul', name: 'Pulmonary Medicine', code: 'PUL' });
   const { service } = serviceOver(wrap ? wrap(db) : db.client);
   return { db, service };

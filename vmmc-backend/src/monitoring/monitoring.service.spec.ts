@@ -47,7 +47,7 @@ const recordQueryNot = (client: { from: unknown }) => ((client.from as jest.Mock
 const excludedQueryOr = (client: { from: unknown }) => ((client.from as jest.Mock).mock.results[0].value as { or: jest.Mock }).or;
 
 describe('MonitoringService.runScan - administrators are not screened', () => {
-  // Administrators are HR: they review everyone's exam and need none themselves (common/screened.ts). Their existing records
+  // Administrators review everyone's exam and need none themselves (common/screened.ts). Their existing records
   // stay as history, but the scan must never classify them, or they would get reminders and open escalations.
   it('leaves administrators\' records out of the scan, so they get no reminders', async () => {
     const { service, client, calls, classify } = build([

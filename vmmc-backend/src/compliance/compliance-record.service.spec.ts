@@ -17,7 +17,7 @@ const spyOn = (client: { from: unknown }, callIndex: number, method: string) =>
   ((client.from as jest.Mock).mock.results[callIndex].value as Record<string, jest.Mock>)[method];
 
 describe('ComplianceRecordService.ensureCurrentCycleRecords - administrators are not screened', () => {
-  // Administrators are HR: they review and sign everyone's exam and need none themselves (common/screened.ts), so no yearly
+  // Administrators review and sign everyone's exam and need none themselves (common/screened.ts), so no yearly
   // compliance record is created for them.
   it('asks for active employees who are not administrators, and upserts one record each for them', async () => {
     const { service, client, calls } = build([

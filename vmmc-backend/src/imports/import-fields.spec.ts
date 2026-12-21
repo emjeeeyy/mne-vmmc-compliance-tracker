@@ -1,4 +1,4 @@
-import { ANA, context, HR, TODAY } from './import-test-helpers';
+import { ADMIN_PERSON, ANA, context, TODAY } from './import-test-helpers';
 import { RowChecker } from './import-fields';
 import { ImportProblem } from './types';
 
@@ -179,8 +179,8 @@ describe('RowChecker.person', () => {
     expect(person('VMMC-26-0003').errors[0]).toContain('is not an active employee');
   });
 
-  it(`never takes an administrator (${HR.employeeId}): no health record is kept for them`, () => {
-    expect(person(HR.employeeId).value).toBeNull();
-    expect(person(HR.employeeId).errors[0]).toContain('is an administrator');
+  it(`never takes an administrator (${ADMIN_PERSON.employeeId}): no health record is kept for them`, () => {
+    expect(person(ADMIN_PERSON.employeeId).value).toBeNull();
+    expect(person(ADMIN_PERSON.employeeId).errors[0]).toContain('is an administrator');
   });
 });
