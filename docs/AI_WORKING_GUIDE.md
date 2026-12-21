@@ -106,8 +106,8 @@ Each phase is one or more approvals, one item at a time.
    proposed wording "Under clinical review" for an approved positive result, never naming the result) plus the account
    menu name fix (row 42c); (2) page titles per route and reduced motion app-wide; (3) privacy trim for plain staff
    only (unit heads keep their department figures); (4) yellow traffic light and buttons that fit the state and open
-   Upload on the right category; (5) shorter hero, lighter images, self-hosted fonts; (6) polish. Then the navbar
-   decisions in row 43. Staff and unit heads share one personal dashboard: own-record fixes are built once for both.
+   Upload on the right category; (5) shorter hero, lighter images, self-hosted fonts; (6) polish. The navbar
+   decisions are closed (21 December 2026). Staff and unit heads share one personal dashboard: own-record fixes are built once for both.
    (Steps 1 to 4 were built on 8 and 9 December 2026; step 5 is next. The separate staff-role list agreed on 9 December
    2026 is built and tried on the real database.)
 4. **Unit-head role review** (asked for on 10 December 2026; row 88): a deep check that starts at the unit head's
