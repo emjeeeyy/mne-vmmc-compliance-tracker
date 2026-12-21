@@ -6,7 +6,7 @@ import path from 'node:path'
  * backend uses (it sets a known login code through the service-role key, see login-code.ts). Nothing here is
  * copied anywhere or written to disk; a value already in the real environment wins.
  */
-export function backendEnv(name: 'SUPABASE_URL' | 'SUPABASE_SERVICE_ROLE_KEY'): string {
+export function backendEnv(name: 'SUPABASE_URL' | 'SUPABASE_SERVICE_ROLE_KEY' | 'E2E_TEST_PASSWORD'): string {
   const fromProcess = process.env[name]
   if (fromProcess) return fromProcess
 
@@ -22,6 +22,6 @@ export function backendEnv(name: 'SUPABASE_URL' | 'SUPABASE_SERVICE_ROLE_KEY'): 
     }
   }
   throw new Error(
-    `e2e needs ${name} to sign in through 2FA. Put it in vmmc-backend/.env (the backend needs it too) or export it in the shell.`,
+    `e2e needs ${name} to sign in through 2FA. Put it in vmmc-backend/.env (the backend needs the Supabase ones too; E2E_TEST_PASSWORD is the shared password of the test accounts and is used only here) or export it in the shell.`,
   )
 }

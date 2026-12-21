@@ -63,7 +63,7 @@ Unit" or "TB Head". The ADMIN role is just "the administrator" (the owner, 10 De
    step, swap the pending code for a known one the way `e2e/support/login-code.ts` does (`primeLoginCode`), then type
    it on the real screen; the real endpoint still checks it. Test accounts only; never turn `two_factor_enabled` off
    and never add a bypass to the backend. The dedicated test accounts are `VMMC-25-0024` (staff),
-   `VMMC-25-0025` (unit head) and `VMMC-25-0026` (admin), see HANDOFF §5. Before a real pass of something stateful,
+   `VMMC-25-0025` (unit head) and `VMMC-25-0026` (admin), see HANDOFF §5. Their shared password is `E2E_TEST_PASSWORD` in `vmmc-backend/.env` (the repository is public, so it is never written in the repo, a doc or a commit). Before a real pass of something stateful,
    check first that the account actually holds the data the step needs.
 6. **Sync the docs before calling it done** (the hard rule in `AGENTS.md`): update **only** `docs/HANDOFF.md` and the
    three architecture docs. A real bug found and fixed gets a "found a real bug" callout. Unfinished work gets a row in
