@@ -1,0 +1,65 @@
+# The automatic check on every push and pull request: typecheck + unit tests, for both repos.
+#
+# It is deliberately small. It does NOT run lint (the backend has ~2,500 old formatting problems and the frontend has no
+# lint setup, see docs/HANDOFF.md open-items row 35) and it does NOT run the Playwright e2e suite (that suite needs the
+# Supabase service-role key and writes to the real database, so it stays a by-hand check on a developer's machine).
+# Nothing here needs a secret or an .env file: the unit tests use fakes and an in-memory database.
+#
+# It only reports. For a red mark to actually stop a merge to `main` (which deploys the live site), turn on branch
+# protection in GitHub: Settings > Branches > Branch protection rules > require status checks "Backend" and "Frontend".
+name: Checks
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+# Read-only: this workflow never writes to the repository.
+permissions:
+  contents: read
+
+# A newer push to the same branch replaces an older run that is still going.
+concurrency:
+  group: checks-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  backend:
+    name: Backend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: vmmc-backend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24 # matches "engines" in vmmc-backend/package.json
+          cache: npm
+          cache-dependency-path: vmmc-backend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Unit tests
+        run: npm test
+
+  frontend:
+    name: Frontend
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    defaults:
+      run:
+        working-directory: vmmc-frontend
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: npm
+          cache-dependency-path: vmmc-frontend/package-lock.json
+      - run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npx tsc --noEmit
+      - name: Unit tests
+        run: npm test
