@@ -7,11 +7,15 @@
 #
 # It only reports. For a red mark to actually stop a merge to `main` (which deploys the live site), turn on branch
 # protection in GitHub: Settings > Branches > Branch protection rules > require status checks "Backend" and "Frontend".
+#
+# It runs on a push to ANY branch, not only `main`, on purpose: GitHub lets a commit reach a protected `main` only after
+# the required checks have passed on that same commit, so the usual routine is: push the working branch, wait for the
+# green check, then push that same commit to `main`.
 name: Checks
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
 
 # Read-only: this workflow never writes to the repository.
